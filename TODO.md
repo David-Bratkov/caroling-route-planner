@@ -1,0 +1,9 @@
+# Open work (moved off the build board, 2026-12-25)
+
+The builder chat delegates each of these to a background helper; David only hears about big decisions.
+
+1. Private live channel. Live status runs on the public HiveMQ broker: anyone who guesses the channel id could read it or post fake status. Pick and build a leader-only write (e.g. a signed message the live page verifies, or a small relay in serve.py/n8n). Keep it free.
+2. Church directory refresh. Autofill uses an old Planning Center list (data/directory.json, 86 households) because the Timely Church connector gives no street addresses. Sign-ups from signup.html now add current addresses; consider merging new sign-ups into the directory. Ask David only if a Timely CSV export becomes available.
+3. "Home from" time is not applied: sign-ups have an earliest time, but the house card has no earliest-time field. Decide whether the optimizer should use it (keep the plan screen simple).
+4. Live page test script (/home/david/.claude/jobs/b771a59a/tmp/pw/live-one.mjs) still expects the next house; update it to the current-house-only page.
+5. Visual design pass (paused): David wants visual demos only after features settle. Old variants in variants/ use outdated flows.
