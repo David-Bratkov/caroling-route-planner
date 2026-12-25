@@ -197,8 +197,8 @@ test('with the pages on: only the site files, compressed, checked on every load'
   const { url } = await setup(t, { site: pages(dir) });
   const base = url.replace('/live', '');
   const get = (p, h) => fetch(base + p, { headers: h });
-  for (const p of ['/', '/lead', '/lead.html', '/display.html?c=abc', '/2026', '/signup', '/qr', '/signup.html', '/js/live.js', '/css/style.css', '/manifest.webmanifest', '/vendor/tesseract-5.1.1/eng.traineddata.gz']) assert.equal((await get(p)).status, 200, p);
-  for (const p of ['/.git/config', '/CLAUDE.md', '/TODO.md', '/serve.py', '/test/live.test.mjs', '/host/approve.html', '/approve', '/n8n/carol-leader.js', '/live', '/server.mjs', '/site.json', '/js/live.js.gzip', '/js/view-boot.js', '/js/..%2fserver.mjs', '/%2e%2e/server.mjs', '/constructor', '/2027', '/2026/', '/2026/x']) assert.equal((await get(p)).status, 404, p);
+  for (const p of ['/', '/lead', '/lead.html', '/display.html?c=abc', '/2026', '/signup', '/qr', '/signup.html', '/js/live.js', '/css/style.css', '/manifest.webmanifest', '/favicon.ico', '/icons/apple-touch-icon.png', '/icons/preview-signup.png', '/vendor/tesseract-5.1.1/eng.traineddata.gz']) assert.equal((await get(p)).status, 200, p);
+  for (const p of ['/.git/config', '/CLAUDE.md', '/TODO.md', '/serve.py', '/test/live.test.mjs', '/host/approve.html', '/approve', '/n8n/carol-leader.js', '/live', '/server.mjs', '/site.json', '/js/live.js.gzip', '/js/view-boot.js', '/js/..%2fserver.mjs', '/%2e%2e/server.mjs', '/constructor', '/2027', '/404', '/404.html', '/2026/', '/2026/x']) assert.equal((await get(p)).status, 404, p);
   const js = await get('/js/live.js');
   assert.equal(await js.text(), readFileSync(new URL('../js/live.js', import.meta.url), 'utf8'));
   assert.equal(js.headers.get('content-encoding'), 'gzip');
@@ -267,7 +267,7 @@ test('health names the running commit for any page; the question about a run is 
 test('the build gives every page one version, and a new one when a file changes', (t) => {
   const root = fileURLToPath(new URL('..', import.meta.url)), src = mkdtempSync(join(tmpdir(), 'carol-src-'));
   t.after(() => rmSync(src, { recursive: true, force: true }));
-  for (const f of ['index.html', 'display.html', 'go.html', 'lead.html', 'signup.html', 'qr.html', 'manifest.webmanifest', 'css', 'js', 'live']) cpSync(join(root, f), join(src, f), { recursive: true });
+  for (const f of ['index.html', 'display.html', 'go.html', 'lead.html', 'signup.html', 'qr.html', '404.html', 'favicon.ico', 'manifest.webmanifest', 'css', 'js', 'live']) cpSync(join(root, f), join(src, f), { recursive: true });
   const build = () => {
     const out = mkdtempSync(join(src, 'out-'));
     execFileSync(process.execPath, [join(src, 'live/build.mjs'), src, out]);
@@ -329,4 +329,48 @@ test('an older status that arrives after a newer one is dropped', async (t) => {
   assert.equal(await now(), two.message);
   assert.equal((await write({ ...three, pass: late })).status, 200, 'the last pass again, while the home server is away');
   assert.equal(await now(), three.message);
+});
+
+test('every status asks for its own pass, also two taps at once; the same pass twice keeps the order they arrive in', async (t) => {
+  const { n8n, url, write, pass } = await setup(t);
+  let asked = 0;
+  const getPass = passFor(LEADER, async (b) => { asked++; const r = await fetch(n8n.url, { method: 'POST', body: JSON.stringify(b) }); return r.json(); });
+  const one = await sealed('codeA', status('One')), two = await sealed('codeA', status('Two'));
+  const now = async () => (await (await fetch(`${url}/now/${one.topic}`)).json()).message;
+  const both = await Promise.all([getPass(one.topic), getPass(one.topic)]);
+  assert.equal(asked, 2);
+  assert.ok(both.every((x) => /^\d{13}\./.test(x)));
+  const same = await pass(one.topic);
+  await write({ ...one, pass: same });
+  assert.equal((await write({ ...two, pass: same })).status, 200);
+  assert.equal(await now(), two.message);
+});
+
+test('the late-status rule never holds back a real one: after an update, a change of leader, or with the home server down', async (t) => {
+  const file = mkdtempSync(tmpdir() + '/carol-') + '/last.json';
+  let clock = Date.now();
+  const m = await Promise.all(['Old', 'First', 'Second', 'New leader', 'Home down', 'Home down 2', 'Clock set back'].map((x) => sealed('codeA', status(x))));
+  writeFileSync(file, JSON.stringify([[m[0].topic, { message: m[0].message, at: clock - 60000, done: false }]])); // as the version before this rule kept it
+  const { n8n, url, write, pass } = await setup(t, { file, now: () => clock });
+  const now = async () => (await (await fetch(`${url}/now/${m[0].topic}`)).json()).message;
+  const lands = async (x, p, why) => { assert.equal((await write({ ...x, pass: p })).status, 200, why); assert.equal(await now(), x.message, why); };
+  assert.equal(await now(), m[0].message);
+  await lands(m[1], await pass(m[0].topic), 'first one after the update');
+
+  n8n.table.set('access', { rid: 'access', hash: hash(OTHER), state: 'locked', name: 'Ann', at: 2 });
+  const late = await pass(m[0].topic, LEADER);
+  assert.equal(late, '', 'the first leader is out');
+  const hers = await pass(m[0].topic, OTHER);
+  await lands(m[3], hers, 'the new leader');
+
+  n8n.down = true;
+  clock += 40 * 60e3;
+  await lands(m[4], hers, 'her last pass, 40 minutes old');
+  await lands(m[5], hers, 'and once more');
+  n8n.down = false;
+  clock += 6000;
+
+  n8n.now = Date.now() - 45000; // the home server's clock was corrected by 45 seconds
+  clock = Date.now();
+  await lands(m[6], await pass(m[0].topic, OTHER), 'a pass from a corrected clock');
 });

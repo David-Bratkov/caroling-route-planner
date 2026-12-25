@@ -26,18 +26,18 @@ const RUN_MS = 90 * 60e3; // a run nobody finished counts as over after this
 const FRESH_MS = 2 * 60e3;
 const LONGEST_MS = 3 * 3600e3;
 
-const NOT_FOUND = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Page not found</title><body style="font:18px/1.5 system-ui;margin:3rem 1.5rem"><h1>Page not found</h1><p>Please open the full link you were sent.</p></body></html>';
-
 /** The pages (made by build.mjs). Only files in its list exist, whatever the path says. */
 export function pages(dir) {
   const list = new Map(Object.entries(JSON.parse(readFileSync(join(dir, 'site.json'), 'utf8'))));
+  const notFound = readFileSync(join(dir, 'site/404.html')), notFoundPolicy = list.get('/404.html').policy;
+  list.delete('/404.html'); // only ever sent with the status 404
   return (req, res) => {
     let path = req.url.split('?')[0];
     if (path === '/') path = '/index.html';
     else if (!list.has(path) && list.has(path + '.html')) path += '.html';
     const f = list.get(path);
     const head = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' };
-    if (!f || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(404, { ...head, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }).end(NOT_FOUND); return; }
+    if (!f || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(404, { ...head, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Content-Security-Policy': notFoundPolicy }).end(req.method === 'HEAD' ? undefined : notFound); return; }
     const gzip = f.gzip && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     const etag = `"${f.etag}${gzip ? '-g' : ''}"`;
     // vendor/ has the version in its names. Everything else is checked on every load, so a fix shows at once.

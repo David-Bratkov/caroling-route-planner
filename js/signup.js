@@ -226,6 +226,7 @@ form.addEventListener('submit', async (e) => {
   if (sure.hidden && (isMorning(from) || isMorning(to))) { askSure(true); $('su-yes').focus(); return; }
   askSure(false);
   busy = true;
+  for (const x of [addr, nameIn]) x.readOnly = true; // a correction typed now would not be sent, or not be checked
   send.disabled = true;
   send.textContent = T[lang].sending;
   closeList();
@@ -254,6 +255,7 @@ form.addEventListener('submit', async (e) => {
     showError('errSend');
   } finally {
     busy = false;
+    for (const x of [addr, nameIn]) x.readOnly = false;
     send.disabled = false;
     send.textContent = T[lang].send;
   }

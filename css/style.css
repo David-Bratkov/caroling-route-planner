@@ -238,6 +238,9 @@ details.more > summary, .stop-more > summary {
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .linklike { background: none; border: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; min-height: var(--tap); padding: 0 4px; }
 
+.linklike:active, .lang-link:active, .theme-toggle:active, a.brand:active { opacity: 0.65; }
+.linklike:focus-visible, .lang-link:focus-visible, .brand:focus-visible { border-radius: 4px; }
+
 /* ---------------------------------------------------------------- autocomplete */
 
 .ac-list {
@@ -365,7 +368,7 @@ html.is-sorting, html.is-sorting body { -webkit-user-select: none; user-select: 
 body[data-tab="map"] .signups { display: none; }
 
 /* what this page is, and the way in for a phone that is not the leader's */
-.page-role { margin: 0 2px 8px; font-weight: 700; color: var(--c-label); font-size: var(--fs-small); }
+.page-role { margin: 0 0 8px; font-weight: 700; color: var(--c-label); font-size: var(--fs-small); }
 .gate h1 { margin-top: 12px; }
 .gate .btn, .only-here .btn { width: 100%; }
 .only-here { margin-bottom: 12px; box-shadow: none; }
@@ -565,6 +568,7 @@ body:not([data-view="admin"]) .toast { bottom: calc(24px + env(safe-area-inset-b
   padding: max(16px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
   position: relative; z-index: 1;
 }
+.live .page-role { margin: 0 2px 8px; }
 .live-top { color: var(--c-text-muted); font-size: var(--fs-small); font-weight: 600; margin: 0 60px 0 2px; overflow-wrap: anywhere; min-height: var(--tap); display: flex; align-items: center; }
 .live-you { margin: 0; padding: 10px 14px; border-radius: var(--radius); background: var(--c-accent); color: var(--c-pin-paper); font-weight: 700; font-size: 1.05rem; text-align: center; }
 .live-you[data-tone="soon"] { background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border); }
