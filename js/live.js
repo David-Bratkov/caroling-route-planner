@@ -393,23 +393,27 @@ function publishBackup(channelId, status, opts = {}) {
   return result;
 }
 
-const ownSends = new Map(); // code -> number of the newest send; an older one stops trying
+const ownSends = new Map(); // code -> { ctrl } of the newest send; an older one stops, also halfway, so it cannot land after the newer one
 
 /** To our own service, until it is there or a newer status takes over. onTry(true | false) after each try. */
 async function publishOwn(service, channelId, status, opts, onTry) {
-  const n = (ownSends.get(channelId) || 0) + 1;
-  ownSends.set(channelId, n);
+  const older = ownSends.get(channelId), me = { ctrl: null };
+  ownSends.set(channelId, me);
+  if (older && older.ctrl) older.ctrl.abort();
   const channel = await channelFor(channelId);
   const topic = channel.topic.split('/').pop();
   const message = await seal(channel, JSON.stringify(status));
-  for (let wait = 1000; ownSends.get(channelId) === n && Date.now() - status.updatedAt < MAX_AGE_MS; wait = Math.min(wait * 2, 8000)) {
+  for (let wait = 1000; ownSends.get(channelId) === me && Date.now() - status.updatedAt < MAX_AGE_MS; wait = Math.min(wait * 2, 8000)) {
+    let timer;
     try {
       const pass = await opts.getPass(topic); // '' when this phone is not the leader (any more)
-      if (!pass) break;
-      const r = await fetch(service + '/write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pass, topic, message, done: status.state === 'finished' || status.state === 'not-started' }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true, signal: AbortSignal.timeout(8000) });
+      if (!pass || ownSends.get(channelId) !== me) break;
+      const ctrl = me.ctrl = new AbortController();
+      timer = setTimeout(() => ctrl.abort(), 8000);
+      const r = await fetch(service + '/write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pass, topic, message, done: status.state === 'finished' || status.state === 'not-started' }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true, signal: ctrl.signal });
       onTry(r.ok);
       if (r.ok || r.status === 400) return;
-    } catch { onTry(false); }
+    } catch { onTry(false); } finally { clearTimeout(timer); }
     await sleep(wait);
   }
   onTry(false);
