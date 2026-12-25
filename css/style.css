@@ -312,6 +312,14 @@ body[data-view="admin"] main { padding-bottom: calc(110px + env(safe-area-inset-
 .stop-fields { display: grid; grid-template-columns: 1fr 9rem; gap: 8px 10px; margin-top: 8px; }
 .stop-fields .field { margin: 0; }
 .stop-acts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 14px; }
+.save-status { margin: 2px 2px 0; color: var(--c-text-muted); font-size: var(--fs-small); }
+.save-status[data-state="unsaved"] { color: var(--c-text); font-weight: 600; }
+.run-offer { margin: 6px 2px; }
+.run-offer .linklike { color: var(--c-focus); font-weight: 600; padding: 0 2px; }
+.versions-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.versions-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--c-border); min-height: 64px; }
+.version-text { display: grid; gap: 2px; min-width: 0; }
+.version-text span, .version-now { color: var(--c-text-muted); font-size: var(--fs-small); }
 .linklike.danger { color: var(--c-bad); font-size: var(--fs-small); padding: 0; }
 
 /* dragging */

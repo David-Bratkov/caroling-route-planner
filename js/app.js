@@ -13,6 +13,7 @@ import './signups.js';
 import { SAMPLE_ROUTE } from './sample.js';
 import { groupLinkUrl } from './go-page.js';
 import { mountRun, runActive, loadProgress } from './run.js';
+import { createSync, versionDate } from './sync.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, shareBase } from './ui.js';
 
 const fmtMiles = (m) => (m == null || !Number.isFinite(m) ? 'n/a' : `${(m / 1609.344).toFixed(1)} mi`);
@@ -31,6 +32,7 @@ const BEST_MIN_SEC = 120; // only suggest the best order when it saves 2+ minute
 let state = store.load();
 let googleKey = store.getGoogleKey();
 let googleReady = null;
+let sync = null; // copy on the self-hosted server (js/sync.js); stays null on the public site
 
 const activeRoute = () => state.routes.find((r) => r.id === state.activeRouteId) || null;
 
@@ -41,6 +43,7 @@ function persist() {
     state.activeRouteId = keep.id;
   }
   if (!store.save(state)) toast('Could not save on this device (storage full or private mode).');
+  if (sync) sync.changed();
 }
 
 function ensureIds(route) {
@@ -208,7 +211,7 @@ function buildTrip(route) {
 function ensureRun(route) {
   const root = $('#run');
   if (!root) return null;
-  if (!run) run = mountRun(root, { trip: buildTrip(route), onPlan: () => { location.hash = '#admin'; }, onChange: () => renderAdmin(), onReorder: reorderFromRun });
+  if (!run) run = mountRun(root, { trip: buildTrip(route), onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); }, onReorder: reorderFromRun });
   return run;
 }
 
@@ -405,6 +408,8 @@ async function lookupAny(text, bias) {
 let stopAc = null;
 let adding = false;
 let bulkBusy = false;
+let placing = 0; // single houses waiting for drive times
+let starterBusy = false;
 
 function pushStop(route, place, extra = {}) {
   const s = store.newStop({ label: place.label, lat: place.lat, lng: place.lng, token: newStopToken(), ...extra });
@@ -449,7 +454,8 @@ async function addStopFromPlace(place) {
   persist();
   renderAdmin();
   if (input) input.focus({ preventScroll: true });
-  await ensureMatrix(route).catch(() => {});
+  placing++;
+  try { await ensureMatrix(route).catch(() => {}); } finally { placing--; }
   autoPlace(route, s);
   afterChange(route);
   toast(`Added ${stopName(s)}`, {
@@ -1092,6 +1098,7 @@ function endRun() {
   const rr = ensureRun(r);
   if (!rr) return;
   const old = rr.end();
+  if (sync) sync.poke();
   renderAdmin();
   toast('Run ended. Families see "not started".', { action: 'Undo', onAction: () => { rr.restore(old); renderAdmin(); } });
 }
@@ -1137,10 +1144,135 @@ async function loadStarter() {
     }
     if (!added.length) return;
     planMemo = null;
+    starterBusy = true;
+    if (sync) sync.setAuto(true);
     persist();
     if (route.stops.length > added.length) await placeMany(route, added); else afterChange(route);
     toast(`Added ${added.length} house${added.length === 1 ? '' : 's'} from your list`);
-  } catch { /* no starter file: normal on the public site */ }
+  } catch { /* no starter file: normal on the public site */ } finally {
+    starterBusy = false;
+    if (sync) sync.setAuto(false);
+  }
+}
+
+// ================================================================== saved on the server (self-hosted only)
+
+const SIGNUPS_ADDED_KEY = 'carol-signups-added'; // written by signups.js
+const readList = (key) => { try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
+
+/** Someone is in the middle of something: do not swap the list under them. */
+const midEdit = () => !!(adding || bulkBusy || placing || starterBusy || currentView() === 'run' || document.querySelector('dialog[open]')
+  || document.documentElement.classList.contains('is-sorting') || (document.activeElement && document.activeElement.matches('#stop-list input')));
+
+/** Show a list that came from the server. Drive time source stays this phone's own choice. */
+function adoptSaved(saved) {
+  const next = store.importJSON(JSON.stringify(saved));
+  const cur = activeRoute();
+  if (cur) next.routes[0].provider = cur.provider;
+  next.seenStarters = Array.isArray(saved.seenStarters) ? saved.seenStarters : [];
+  next.routes.forEach(ensureIds);
+  if (Array.isArray(saved.starterDeleted)) { starterDeleted.set = new Set(saved.starterDeleted); starterDeleted.save(); }
+  if (Array.isArray(saved.signupsAdded)) { try { localStorage.setItem(SIGNUPS_ADDED_KEY, JSON.stringify(saved.signupsAdded)); } catch { /* private mode */ } }
+  if (run) { run.destroy(); run = null; const root = $('#run'); if (root) root.innerHTML = ''; }
+  state = next;
+  planMemo = null;
+  expandedId = null;
+  persist();
+  showView();
+  document.dispatchEvent(new CustomEvent('carol:list-loaded'));
+}
+
+const housesText = (n) => `${n} house${n === 1 ? '' : 's'}`;
+
+function showSaveStatus(kind) {
+  const line = $('#save-status');
+  if (line) {
+    line.hidden = kind === 'off';
+    line.dataset.state = kind;
+    line.textContent = { saved: 'Saved', unsaved: 'Not saved yet', cleared: 'Your last list is in More, Earlier versions' }[kind] || '';
+  }
+  const btn = $('#open-versions');
+  if (btn) btn.hidden = !sync || !sync.supported();
+  if (sync && sync.supported()) setText('#where-saved', 'Your route is saved on this device and on your own server.');
+}
+
+function showRunOffer(info) {
+  const box = $('#run-offer');
+  if (!box) return;
+  box.hidden = !info;
+  if (info) setText('#run-offer-text', `Caroling is underway, ${info.sung} of ${info.houses} sung.`);
+}
+
+async function continueRun() {
+  if (!await sync.continueRun()) { toast('Could not pick up the run. Try again.'); return; }
+  if (run) { run.destroy(); run = null; }
+  if (currentView() === 'run') showView(); else location.hash = '#run';
+}
+
+async function openVersions() {
+  const list = $('#versions-list');
+  if (!list || !sync) return;
+  list.innerHTML = '';
+  setText('#versions-note', 'Loading...');
+  openDialog($('#versions'));
+  let all;
+  try { all = await sync.history(); } catch { setText('#versions-note', 'Could not load them. Check your connection and try again.'); return; }
+  setText('#versions-note', all.length ? 'Your current list is kept here too, so you can always go back.' : 'Nothing saved yet.');
+  let shown = 0;
+  const more = $('#versions-more');
+  const page = () => {
+    for (const v of all.slice(shown, shown + 15)) {
+      const when = versionDate(v.savedAt);
+      list.append(el('li', {},
+        el('span', { class: 'version-text' }, el('strong', {}, when), el('span', {}, housesText(v.houses))),
+        sync.isCurrent(v.id) ? el('span', { class: 'version-now' }, 'In use now')
+          : el('button', { type: 'button', class: 'btn', 'aria-label': `Use the list from ${when}, ${housesText(v.houses)}`, onclick: (e) => useVersion(v, e.currentTarget) }, 'Use this')));
+    }
+    shown += 15;
+    more.hidden = shown >= all.length;
+  };
+  more.onclick = page;
+  page();
+}
+
+async function useVersion(v, btn) {
+  if (adding || bulkBusy || placing || starterBusy) { setText('#versions-note', 'Still adding houses. Try again in a moment.'); return; }
+  const snap = snapshot();
+  const lists = { starterDeleted: [...starterDeleted.set], signupsAdded: readList(SIGNUPS_ADDED_KEY) };
+  const buttons = $$('#versions-list button');
+  buttons.forEach((b) => { b.disabled = true; });
+  btn.textContent = 'Loading';
+  const res = await sync.restore(v.id);
+  if (res === 'ok') {
+    $('#versions').close();
+    toast(`Using the list from ${versionDate(v.savedAt)}`, { action: 'Undo', onAction: () => adoptSaved({ ...JSON.parse(snap), ...lists }) });
+    return;
+  }
+  buttons.forEach((b) => { b.disabled = false; });
+  btn.textContent = 'Use this';
+  setText('#versions-note', { running: 'Caroling is underway. End the run first, then pick an earlier list.', busy: 'Your list just changed. Try again.' }[res] || 'Could not reach the server, so nothing was changed. Try again.');
+}
+
+function startSync() {
+  if (/(^|\.)github\.io$/i.test(location.hostname) || !/^https?:$/.test(location.protocol)) return Promise.resolve();
+  sync = createSync({
+    url: new URL('../api/', import.meta.url),
+    getState: () => state,
+    extras: () => ({ starterDeleted: [...starterDeleted.set], signupsAdded: readList(SIGNUPS_ADDED_KEY) }),
+    running: () => isRunning(activeRoute()),
+    busy: midEdit,
+    adopt: adoptSaved,
+    onStatus: showSaveStatus,
+    onRun: showRunOffer,
+    onAdopt: ({ houses, replaced }) => toast(replaced ? 'Loaded the newer saved list. The one from this phone is in Earlier versions.' : `Loaded your saved list, ${housesText(houses)}`, { ms: 7000 }),
+  });
+  on('#open-versions', 'click', openVersions);
+  on('#run-offer-btn', 'click', continueRun);
+  addEventListener('online', () => sync.sync());
+  addEventListener('pagehide', () => sync.flush());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) sync.flush(); else sync.sync(); });
+  setInterval(() => sync.poke(), 15000);
+  return sync.sync();
 }
 
 // ================================================================== wiring
@@ -1259,7 +1391,8 @@ function init() {
   if (!location.hash) history.replaceState(null, '', isRunning(route) ? '#run' : '#admin');
   if (isRunning(route)) ensureRun(route);
   showView();
-  loadStarter();
+  // The saved list comes first, so starter houses never count as a new list on an empty phone.
+  Promise.race([Promise.resolve().then(startSync).catch(() => {}), sleep(4000)]).then(loadStarter);
 }
 
 init();

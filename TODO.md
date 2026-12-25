@@ -7,3 +7,4 @@ The builder chat delegates each of these to a background helper; David only hear
 3. "Home from" time is not applied: sign-ups have an earliest time, but the house card has no earliest-time field. Decide whether the optimizer should use it (keep the plan screen simple).
 4. Live page test script (/home/david/.claude/jobs/b771a59a/tmp/pw/live-one.mjs) still expects the next house; update it to the current-house-only page.
 5. Visual design pass (paused): David wants visual demos only after features settle. Old variants in variants/ use outdated flows.
+6. Clean up the URLs (David, 2026-12-25). Make the links people see short and tidy: the github.io address, the :8946 self-hosted address, page names (display.html, go.html, signup.html) and any long link parameters. Keep already shared links and printed QR codes working. Ask David before buying a domain or touching caddy.

@@ -57,6 +57,8 @@
 
         <p class="plan-sum" id="plan-sum" aria-live="polite" hidden></p>
         <button type="button" class="linklike best-line" id="best-order" hidden></button>
+        <p class="save-status" id="save-status" role="status" hidden></p>
+        <p class="run-offer" id="run-offer" hidden><span id="run-offer-text"></span> <button type="button" class="linklike" id="run-offer-btn">Continue on this phone</button></p>
 
         <section class="houses" aria-labelledby="stops-h">
           <h2 id="stops-h" class="sr-only">Houses in visiting order</h2>
@@ -123,6 +125,7 @@
       </details>
       <div class="more-links">
         <button type="button" class="btn btn-ghost btn-left" id="end-run" data-then-close hidden>End the current run</button>
+        <button type="button" class="btn btn-ghost btn-left" id="open-versions" data-then-close hidden>Earlier versions</button>
         <button type="button" class="btn btn-danger-ghost btn-left" id="clear-houses" data-then-close>Remove all houses</button>
       </div>
       <details class="map-box advanced">
@@ -137,7 +140,7 @@
           <button type="button" class="btn btn-ghost btn-left" id="load-sample" data-then-close>Load the sample route</button>
         </div>
       </details>
-      <p class="hint">Your route stays on this device. Map data &copy; OpenStreetMap contributors.</p>
+      <p class="hint"><span id="where-saved">Your route stays on this device.</span> Map data &copy; OpenStreetMap contributors.</p>
     </div>
   </dialog>
 
@@ -155,6 +158,18 @@
       <p class="hint">Opens the whole route, with every address, on their phone.</p>
       <code id="share-group" hidden></code>
       <button type="button" class="btn btn-big" id="copy-group-link">Send route to leader</button>
+    </div>
+  </dialog>
+
+  <dialog id="versions" class="sheet" aria-labelledby="versions-h">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <h2 id="versions-h" class="sheet-title">Earlier versions</h2>
+        <button type="button" class="btn btn-ghost icon-btn" data-close aria-label="Close">&times;</button>
+      </div>
+      <p class="hint" id="versions-note" role="status"></p>
+      <ul class="versions-list" id="versions-list"></ul>
+      <button type="button" class="btn btn-big" id="versions-more" hidden>Show older</button>
     </div>
   </dialog>
 

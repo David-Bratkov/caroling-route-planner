@@ -93,6 +93,7 @@ function init() {
   });
 
   load();
+  document.addEventListener('carol:list-loaded', () => { if (!btn.disabled) load(); });
   // Pick up new sign-ups when the planner comes back into view.
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !btn.disabled) load(); });
 }

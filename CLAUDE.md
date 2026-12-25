@@ -4,7 +4,7 @@ Owner: David. He talks from the Claude phone app, often by voice. Short plain re
 
 - Static site, plain ES modules, no build step. Tests: `node --test test/*.test.mjs`.
 - Public: GitHub Pages from `main` (https://david-bratkov.github.io/caroling-route-planner/). Pushing to main deploys.
-- Self-hosted copy: `python3 serve.py 8797` (127.0.0.1 only) behind https://server.tailc426bf.ts.net:8946. serve.py adds /api/resolve (map short links), /api/people (church directory autofill), /api/parse (DeepSeek reads pasted text), /api/signups (n8n sign-ups).
+- Self-hosted copy: `python3 serve.py 8797` (127.0.0.1 only) behind https://server.tailc426bf.ts.net:8946. serve.py adds /api/resolve (map short links), /api/people (church directory autofill), /api/parse (DeepSeek reads pasted text), /api/signups (n8n sign-ups). /api/planner (js/sync.js) autosaves the house list with every earlier version under data/planner/, and run progress; newest change wins, the other goes to history. Restart serve.py after changing it.
 - `data/` is git-ignored and private (church directory, David's addresses). Never commit it or print it.
 - Pages: index.html (planner + run screen, js/app.js, js/run.js), display.html (one live page for everyone: ONLY the current house with its address, never the next one), go.html (other carolers follow the leader), signup.html + qr.html (church sign-up form, stores to n8n data table carol_signups).
 - Addresses: js/geo.js findHouse/suggestHouses only accept the typed house number (Photon, then US Census, then Nominatim); a street-only match is `approx` and needs "Add it anyway". "Upload image" (js/intake.js) reads screenshots; both use addHouses in js/app.js.
