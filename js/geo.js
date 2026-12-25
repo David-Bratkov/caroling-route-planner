@@ -297,17 +297,17 @@ export async function geocode(text, { provider = 'photon', signal, bias } = {}) 
 
 const CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
 const DIRS = { n: 'north', s: 'south', e: 'east', w: 'west', ne: 'northeast', nw: 'northwest', se: 'southeast', sw: 'southwest' };
-const DIR_WORDS = new Set(Object.values(DIRS));
+export const DIR_WORDS = new Set(Object.values(DIRS));
 const SUFFIXES = {
   st: 'street', str: 'street', saint: 'street', ave: 'avenue', av: 'avenue', rd: 'road', dr: 'drive', ln: 'lane', ct: 'court',
   blvd: 'boulevard', pl: 'place', ter: 'terrace', terr: 'terrace', cir: 'circle', pkwy: 'parkway', hwy: 'highway', lp: 'loop',
   trl: 'trail', sq: 'square', aly: 'alley', cv: 'cove', pt: 'point', xing: 'crossing', cres: 'crescent',
 };
-const SUFFIX_WORDS = new Set([...Object.values(SUFFIXES), 'way', 'loop', 'trail', 'row', 'ridge', 'view']);
+export const SUFFIX_WORDS = new Set([...Object.values(SUFFIXES), 'way', 'loop', 'trail', 'row', 'ridge', 'view']);
 const UNIT_RE = /[,\s]+(?:(?:apt|apartment|unit|ste|suite)\b\.?\s*#?\s*|#\s*)([\w-]+)/i;
 const HOUSE_RE = /^\s*(\d{1,6}(?:-\d{1,5})?[a-z]?)\s+(?=\S)/i;
 
-const words = (t) => String(t || '').toLowerCase().replace(/[.']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean)
+export const words = (t) => String(t || '').toLowerCase().replace(/[.']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean)
   .map((w) => DIRS[w] || SUFFIXES[w] || w);
 const splitDir = (ws) => (ws.length > 1 && DIR_WORDS.has(ws[0]) ? [ws[0], ws.slice(1)] : ['', ws]);
 
