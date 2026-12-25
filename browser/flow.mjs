@@ -23,6 +23,9 @@ const GROUPS = {
   form: ['sign-up form', 'phone number on the form', 'standby page'],
   calls: ['ready with a list', 'Share and the caroling link', 'Call buttons', 'a pasted message'],
   plan: ['leader asks and is approved', 'adds houses', 'closes and comes back', 'reorders by dragging', 'map', 'Upload image', 'New sign-ups', 'several houses at once', 'Share and the caroling link'],
+  one: ['ready with a list', 'Share and the caroling link', 'Next house then Undo', 'home server down and quick taps', 'reload keeps the step', 'Finish then Undo'],
+  gps: ['ready with a list', 'Share and the caroling link', 'arrival by GPS'],
+  steps: ['ready with a list', 'Share and the caroling link', 'a run of the version before, at each step'],
   run: ['ready with a list', 'Share and the caroling link', 'run: start', 'new version mid-run', 'church service down', 'home server down', 'quick taps', 'finish'],
   tabs: ['ready with a list', 'Share and the caroling link', 'tabs at every step', 'adds a house mid-run', 'carries on after Finish'],
   versions: ['ready with a list', 'Share and the caroling link', 'the version before and this one'],
@@ -167,7 +170,19 @@ const go = async (x, where, bar = BAR) => {
   else await x.evaluate((h) => { location.hash = h; }, { now: '#run', houses: '#admin', map: '#map' }[where]);
   await x.waitForSelector(SHOWN[where] + ':visible');
 };
-const start = async (x, bar = BAR) => { if (bar) { await go(x, 'now', bar); await text(x, '#run-main', '^Start$'); await x.tap('#run-main'); } else await x.tap('#start-btn'); await text(x, '#run-main', 'Go to'); };
+const ONE = !/`Go to \$\{/.test(readFileSync(ROOT + 'js/run.js', 'utf8')); // one big button a house, "Next house", and no question in between
+const lastTap = new Map();
+/** The big button. With one button a house a second tap within 1.5 s is ignored on purpose, so wait that out. */
+const main = async (x, one = ONE) => { if (one) await sleep(Math.max(0, (lastTap.get(x) || 0) + 1700 - Date.now())); await x.tap('#run-main'); lastTap.set(x, Date.now()); };
+const asked = async (x) => /^Go to/.test(await x.textContent('#run-main'));
+const untilTrack = (x, f, a) => x.waitForFunction(([g, v]) => { const r = JSON.parse(localStorage['carolroute.state.v1']).routes[0], t = JSON.parse(localStorage['carolroute.go.' + r.channelId] || 'null')?.track; return new Function('t', 'v', 'return ' + g)(t || {}, v); }, [f, a], { timeout: 8000 });
+const start = async (x, bar = BAR) => { if (bar) { await go(x, 'now', bar); await text(x, '#run-main', '^Start'); await main(x); } else await x.tap('#start-btn'); await sleep(200); };
+/** Start, and on the way to the first house. */
+const begin = async (x, bar = BAR) => { await start(x, bar); if (await asked(x)) await x.tap('#run-main'); await untilTrack(x, "t.phase === 'traveling'"); };
+/** Arrived. */
+const here = async (x, one = ONE) => { if (one) await x.getByText(/^We.re here/).filter({ visible: true }).first().tap(); else await x.tap('#run-main'); await untilTrack(x, "t.phase === 'at-stop'"); };
+/** On to the next house, from the way there or from singing. */
+const next = async (x, one = ONE) => { const t = await track(x); if (!one) { if (t.phase === 'traveling') await here(x, false); if (!(await asked(x))) await x.tap('#run-main'); await text(x, '#run-main', '^Go to'); await x.tap('#run-main'); } else await main(x, true); await untilTrack(x, "t.phase === 'traveling' && t.cur !== v", t.cur); };
 const track = (x) => x.evaluate(() => { const r = JSON.parse(localStorage['carolroute.state.v1']).routes[0], g = JSON.parse(localStorage['carolroute.go.' + r.channelId] || 'null'); return g && { phase: g.track.phase, cur: g.track.cur, status: g.track.status }; });
 const stored = (x) => x.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.map((s) => s.label));
 const face = async (x) => ({ label: await x.textContent('.run-label'), name: await x.textContent('#run-name'), button: await x.textContent('#run-main') });
@@ -177,9 +192,9 @@ await flow('ready with a list', async () => { // already approved, 14 houses
   const hash = createHash('sha256').update(SECRET).digest('hex'); n.table.set('access', { rid: 'access', hash, state: 'locked', name: 'Sam', at: 1 }); n.table.set('r:' + hash, { rid: 'r:' + hash, hash, state: 'approved', name: 'Sam', at: 1 });
   await p.goto(O + 'signup'); await p.evaluate(([secret, ks]) => {
     localStorage['carolroute.lead'] = JSON.stringify({ secret, name: 'Sam', state: 'approved' });
-    localStorage['carolroute.state.v1'] = JSON.stringify({ version: 2, seenStarters: [], activeRouteId: 'r_a', routes: [{ id: 'r_a', name: 'Caroling', start: { label: 'Ebenezer Church', lat: 45.4088454, lng: -122.627944 }, minutesPerHouse: 5, provider: 'osrm', channelId: [...crypto.getRandomValues(new Uint8Array(20))].map((x) => 'abcdefghjkmnpqrstuvwxyz23456789'[x % 31]).join(''), stops: ks.map((k) => ({ id: 's_' + k, label: k + ' Fake Street, Portland, OR 97267', lat: 45.40 + ((k * 5) % 19) / 900, lng: -122.62 + ((k * 7) % 23) / 900, publicName: '', earliest: '', latest: '', minutes: null, token: 'tok' + k })) }] });
-  }, [SECRET, [101, 103, 104, 107, 112, 115, 118, 121, 123, 126, 129, 131, 135, 139]]);
-  await p.goto(O); await ready(); assert.equal((await houses(p)).length, 14); await text(p, '#save-status', '^Saved$');
+    localStorage['carolroute.state.v1'] = JSON.stringify({ version: 2, seenStarters: [], activeRouteId: 'r_a', routes: [{ id: 'r_a', name: 'Caroling', start: { label: 'Ebenezer Church', lat: 45.4088454, lng: -122.627944 }, minutesPerHouse: 5, provider: 'osrm', channelId: [...crypto.getRandomValues(new Uint8Array(20))].map((x) => 'abcdefghjkmnpqrstuvwxyz23456789'[x % 31]).join(''), stops: ks.map((k) => ({ id: 's_' + k, label: k + ' Fake Street, Portland, OR 97267', lat: k === 202 ? 45.40 + ((201 * 5) % 19) / 900 + 0.0004 : 45.40 + ((k * 5) % 19) / 900, lng: -122.62 + (((k === 202 ? 201 : k) * 7) % 23) / 900, publicName: '', earliest: '', latest: '', minutes: null, token: 'tok' + k })) }] });
+  }, [SECRET, GROUP === 'gps' ? [101, 201, 202, 107] : [101, 103, 104, 107, 112, 115, 118, 121, 123, 126, 129, 131, 135, 139]]);
+  await p.goto(O); await ready(); assert.equal((await houses(p)).length, GROUP === 'gps' ? 4 : 14); await text(p, '#save-status', '^Saved$');
 }, () => p);
 await flow('adds houses', async () => { for (const k of [104, 107, 112, 118]) await add(p, k + ' Fake St, Portland'); await text(p, '#save-status', '^Saved$'); await fits(p, 'planner'); await shot(p, '04-list'); }, () => p);
 await flow('closes and comes back', async () => { const was = await houses(p); await p.close(); p = await L.ctx.newPage(); await p.goto(O); await ready(); assert.deepEqual(await houses(p), was); }, () => p);
@@ -237,22 +252,23 @@ await flow('standby page', async () => {
 });
 const label = (w, ms = 45000) => c.waitForFunction((x) => !document.querySelector('#d-now').hidden && document.querySelector('#d-now-label').textContent.includes(x), w, { timeout: ms });
 await flow('run: start, arrive, next house', async () => {
-  await start(p); await p.tap('#run-main'); await label('on the way'); await shot(p, '12-run'); await shot(c, '13-caroler'); await fits(p, 'run'); await fits(c, 'caroler');
-  const one = await c.textContent('#d-now-name'); await p.tap('#run-main'); await label('singing'); await p.tap('#run-main'); await shot(p, '14-next'); await p.tap('#run-main'); await label('on the way'); assert.notEqual(await c.textContent('#d-now-name'), one);
+  await begin(p); await label('on the way'); await shot(p, '12-run'); await shot(c, '13-caroler'); await fits(p, 'run'); await fits(c, 'caroler');
+  const one = await c.textContent('#d-now-name'); await here(p); await label('singing'); await shot(p, '14-next'); await next(p); await label('on the way'); assert.notEqual(await c.textContent('#d-now-name'), one);
   await c.goto('about:blank'); await c.goto(O); await label('on the way');
 }, () => p);
-await flow('new version mid-run', async () => { const at = await p.textContent('#run-name'); await down(); await up('B'); await p.reload(); await p.waitForSelector('#run-main:visible'); assert.equal(await p.evaluate(() => window.__ver), 'B'); assert.equal(await p.textContent('#run-name'), at); await p.close(); p = await L.ctx.newPage(); await p.goto(O); await p.waitForSelector('#run-main:visible'); assert.equal(await p.textContent('#run-name'), at); await p.tap('#run-main'); await label('singing'); }, () => p);
-await flow('church service down and back', async () => { await down(); await sleep(800); const t = Date.now(); await p.tap('#run-main'); await p.tap('#run-main'); await label('on the way'); console.log('      by the backup after', Date.now() - t, 'ms'); await up('B'); await p.reload(); await p.waitForSelector('#run-main:visible'); await sleep(9000); await p.tap('#run-main'); await label('singing'); await c.reload(); await label('singing'); }, () => p);
-await flow('home server down', async () => { n.down = true; try { await p.reload(); await p.waitForSelector('#run-main:visible'); await p.tap('#run-main'); await p.tap('#run-main'); await label('on the way'); } finally { n.down = false; } }, () => p);
+await flow('new version mid-run', async () => { const at = await p.textContent('#run-name'); await down(); await up('B'); await p.reload(); await p.waitForSelector('#run-main:visible'); assert.equal(await p.evaluate(() => window.__ver), 'B'); assert.equal(await p.textContent('#run-name'), at); await p.close(); p = await L.ctx.newPage(); await p.goto(O); await p.waitForSelector('#run-main:visible'); assert.equal(await p.textContent('#run-name'), at); await here(p); await label('singing'); }, () => p);
+await flow('church service down and back', async () => { await down(); await sleep(800); const t = Date.now(); await next(p); await label('on the way'); console.log('      by the backup after', Date.now() - t, 'ms'); await up('B'); await p.reload(); await p.waitForSelector('#run-main:visible'); await sleep(9000); await here(p); await label('singing'); await c.reload(); await label('singing'); }, () => p);
+await flow('home server down', async () => { n.down = true; try { await p.reload(); await p.waitForSelector('#run-main:visible'); await next(p); await label('on the way'); } finally { n.down = false; } }, () => p);
+const same = async (what) => { // the caroler's page ends on what the leader's phone says, stays there, and so does a page opened later
+  const name = await p.textContent('#run-name'), w = /Heading/.test(await p.textContent('.run-label')) ? 'on the way' : 'singing', ok = () => c.waitForFunction(([x, y]) => !document.querySelector('#d-now').hidden && document.querySelector('#d-now-label').textContent.includes(x) && document.querySelector('#d-now-name').textContent === y, [w, name], { timeout: 30000 });
+  const t = Date.now(); await ok(); const ms = Date.now() - t; await sleep(5000); assert.equal(await c.textContent('#d-now-name'), name); assert.ok((await c.textContent('#d-now-label')).includes(w)); await c.reload(); await ok(); await sleep(1500); assert.equal(await c.textContent('#d-now-name'), name); console.log('      ' + what + ': carolers end on', w, name, 'after', ms, 'ms');
+};
 await flow('quick taps on a slow signal', async () => {
-  const same = async (what) => { // the caroler's page ends on what the leader's phone says, stays there, and so does a page opened later
-    const name = await p.textContent('#run-name'), w = /Heading/.test(await p.textContent('.run-label')) ? 'on the way' : 'singing', ok = () => c.waitForFunction(([x, y]) => !document.querySelector('#d-now').hidden && document.querySelector('#d-now-label').textContent.includes(x) && document.querySelector('#d-now-name').textContent === y, [w, name], { timeout: 30000 });
-    const t = Date.now(); await ok(); const ms = Date.now() - t; await sleep(5000); assert.equal(await c.textContent('#d-now-name'), name); assert.ok((await c.textContent('#d-now-label')).includes(w)); await c.reload(); await ok(); await sleep(1500); assert.equal(await c.textContent('#d-now-name'), name); console.log('      ' + what + ': carolers end on', w, name, 'after', ms, 'ms');
-  };
   jitter = true; writes = dropped = late = 0;
   try {
     // Taps close together give up before sending; taps a little apart give up halfway. Both must end on the newest.
-    for (const [taps, gap, slow, what] of [[6, 40, 250, 'two houses in one go'], [4, 450, 20, 'half a second between taps'], [2, 450, 20, 'done here, next house']]) { n.delay = slow; round = 0; for (let i = 0; i < taps; i++) { await p.tap('#run-main'); await sleep(gap); } await same(what); }
+    for (const [taps, gap, slow, what] of [[6, 40, 250, 'two houses in one go'], [4, 450, 20, 'half a second between taps'], [2, 450, 20, 'done here, next house']]) { n.delay = slow; round = 0; for (let i = 0; i < taps; i++) { await p.tap('#run-main'); await sleep(gap); } if (ONE) await sleep(1700); await same(what); }
+    if (ONE) { const was = await track(p); await sleep(1700); for (let i = 0; i < 3; i++) { await p.tap('#run-main'); await sleep(250); } const now = await track(p); assert.equal(Object.keys(now.status).length, Object.keys(was.status).length + 1, 'three quick taps went on more than one house'); await same('three quick taps, one house'); round = 0; await next(p); await sleep(300); await here(p); await same('next house, then here at once'); }
     console.log('      older statuses that came in late', late); assert.ok(dropped + late > 0, 'no status was overtaken: this did not test the race');
     console.log('      statuses sent', writes, 'given up for a newer one', dropped);
   } finally { jitter = false; n.delay = 0; }
@@ -276,11 +292,11 @@ await flow('hot reload mid-run', async () => {
   assert.deepEqual([s, f1, f2, c, p].map((x) => counts.get(x)), [1, 1, 0, 1, 0], 'reloads: standby, untouched form, typing, caroler, leader mid-run');
   if (WHEELS) { assert.equal(counts.get(f3), 0, 'reloaded under the open wheels'); assert.ok(await f3.isVisible('dialog.tw[open] .tw-done')); await f3.tap('.tw-done'); assert.equal(await f3.inputValue('#su-from'), '18:00'); console.log('      open wheels left alone'); }
   assert.deepEqual([await f2.inputValue('#su-address'), await f2.inputValue('#su-from')], ['104 Fa', '17:15']); assert.equal(await ver(p), old); assert.equal(await p.textContent('#run-name'), at);
-  await p.tap('#run-main'); await label('singing');
+  await here(p); await label('singing');
 }, () => p);
 await flow('finish, tapped quickly', async () => {
   jitter = true; n.delay = 250;
-  try { for (let i = 0; i < 60 && !(await over(p)); i++) { await p.tap('#run-main'); await sleep(40); } await text(c, '#d-headline', 'done for tonight', 30000); await sleep(6000); } finally { jitter = false; n.delay = 0; }
+  try { for (let i = 0; i < 900 && !(await over(p)); i++) { await p.tap('#run-main'); await sleep(40); } await text(c, '#d-headline', 'done for tonight', 30000); await sleep(6000); } finally { jitter = false; n.delay = 0; }
   await text(c, '#d-headline', 'done for tonight', 500); await c.reload(); await text(c, '#d-headline', 'done for tonight'); await shot(c, '15-done'); await shot(p, '16-finished'); }, () => p);
 await flow('hot reload on the list', async () => {
   if (!GROUP) await go(p, 'houses');
@@ -292,9 +308,9 @@ await flow('hot reload on the list', async () => {
   console.log('      versions this tab reloaded for', await p.evaluate(() => sessionStorage['carolroute.reloaded'])); assert.deepEqual([counts.get(p), counts.get(t2), counts.get(t3)], [1, 0, 0], 'reloads: list untouched, leader typing, check list open'); assert.ok(await t3.isVisible('#found-add')); assert.match(await t3.textContent('#found-h'), /Found 4/); await p.waitForSelector('#stop-list li.stop:visible'); assert.deepEqual(await houses(p), was); assert.equal(await t2.inputValue('#stop-address'), '150 Fa'); await shot(p, '17-reloaded');
 }, () => p);
 await flow('tabs at every step of a run', async () => {
-  await start(p);
+  if (ONE) await begin(p); else await start(p);
   // start question, on the way, singing, next question, on the way, singing
-  for (const step of ['who is first', 'on the way', 'singing', 'who is next', 'on the way again', 'singing again']) {
+  for (const step of ONE ? ['on the way', 'singing', 'on the way again', 'singing again'] : ['who is first', 'on the way', 'singing', 'who is next', 'on the way again', 'singing again']) {
     if (!BAR && step === 'who is first') { await p.tap('#run-main'); await sleep(300); continue; } // without the bar there is no way back to this question but Start
     const was = await face(p), marks = await track(p), list = await stored(p);
     for (const where of ['houses', 'map']) {
@@ -306,25 +322,26 @@ await flow('tabs at every step of a run', async () => {
       await go(p, 'now'); const now = await face(p); if (!/^who/.test(step)) assert.deepEqual(now, was, `${step}: after a reload on ${where}`); else if (now.button !== was.button) { console.log('      ' + step + ': the open question closes on a reload,', now.button); await p.tap('#run-main'); await text(p, '#run-main', 'Go to'); }
     }
     if (step === 'singing') { for (const where of ['now', 'houses', 'map']) { await go(p, where); await sleep(500); await fits(p, where); await shot(p, '20-run-' + where); } await go(p, 'now'); }
-    await p.tap('#run-main'); await sleep(200);
+    if (!ONE) await p.tap('#run-main'); else if (/^on the way/.test(step)) await here(p); else await next(p);
+    await sleep(200);
   }
   await label(/Heading/.test((await face(p)).label) ? 'on the way' : 'singing');
 }, () => p);
 const addMidRun = async (x, k) => { await go(x, 'houses'); await add(x, k + ' Fake St, Portland'); await sleep(300); };
 await flow('adds a house mid-run', async () => {
-  await sleep(500); if (/Go to/.test(await p.textContent('#run-main'))) { await p.tap('#run-main'); await sleep(200); }
+  await sleep(500); if (await asked(p)) { await p.tap('#run-main'); await sleep(200); }
   const was = await face(p), marks = await track(p), had = await stored(p), seen = await c.textContent('#d-now-name');
   await addMidRun(p, 161); assert.equal((await stored(p)).length, had.length + 1); assert.deepEqual(await track(p), marks); await go(p, 'now'); assert.deepEqual(await face(p), was); await p.reload(); await go(p, 'now'); assert.deepEqual(await face(p), was); assert.deepEqual(await track(p), marks);
   await c.waitForFunction((x) => document.querySelector('#d-now-name').textContent === x, was.name); void seen;
 }, () => p);
-const finish = async (x) => { for (let i = 0; i < 90 && !(await over(x)); i++) { await x.tap('#run-main'); await sleep(60); } assert.ok(await over(x)); };
+const finish = async (x) => { for (let i = 0; i < 90 && !(await over(x)); i++) { await main(x); await sleep(60); } assert.ok(await over(x)); };
 await flow('carries on after Finish with new houses', async () => {
   await finish(p); await text(c, '#d-headline', 'done for tonight', 30000); const marks = (await track(p)).status, had = await stored(p); await shot(p, '21-finished');
   if (!BAR) { console.log('      this version has no Carry on'); return; }
   await go(p, 'houses'); for (const k of [163, 167]) await add(p, k + ' Fake St, Portland'); await sleep(300); const carry = p.getByRole('button', { name: /^Carry on/ }).filter({ visible: true }).first();
   if (!(await carry.isVisible())) await go(p, 'now'); await shot(p, '22-carry-on'); await p.reload(); await carry.waitFor(); await carry.tap(); await p.waitForSelector('#run-main:visible'); await sleep(300);
   for (const [k, v] of Object.entries(marks)) assert.equal((await track(p)).status[k], v, 'a mark was lost: ' + k);
-  assert.equal((await stored(p)).length, had.length + 2); if (/Go to/.test(await p.textContent('#run-main'))) await p.tap('#run-main'); await label('on the way'); assert.match(await c.textContent('#d-now-name'), /16[37] Fake/); await shot(p, '23-carried-on');
+  assert.equal((await stored(p)).length, had.length + 2); if (await asked(p)) await p.tap('#run-main'); await label('on the way'); assert.match(await c.textContent('#d-now-name'), /16[37] Fake/); await shot(p, '23-carried-on');
   await p.reload(); await go(p, 'now'); await finish(p); await text(c, '#d-headline', 'done for tonight', 30000); assert.equal(Object.keys((await track(p)).status).length, had.length + 2); await c.reload(); await text(c, '#d-headline', 'done for tonight');
 }, () => p);
 await flow('Call buttons, and the number goes nowhere else', async () => {
@@ -335,10 +352,10 @@ await flow('Call buttons, and the number goes nowhere else', async () => {
   n.signups = ks.map((k, i) => ({ id: i + 1, household: 'Family ' + k, address: `${k} Fake Street, Portland, OR 97267`, lat: 45.40 + ((k * 5) % 19) / 900, lng: -122.62 + ((k * 7) % 23) / 900, ready_from: '18:00', no_after: '21:00', phone: `(360) 555-${String(k).padStart(4, '0')}`, created: new Date(Date.now() - 3600000 + i * 1000).toISOString() }));
   sent.length = 0; await p.evaluate(() => dispatchEvent(new Event('online'))); await p.waitForFunction(() => /360/.test(localStorage['carolroute.phones'] || ''));
   const row = p.locator('#stop-list li.stop').nth(1), k2 = parseInt(await row.locator('.stop-name').textContent(), 10); await row.locator('.stop-main').tap(); const call = p.locator('#stop-list li.stop').nth(1).locator('.calls a'); await call.waitFor(); assert.equal(await call.getAttribute('href'), 'tel:' + tel(k2)); await fits(p, 'house with Call'); await shot(p, '24-call-house'); await p.locator('#stop-list li.stop').nth(1).locator('.stop-main').tap();
-  await start(p); await p.tap('#run-main'); await label('on the way');
+  await begin(p); await label('on the way');
   for (let i = 0; i < 3; i++) {
     const k = parseInt(await p.textContent('#run-name'), 10); await p.waitForSelector('.run-call a:visible'); assert.equal(await p.getAttribute('.run-call a', 'href'), 'tel:' + tel(k)); assert.match(await p.textContent('.run-call a'), /^Call \(360\) 555-/); if (!i) { await fits(p, 'run with Call'); await shot(p, '25-call-run'); }
-    await p.tap('#run-main'); await sleep(200); assert.equal(await p.getAttribute('.run-call a', 'href'), 'tel:' + tel(k), 'singing'); await p.tap('#run-main'); await sleep(200); await p.tap('#run-main'); await sleep(200);
+    await here(p); await sleep(200); assert.equal(await p.getAttribute('.run-call a', 'href'), 'tel:' + tel(k), 'singing'); await next(p); await sleep(200);
   }
   await go(p, 'houses'); await go(p, 'map'); await go(p, 'now'); await label('on the way'); await sleep(8000); // the log is sent every 6 seconds
   const sealed = await p.evaluate(() => window.__sealed), shown = await c.evaluate(() => document.documentElement.outerHTML + JSON.stringify({ ...localStorage, ...sessionStorage })), kept = JSON.stringify([...n.table]), log = sent.filter((x) => x.includes('"log"'));
@@ -354,18 +371,71 @@ await flow('a pasted message with four houses', async () => {
     const names = await p.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.map((s) => s.publicName).filter(Boolean)); console.log('      ' + what + ', names kept:', names.join(', ')); assert.ok(names.some((x) => /Zimin/.test(x)));
   }
 }, () => p);
+const undo = (x) => x.getByText('Undo', { exact: true }).filter({ visible: true }).first().tap();
+await flow('Next house then Undo, on a slow signal', async () => {
+  await begin(p); await next(p); await label('on the way'); if (!ONE) await here(p);
+  jitter = true;
+  try {
+    for (const wait of [150, 900, 1700]) for (const at of ['on the way', 'singing']) { // Undo while the first status is still on its way, or just after
+      if (at === 'singing' && (await track(p)).phase !== 'at-stop') await here(p); await sleep(2500); const was = await face(p), marks = await track(p); round = 0;
+      if (ONE) await main(p); else { if (!(await asked(p))) await p.tap('#run-main'); if (await asked(p)) await p.tap('#run-main'); }
+      await sleep(wait); await undo(p); await sleep(100); assert.deepEqual([(await track(p)).cur, (await track(p)).phase], [marks.cur, marks.phase], 'Undo did not go back'); assert.equal((await face(p)).name, was.name); await same(`${at}, Undo after ${wait} ms`);
+      if (at === 'singing') await next(p);
+    }
+    await shot(p, '30-undone');
+  } finally { jitter = false; }
+}, () => p);
+await flow('home server down and quick taps', async () => {
+  n.down = true; jitter = true;
+  try {
+    for (const [taps, gap] of [[5, 40], [4, 450], [3, 1700]]) { round = 0; for (let i = 0; i < taps; i++) { await p.tap('#run-main'); await sleep(gap); } lastTap.set(p, Date.now()); if (await asked(p)) await p.tap('#run-main'); await sleep(300); await same(`${taps} taps, ${gap} ms apart, home server down`); }
+    round = 0; await next(p); await sleep(500); await undo(p); await sleep(200); await same('next house and Undo, home server down');
+  } finally { n.down = false; jitter = false; }
+}, () => p);
+await flow('reload keeps the step and Undo', async () => {
+  for (const at of ['on the way', 'singing']) {
+    const before = await track(p); if (at === 'on the way') await next(p); else await here(p);
+    const was = await face(p), marks = await track(p); await p.reload(); await p.waitForSelector('#run-main:visible'); await sleep(500); assert.deepEqual(await face(p), was, at); assert.deepEqual(await track(p), marks, at); await undo(p); await sleep(300); const now = await track(p);
+    if (at === 'singing' || ONE) assert.deepEqual([now.cur, now.phase], [before.cur, before.phase], 'Undo after a reload, ' + at); if (at === 'on the way') { if (now.cur !== marks.cur) await next(p); }
+  }
+}, () => p);
+await flow('Finish then Undo', async () => {
+  await finish(p); await text(c, '#d-headline', 'done for tonight', 30000); await shot(p, '31-finished'); const said = await p.textContent('#run'); console.log('      finished screen:', said.replace(/\s+/g, ' ').slice(0, 200));
+  await undo(p); await sleep(200); assert.equal(await over(p), false); await same('Finish, then Undo'); await finish(p); await sleep(300); await undo(p); await sleep(200); await same('Finish, and Undo at once'); await finish(p); await text(c, '#d-headline', 'done for tonight', 30000); await sleep(4000); await c.reload(); await text(c, '#d-headline', 'done for tonight');
+}, () => p);
+await flow('arrival by GPS', async () => {
+  const at = (k) => p.evaluate((x) => { const h = JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.find((y) => parseInt(y.label, 10) === x); return { latitude: h.lat, longitude: h.lng, accuracy: 8 }; }, k), stand = async (k) => L.ctx.setGeolocation(await at(k)), cur = async () => { const t = await track(p); return `${t.phase} ${parseInt(await p.textContent('#run-name'), 10)}`; };
+  await L.ctx.setGeolocation({ latitude: 45.4088454, longitude: -122.627944, accuracy: 8 }); await L.ctx.grantPermissions(['geolocation'], { origin: O.replace(/\/$/, '') }); await p.reload(); await sleep(500);
+  await begin(p); await sleep(4000); assert.equal(await cur(), 'traveling 101'); await stand(101); await untilTrack(p, "t.phase === 'at-stop'"); await label('singing'); console.log('      arrived by GPS'); await shot(p, '32-arrived');
+  await next(p); await sleep(6000); assert.equal(await cur(), 'traveling 201', 'arrived while parked at the house before'); await stand(201); await untilTrack(p, "t.phase === 'at-stop'"); assert.equal(await cur(), 'at-stop 201');
+  await next(p); const from = Date.now(); assert.equal(await cur(), 'traveling 202'); await sleep(8000); const parked = await cur(); console.log('      44 m apart, still parked at the first:', parked); if (ONE) assert.equal(parked, 'traveling 202', 'arrived at the close house without moving');
+  await stand(202); await sleep(5000); console.log('      after moving to the second,', Math.round((Date.now() - from) / 1000), 's:', await cur()); if (/^traveling/.test(await cur())) await here(p);
+  await next(p); await sleep(4000); assert.equal(await cur(), 'traveling 107'); await stand(107); await untilTrack(p, "t.phase === 'at-stop'"); await undo(p); await sleep(5000); assert.equal(await cur(), 'traveling 107', 'an arrival that was undone came back');
+}, () => p);
 await flow('the version before and this one, both ways', async () => {
   const swap = async (k, bar) => { await down(); await up(k); await p.reload(); await p.waitForSelector('#stop-list, #run-main', { state: 'attached' }); await sleep(900); assert.equal(await ver(p), await live(), 'the page is not version ' + k); return bar; };
   const keeps = async (what, list, marks, was, bar) => { assert.deepEqual(await stored(p), list, what + ': the list'); assert.deepEqual(await track(p), marks, what + ': the run'); if (was) { await go(p, 'now', bar); assert.deepEqual([(await face(p)).label, (await face(p)).name], [was.label, was.name], what + ': the house'); } console.log('      kept:', what); };
   await swap('OLD'); await go(p, 'houses', false); let list = await stored(p); await swap('A'); await keeps('a list, before to this', list, null);
   await swap('OLD'); await keeps('a list, this to before', list, null); await start(p, false); for (let i = 0; i < 7; i++) { await p.tap('#run-main'); await sleep(120); } // two houses sung, on the way to the third or singing there
   let was = await face(p), marks = await track(p); assert.ok(Object.keys(marks.status).length >= 2); await sleep(2500);
-  await swap('A'); await keeps('half a run, before to this', list, marks, was, BAR); await p.tap('#run-main'); await sleep(200); if (/Go to/.test(await p.textContent('#run-main'))) await p.tap('#run-main'); await addMidRun(p, 161); list = await stored(p); marks = await track(p); await go(p, 'now'); was = await face(p); await sleep(2500);
-  await swap('OLD'); await keeps('half a run with a new house, this to before', list, marks, was, false); await p.tap('#run-main'); await sleep(300); if (/Go to/.test(await p.textContent('#run-main'))) await p.tap('#run-main'); marks = await track(p); was = await face(p); await sleep(2500);
+  await swap('A'); await keeps('half a run, before to this', list, marks, was, BAR); if (marks.phase === 'traveling') await here(p); else await next(p); await addMidRun(p, 161); list = await stored(p); marks = await track(p); await go(p, 'now'); was = await face(p); await sleep(2500);
+  await swap('OLD'); await keeps('half a run with a new house, this to before', list, marks, was, false); await p.tap('#run-main'); await sleep(300); if (await asked(p)) await p.tap('#run-main'); marks = await track(p); was = await face(p); await sleep(2500);
   // the phone lost everything but its access: list and run come from David's server, saved by the version before
   await down(); await up('A'); await p.evaluate(() => { for (const k of Object.keys(localStorage)) if (k !== 'carolroute.lead') localStorage.removeItem(k); }); await p.close(); p = await L.ctx.newPage(); await p.goto(O); await p.waitForFunction((k) => (JSON.parse(localStorage['carolroute.state.v1'] || '{}').routes || [{ stops: [] }])[0]?.stops.length === k, list.length); await p.locator('#run-offer-btn').tap(); await p.waitForSelector('#run-main:visible'); await sleep(500); await keeps('from the server, saved by the version before', list, marks, was, BAR);
   await finish(p); marks = await track(p); await sleep(2500); await swap('OLD'); await keeps('a finished run, this to before', list, marks); await go(p, 'houses', false); await p.waitForSelector('#stop-list li.stop:visible');
-  if (BAR) { await swap('A'); await go(p, 'houses'); await add(p, '163 Fake St, Portland'); await sleep(300); const carry = p.getByRole('button', { name: /^Carry on/ }).filter({ visible: true }).first(); if (!(await carry.isVisible())) await go(p, 'now'); await carry.tap(); await sleep(400); if (/Go to/.test(await p.textContent('#run-main'))) await p.tap('#run-main'); await sleep(2500); list = await stored(p); marks = await track(p); was = await face(p); await swap('OLD'); await keeps('a run carried on, this to before', list, marks, was, false); await finish(p); }
+  if (BAR) { await swap('A'); await go(p, 'houses'); await add(p, '163 Fake St, Portland'); await sleep(300); const carry = p.getByRole('button', { name: /^Carry on/ }).filter({ visible: true }).first(); if (!(await carry.isVisible())) await go(p, 'now'); await carry.tap(); await sleep(400); if (await asked(p)) await p.tap('#run-main'); await sleep(2500); list = await stored(p); marks = await track(p); was = await face(p); await swap('OLD'); await keeps('a run carried on, this to before', list, marks, was, false); await finish(p); }
+}, () => p);
+await flow('a run of the version before, at each step, opened in this one', async () => {
+  const swap = async (k) => { await sleep(1500); await down(); await up(k); await p.reload(); await p.waitForSelector('#stop-list, #run-main', { state: 'attached' }); await sleep(900); assert.equal(await ver(p), await live()); }, old = (t) => t.phase + t.cur;
+  await swap('OLD'); await p.tap('#start-btn'); await text(p, '#run-main', '^Go to'); await swap('A'); await go(p, 'now'); console.log('      first question open:', (await face(p)).button); assert.match((await face(p)).button, /^Start/);
+  await swap('OLD'); await begin(p, false);
+  for (const step of ['on the way', 'singing', 'next question', 'on the way again', 'singing again']) {
+    if (/^singing/.test(step)) await here(p, false); if (step === 'next question') { await p.tap('#run-main'); await text(p, '#run-main', '^Go to'); }
+    const marks = await track(p), list = await stored(p), name = (await face(p)).name; await swap('A'); await go(p, 'now'); assert.deepEqual(await track(p), marks, step); assert.deepEqual(await stored(p), list); if (step !== 'next question') assert.equal((await face(p)).name, name); await same('from the version before, ' + step); if (step === 'singing') await shot(p, '33-from-before');
+    await next(p); const t = await track(p); assert.equal(t.status[marks.cur], 'visited', step + ': the house before is not marked sung'); assert.equal(Object.keys(t.status).length, Object.keys(marks.status).length + 1); if (step !== 'singing again') { await undo(p); await sleep(300); const u = await track(p); if (ONE) assert.equal(old(u), old(marks), step + ': Undo'); }
+    await swap('OLD'); await p.evaluate(() => { location.hash = '#run'; }); await p.waitForSelector('#run-main:visible'); if (/^on the way|question/.test(step) && step !== 'on the way again' && step !== 'on the way') await next(p, false);
+  }
+  await finish(p); await swap('A'); await go(p, 'now'); assert.ok(await over(p)); await text(c, '#d-headline', 'done for tonight', 30000);
 }, () => p);
 console.log('refused hosts', [...refused].join(' ') || 'none'); console.log('errors said by pages:'); for (const x of new Set(said)) console.log('  ', x);
 console.log(failed ? `${failed} FAILED` : 'ALL OK'); await b.close(); kids.forEach((k) => k.kill()); process.exit(failed ? 1 : 0);
