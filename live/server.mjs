@@ -100,8 +100,12 @@ export function liveService({ publicKey, homeUrl = '', file = null, origins = ne
     try { b = JSON.parse(text); } catch { return reply(400, 'bad request'); }
     if (!b || typeof b.pass !== 'string' || !PASS.test(b.pass) || typeof b.topic !== 'string' || !TOPIC.test(b.topic) || typeof b.message !== 'string' || !MESSAGE.test(b.message)) return reply(400, 'bad request');
     if (!(await allowed(b.pass, b.topic))) return reply(403, 'not allowed');
+    // Every status has its own pass, so the time in it gives the order. On a slow signal an older status can arrive after a newer one
+    // (Chrome does not cancel a send that must outlive the page): it is dropped. Only within 30 seconds, so a corrected clock never shuts the leader out.
+    const given = Number(b.pass.split('.')[0]), last = kept.get(b.topic);
+    if (last && last.given > given && last.given - given < 30000) return reply(200, null);
     kept.delete(b.topic);
-    kept.set(b.topic, { message: b.message, at: now(), done: b.done === true });
+    kept.set(b.topic, { message: b.message, at: now(), done: b.done === true, given });
     while (kept.size > 5) kept.delete(kept.keys().next().value);
     save();
     tell(b.topic);
