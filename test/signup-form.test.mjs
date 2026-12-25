@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 
 test('address, name and phone cannot be changed while the form is being sent, and can be again after an error', async () => {
   const nodes = new Map();
+  let focused = '';
   const node = (id) => {
-    if (!nodes.has(id)) nodes.set(id, { id, value: '', defaultValue: '', hidden: false, dataset: {}, on: {}, addEventListener(t, f) { (this.on[t] ??= []).push(f); }, setAttribute() {}, removeAttribute() {}, focus() {}, append() {} });
+    if (!nodes.has(id)) nodes.set(id, { id, value: '', defaultValue: '', hidden: false, dataset: {}, on: {}, addEventListener(t, f) { (this.on[t] ??= []).push(f); }, setAttribute() {}, removeAttribute() {}, focus() { focused = id; }, closest: () => null, scrollIntoView() {}, append() {} });
     return nodes.get(id);
   };
   const sent = [];
@@ -24,11 +25,17 @@ test('address, name and phone cannot be changed while the form is being sent, an
   await import('../js/signup.js');
   Object.assign(node('su-address'), { value: '1 Fake St, Testville' });
   Object.assign(node('su-name'), { value: 'Fake' });
-  node('su-phone').value = '+1 360 555';
   node('su-from').value = '18:00';
   node('su-to').value = '21:00';
-  await node('su-form').on.submit.at(-1)({ preventDefault() {} });
-  assert.equal(node('su-error').dataset.key, 'errPhone', 'half a number is asked about, not sent');
+  const said = (x) => node(`su-${x}-error`).dataset.key;
+  for (const [typed, key] of [['', 'errNoPhone'], ['+1', 'errNoPhone'], ['+1 360 555', 'errPhone']]) {
+    node('su-phone').value = typed;
+    focused = '';
+    await node('su-form').on.submit.at(-1)({ preventDefault() {} });
+    assert.deepEqual([said('phone'), said('address'), said('times'), focused], [key, '', '', 'su-phone'], `"${typed}" is asked about, not sent`);
+    node('su-phone').on.input.forEach((f) => f({ inputType: '' }));
+    assert.equal(said('phone'), '', 'gone while typing');
+  }
   assert.equal(sent.length, 0);
   node('su-phone').value = '+1 360 555 0123';
   const job = node('su-form').on.submit.at(-1)({ preventDefault() {} });
