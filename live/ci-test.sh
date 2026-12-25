@@ -14,7 +14,9 @@ for i in $(seq 1 45); do
   s=$(docker inspect -f '{{.State.Health.Status}}' carol-route); [ "$s" = healthy ] && break; sleep 2
 done
 [ "$s" = healthy ]
-curl -fsS http://10.10.10.21:8091/live/health
+[ "$(curl -fsS http://10.10.10.21:8091/live/health)" = "{\"ok\":true,\"commit\":\"$SHA\"}" ]
+[ "$(docker exec carol-route wget -q -O - http://127.0.0.1:8091/live/run)" = no ]
+[ "$(curl -s -o /dev/null -w '%{http_code}' http://10.10.10.21:8091/live/run)" = 404 ] # not for the network
 curl -fsS http://10.10.10.21:8091/ | grep -q '<title>'
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://10.10.10.21:8091/CLAUDE.md)" = 404 ]
 docker compose down
@@ -29,14 +31,14 @@ git -C "$H/repo.git" update-ref refs/heads/release "$SHA"
 git config --global "url.$H/repo.git.insteadOf" https://github.com/David-Bratkov/caroling-route-planner.git
 running() { docker inspect -f '{{.Config.Image}} {{.State.Status}}' carol-route; }
 sleep 3
-./update.sh now || { cat update/log update/build.log; exit 1; }
+./update.sh || { cat update/log update/build.log; exit 1; }
 [ "$(running)" = "carol-route:$SHA running" ]
 
 # A version that is fine on its own and fails where the real one runs (only there HOME_URL is set).
 BAD=$(git -C "$H/repo.git" -c user.name=ci -c user.email=ci@example.org commit-tree -p "$SHA" -m bad "$SHA^{tree}")
 git -C "$H/repo.git" update-ref refs/heads/release "$BAD"
 printf 'FROM carol-route:%s\nCMD ["sh", "-c", "[ -z \\"$HOME_URL\\" ] && exec node server.mjs; sleep 1000"]\n' "$SHA" | docker build -t "carol-route:$BAD" -
-if ./update.sh now; then exit 1; fi
+if ./update.sh; then exit 1; fi
 cat update/log
 grep -q "after the swap" update/log
 [ "$(running)" = "carol-route:$SHA running" ]

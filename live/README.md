@@ -32,7 +32,7 @@ Port 8091 should be reachable only from Caddy. The clock of docker-01 must be ri
 ## Check
 
     docker compose ps                                              # healthy
-    curl -s https://carol.rfgce.org/live/health                    # {"ok":true}
+    curl -s https://carol.rfgce.org/live/health                    # {"ok":true,"commit":"<the commit in .env>"}
     curl -s -o /dev/null -w '%{http_code}\n' https://carol.rfgce.org/            # 200 (404 with PAGES=off)
     curl -s -o /dev/null -w '%{http_code}\n' https://carol.rfgce.org/CLAUDE.md   # 404
     curl -s -X POST https://carol.rfgce.org/live/write -d '{}'     # {"ok":false,"error":"bad request"}

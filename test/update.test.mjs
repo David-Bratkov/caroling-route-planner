@@ -41,7 +41,7 @@ function setup(t) {
   for (const d of [host, repo, bin, join(fake, 'images'), join(fake, 'kind')]) mkdirSync(d, { recursive: true });
   for (const [f, x] of [['docker', DOCKER], ['wget', WGET]]) { writeFileSync(join(bin, f), x); chmodSync(join(bin, f), 0o755); }
   cpSync(new URL('../live/update.sh', import.meta.url).pathname, join(host, 'update.sh'));
-  const env = { PATH: `${bin}:${process.env.PATH}`, HOME: dir, FAKE: fake, WAIT: '0', NEED_KB: '1', GIT_CONFIG_GLOBAL: join(dir, 'gitconfig') };
+  const env = { PATH: `${bin}:${process.env.PATH}`, HOME: dir, FAKE: fake, WAIT: '0', RETRY: '0', NEED_KB: '1', GIT_CONFIG_GLOBAL: join(dir, 'gitconfig') };
   writeFileSync(env.GIT_CONFIG_GLOBAL, `[user]\nname = t\nemail = t@example.org\n[url "${repo}"]\ninsteadOf = https://github.com/David-Bratkov/caroling-route-planner.git\n`);
   const git = (...a) => execFileSync('git', ['-C', repo, ...a], { env, encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'main');
@@ -80,7 +80,7 @@ test('a released commit is built, tested, swapped in, and then left alone', asyn
   assert.equal(h.calls().match(/compose build/g).length, n);
 });
 
-for (const [kind, why] of [['nobuild', /the build/], ['nostart', /does not start/], ['bad', /no health/], ['liar', /no health/], ['leaky', /serve\.py is not 404/]]) {
+for (const [kind, why] of [['nostart', /does not start/], ['bad', /no health/], ['liar', /no health/], ['leaky', /serve\.py is not 404/]]) {
   test(`a bad version (${kind}) never replaces the running one and is not tried again`, async (t) => {
     const h = setup(t);
     h.commit(kind);
@@ -96,6 +96,23 @@ for (const [kind, why] of [['nobuild', /the build/], ['nostart', /does not start
     assert.equal(h.running(), fix);
   });
 }
+
+test('a build that fails is tried 3 times, minutes apart, then never again', async (t) => {
+  const h = setup(t);
+  const next = h.commit('nobuild');
+  const builds = () => h.calls().match(/compose build/g).length;
+  assert.equal(await h.run(), 1);
+  for (let i = 0; i < 3; i++) await h.run([], { RETRY: '300' });
+  assert.equal(builds(), 1, 'waits between tries');
+  for (let i = 0; i < 4; i++) await h.run();
+  assert.equal(builds(), 3);
+  assert.match(h.log(), /FAILED .* the build, 3 times/);
+  const later = h.commit('nobuild');
+  await h.run();
+  h.set('kind/' + later, 'good');
+  assert.equal(await h.run(), 0);
+  assert.equal(h.running(), later);
+});
 
 test('unhealthy only after the swap: back to the previous one, once', async (t) => {
   const h = setup(t);

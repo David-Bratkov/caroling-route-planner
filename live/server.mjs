@@ -5,7 +5,7 @@
 //   POST /live/write           { pass, topic, message, done }  only the approved leader, see below
 //   GET  /live/stream/<topic>  Server-Sent Events, <topic> is a one-way hash of the code in the link
 //   GET  /live/now/<topic>     the same once, for phones where the stream does not work
-//   GET  /live/health
+//   GET  /live/health          { ok, commit }  the commit that is running (the repo is public)
 //   GET  /live/run              yes or no, only from inside the container (update.sh)
 //
 // Who may write: David's server signs a pass for the phone he approved, for one topic, and this
@@ -50,7 +50,7 @@ export function pages(dir) {
   };
 }
 
-export function liveService({ publicKey, homeUrl = '', file = null, origins = new Set(), site = null, pingMs = 15000, askMs = 5000, freshMs = FRESH_MS, maxStreams = 600, perIp = 200, now = Date.now } = {}) {
+export function liveService({ publicKey, homeUrl = '', file = null, origins = new Set(), site = null, commit = '', pingMs = 15000, askMs = 5000, freshMs = FRESH_MS, maxStreams = 600, perIp = 200, now = Date.now } = {}) {
   const key = createPublicKey(publicKey);
   let kept = new Map(); // topic -> { message, at }
   if (file) try { kept = new Map(JSON.parse(readFileSync(file, 'utf8'))); } catch { /* first start */ }
@@ -114,10 +114,11 @@ export function liveService({ publicKey, homeUrl = '', file = null, origins = ne
     const head = { 'Cache-Control': 'no-store, no-transform', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', ...(origins.has(origin) ? { 'Access-Control-Allow-Origin': origin } : {}) };
     const reply = (code, error) => { if (!res.headersSent) res.writeHead(code, { ...head, 'Content-Type': 'application/json' }).end(JSON.stringify(error ? { ok: false, error } : { ok: true })); };
     const ip = String((req.headers['x-forwarded-for'] || '').split(',').pop().trim() || 'local').slice(0, 64);
+    // Any page may ask this: David's host page compares the commit with the released one.
+    if (req.url === '/live/health') return res.writeHead(200, { ...head, 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, ...(commit ? { commit } : {}) }));
     if (origin && !origins.has(origin)) return reply(403, 'not allowed');
-    if (req.url === '/live/health') return reply(200, null);
-    // For update.sh inside the container: is a run on? Not for anyone coming through Caddy.
-    if (req.url === '/live/run' && !req.headers['x-forwarded-for']) return res.writeHead(200, { ...head, 'Content-Type': 'text/plain' }).end([...kept.values()].some((k) => !k.done && now() - k.at < RUN_MS) ? 'yes' : 'no');
+    // For update.sh inside the container: is a run on? Not for anyone coming through Caddy or the network.
+    if (req.url === '/live/run' && !req.headers['x-forwarded-for'] && /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress)) return res.writeHead(200, { ...head, 'Content-Type': 'text/plain' }).end([...kept.values()].some((k) => !k.done && now() - k.at < RUN_MS) ? 'yes' : 'no');
     if (req.url === '/live/write') {
       if (req.method === 'OPTIONS') return res.writeHead(204, { ...head, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Max-Age': '600' }).end();
       if (req.method !== 'POST') return reply(404, 'not found');
@@ -150,12 +151,16 @@ export function liveService({ publicKey, homeUrl = '', file = null, origins = ne
   };
 }
 
+/** The commit this was built from (build.mjs), or ''. */
+function builtFrom() { try { return readFileSync(new URL('./commit', import.meta.url), 'utf8').trim(); } catch { return ''; } }
+
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const env = process.env;
   const s = liveService({
     publicKey: readFileSync(new URL('./public-key.pem', import.meta.url), 'utf8'),
     homeUrl: env.HOME_URL || '',
     file: env.STATE_FILE || null,
+    commit: builtFrom(),
     site: env.PAGES === 'on' ? pages(fileURLToPath(new URL('.', import.meta.url))) : null,
     origins: new Set((env.SITES || '').split(/[\s,]+/).filter(Boolean)),
   });

@@ -45,4 +45,5 @@ if (!/^[a-z0-9-]{2,30}$/.test(WORD) || list['/' + WORD]) throw new Error('bad WO
 list['/' + WORD] = { ...list['/display.html'], file: '/display.html' }; // the carolers' link
 writeFileSync(join(out, 'site.json'), JSON.stringify(list));
 for (const f of ['server.mjs', 'public-key.pem', 'package.json']) cpSync(join(src, 'live', f), join(out, f));
+if (/^[0-9a-f]{40}$/.test(process.env.COMMIT || '')) writeFileSync(join(out, 'commit'), process.env.COMMIT); // shown in /live/health
 console.log(`${files.length} files`);

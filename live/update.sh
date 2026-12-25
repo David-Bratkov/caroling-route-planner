@@ -22,6 +22,8 @@ TEST=carol-route-check
 TEST_PORT=18091
 KEEP=3
 NEED_KB=${NEED_KB:-2000000} # free disk space before a build
+TRIES=3                     # builds of one commit before it counts as failed
+RETRY=${RETRY:-300}         # seconds between them (GitHub or the network can be down for a moment)
 WAIT=${WAIT:-2}             # seconds between two looks at a starting container
 NODE_USER=1000
 
@@ -84,11 +86,12 @@ works() {
 
 remove_test() { docker rm -f -v "$TEST" >/dev/null 2>&1; }
 # The new image on its own: loopback only, throwaway state, no access to the real one.
+# No memory or process limit: docker-01 cannot apply one and would refuse to start it.
 test_image() {
   remove_test
   why="does not start"
   docker run -d --name "$TEST" --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --memory 128m --pids-limit 64 --tmpfs "/state:uid=$NODE_USER,mode=700" -e PAGES=on \
+    --tmpfs "/state:uid=$NODE_USER,mode=700" -e PAGES=on \
     -p "127.0.0.1:$TEST_PORT:8091" "$NAME:$1" >/dev/null 2>&1 && works "http://127.0.0.1:$TEST_PORT" on "$1"
   r=$?
   remove_test
@@ -189,13 +192,25 @@ git -C "$G" merge-base --is-ancestor "$have" "$want" 2>/dev/null || stop "refuse
 [ "$MODE" = now ] || no_run || stop "$(short "$want") waits: a caroling run is on, or the service cannot tell"
 
 if ! has_image "$want"; then
+  n=0 last=0 tried=
+  [ ! -f "$U/tries" ] || read -r tried n last < "$U/tries"
+  [ "$tried" = "$want" ] || { n=0; last=0; }
+  now=$(date +%s)
+  [ "$MODE" != cron ] || [ "$((now - last))" -ge "$RETRY" ] || exit 0
   free=$(df -Pk "$(docker info -f '{{.DockerRootDir}}' 2>/dev/null)" 2>/dev/null | awk 'NR==2 {print $4}')
   [ "${free:-0}" -ge "$NEED_KB" ] || stop "$(short "$want") waits: not enough free disk space"
   log "building $(short "$want")"
   if ! limit 900 env COMMIT="$want" docker compose build "$NAME" > "$U/build.log" 2>&1; then
+    n=$((n + 1))
+    if [ "$n" -lt "$TRIES" ]; then
+      echo "$want $n $(date +%s)" > "$U/tries"
+      stop "the build of $(short "$want") did not work ($n of $TRIES). Trying again in $((RETRY / 60)) minutes"
+    fi
+    rm -f "$U/tries"
     mark_failed "$want"
-    stop "FAILED $(short "$want"): the build. See update/build.log. Still on $(short "$have")"
+    stop "FAILED $(short "$want"): the build, $TRIES times. See update/build.log. Still on $(short "$have")"
   fi
+  rm -f "$U/tries"
 fi
 
 if ! test_image "$want"; then

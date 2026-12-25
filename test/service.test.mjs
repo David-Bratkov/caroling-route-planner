@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync, statSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { fakeN8n, KEYS } from './fake-n8n.mjs';
 import { passFor } from '../js/access.js';
 import { liveService, pages } from '../live/server.mjs';
@@ -248,4 +248,16 @@ test('says whether a run is on, only from inside', async (t) => {
   await write({ ...m, pass: await pass(m.topic) });
   clock += 91 * 60e3;
   assert.equal(await run(), 'no');
+});
+
+test('health names the running commit for any page; the question about a run is only answered on this machine itself', async (t) => {
+  const s = liveService({ publicKey: KEYS.publicKey, commit: 'c'.repeat(40) });
+  const port = await s.start(0, '0.0.0.0');
+  t.after(() => s.stop());
+  const r = await fetch(`http://127.0.0.1:${port}/live/health`, { headers: { Origin: 'https://server.example' } });
+  assert.equal(r.headers.get('access-control-allow-origin'), '*');
+  assert.equal(await r.text(), JSON.stringify({ ok: true, commit: 'c'.repeat(40) }));
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}/live/run`)).text(), 'no');
+  const lan = Object.values(networkInterfaces()).flat().find((x) => x.family === 'IPv4' && !x.internal);
+  if (lan) assert.equal((await fetch(`http://${lan.address}:${port}/live/run`)).status, 404);
 });
