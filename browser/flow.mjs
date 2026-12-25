@@ -6,7 +6,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { execSync, spawn } from 'node:child_process';
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fakeN8n, KEYS } from '../test/fake-n8n.mjs';
 
@@ -83,21 +83,36 @@ const houses = (p) => p.$$eval('#stop-list li.stop .stop-name', (a) => a.map((x)
 const add = async (p, t) => { await p.fill('#stop-address', t); await p.click('#add-stop-btn'); await p.waitForFunction((k) => [...document.querySelectorAll('#stop-list .stop-name')].some((x) => x.textContent.startsWith(k)), t.split(' ')[0] + ' '); };
 const fits = async (p, l) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), l + ' is wider than the phone');
 const ready = async () => { await p.waitForSelector('#stop-list li.stop:visible'); await sleep(300); };
+/** Set a time on the sign-up form as a person does: iPhones have the 12-hour wheels (5-minute steps), others the browser's own input. */
+const WHEELS = existsSync(ROOT + 'js/time-wheel.js') && /iPhone|iPad/.test(devices['iPhone 15'].userAgent);
+const setTime = async (x, box, hhmm) => {
+  if (!WHEELS) return x.fill(box, hhmm);
+  const [h, m] = hhmm.split(':').map(Number);
+  await x.tap(box + '-btn'); await x.waitForSelector('dialog.tw[open]');
+  for (const [wheel, row] of [['hour', String((h + 11) % 12 + 1)], ['minute', String(m).padStart(2, '0')], ['half', h < 12 ? 'AM' : 'PM']]) {
+    const at = x.locator(`#tw-${wheel} .tw-row`).getByText(row, { exact: true });
+    await at.evaluate((n) => { n.parentElement.scrollTop = n.offsetHeight * [...n.parentElement.children].indexOf(n); }); // where a finger's swipe ends
+    await x.waitForFunction(([w, t]) => document.querySelector(`#tw-${w} [aria-selected="true"]`)?.textContent === t, [wheel, row]);
+  }
+  await x.tap('.tw-done'); await x.waitForSelector('dialog.tw', { state: 'hidden' });
+  assert.equal(await x.inputValue(box), hhmm); assert.equal(await x.textContent(box + '-btn'), `${(h + 11) % 12 + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`);
+};
 let failed = 0;
-const flow = async (name, f, p) => { const t = Date.now(); try { await f(); console.log('ok  ', name, Date.now() - t, 'ms'); } catch (e) { failed++; console.log('FAIL', name, e.message.slice(0, 500), (e.stack.match(/flow\.mjs:\d+/g) || []).slice(0, 2).join()); if (p && p()) await shot(p(), 'FAIL-' + name.replace(/\W+/g, '-')).catch(() => {}); } };
+const ONLY = process.env.ONLY; // e.g. ONLY="sign-up form"; the later flows need the earlier ones
+const flow = async (name, f, p) => { if (ONLY && !name.includes(ONLY)) return; const t = Date.now(); try { await f(); console.log('ok  ', name, Date.now() - t, 'ms'); } catch (e) { failed++; console.log('FAIL', name, e.message.slice(0, 500), (e.stack.match(/flow\.mjs:\d+/g) || []).slice(0, 2).join()); if (p && p()) await shot(p(), 'FAIL-' + name.replace(/\W+/g, '-')).catch(() => {}); } };
 
 let L = await phone('leader'), p = L.page, D = await phone('host'), d = D.page, C = await phone('caroler'), c = C.page, code = '';
 await flow('sign-up form', async () => {
   const { page: s } = await phone('family');
-  await s.goto(O + 'signup'); await text(s, 'h1', 'Колядки'); await fits(s, 'form'); await shot(s, '01-signup');
+  await s.goto(O + 'signup'); await text(s, 'h1', 'Колядки'); if (WHEELS) await s.waitForSelector('#su-to-btn'); await fits(s, 'form'); await shot(s, '01-signup');
   assert.deepEqual([await s.inputValue('#su-from'), await s.inputValue('#su-to')], ['18:00', '21:00']);
-  const box = await s.$$eval('.su-times label, .su-times input', (a) => a.map((x) => { const r = x.getBoundingClientRect(); return [r.top, r.height, r.left, r.right].map(Math.round); }));
+  const box = await s.$$eval('.su-times label, .su-times input, .su-times button', (a) => a.filter((x) => x.checkVisibility()).map((x) => { const r = x.getBoundingClientRect(); return [r.top, r.height, r.left, r.right].map(Math.round); }));
   console.log('      labels and time boxes [top, height, left, right]', JSON.stringify(box)); assert.equal(box[1][0], box[3][0]); assert.ok(box[1][3] <= box[3][2]);
   await s.fill('#su-address', '104 Fake St'); await s.waitForSelector('#su-address-list li'); await s.tap('#su-address-list li'); assert.match(await s.inputValue('#su-address'), /104 Fake St/);
-  await s.fill('#su-from', '06:00'); await s.tap('#su-send'); await text(s, '#su-sure-text', '6:00 утра'); await shot(s, '02-morning'); assert.equal(signups.length, 0);
-  await s.tap('#su-change'); await s.fill('#su-from', '18:30'); await s.fill('#su-to', '18:15'); await s.tap('#su-send'); await text(s, '#su-error', 'позже');
-  await s.fill('#su-to', '20:13'); await s.tap('#lang'); await text(s, 'h1', 'Carolers at'); await s.tap('#su-send'); await s.waitForSelector('#su-thanks:visible');
-  assert.deepEqual([signups[0].ready_from, signups[0].no_after], ['18:30', '20:13']); assert.ok(signups[0].lat); await s.reload(); await text(s, 'h1', 'Carolers at');
+  await setTime(s, '#su-from', '06:00'); await s.tap('#su-send'); await text(s, '#su-sure-text', '6:00 утра'); await shot(s, '02-morning'); assert.equal(signups.length, 0);
+  await s.tap('#su-change'); await setTime(s, '#su-from', '18:30'); await setTime(s, '#su-to', '18:15'); await s.tap('#su-send'); await text(s, '#su-error', 'позже');
+  await setTime(s, '#su-to', '20:15'); await s.tap('#lang'); await text(s, 'h1', 'Carolers at'); await s.tap('#su-send'); await s.waitForSelector('#su-thanks:visible');
+  assert.deepEqual([signups[0].ready_from, signups[0].no_after], ['18:30', '20:15']); assert.ok(signups[0].lat); await s.reload(); await text(s, 'h1', 'Carolers at');
 });
 await flow('leader asks and is approved', async () => {
   await d.goto(HOST + 'approve'); await text(d, '#say', '^Open'); await p.goto(O + 'lead'); await p.fill('#ask-name', 'Sam'); await shot(p, '03-ask'); await p.tap('#ask-btn'); await p.waitForSelector('#wait:visible');
@@ -157,7 +172,7 @@ const renewed = async (x, want, what) => { await x.waitForFunction((v) => docume
 const live = async () => (await (await fetch(`http://127.0.0.1:${app}/version.json`)).json()).version;
 await flow('hot reload mid-run', async () => {
   const { page: s } = await phone('stranger'), { page: f1 } = await phone('family untouched'), { page: f2 } = await phone('family typing');
-  await s.goto(O); await text(s, '#d-headline', M); await f1.goto(O + 'signup'); await f2.goto(O + 'signup'); await f2.fill('#su-address', '104 Fa'); await f2.fill('#su-from', '17:15'); await c.goto(O + '2026#' + code); await label('on the way');
+  await s.goto(O); await text(s, '#d-headline', M); await f1.goto(O + 'signup'); await f2.goto(O + 'signup'); await f2.fill('#su-address', '104 Fa'); await setTime(f2, '#su-from', '17:15'); await c.goto(O + '2026#' + code); await label('on the way');
   const house = await c.textContent('#d-now-name'), at = await p.textContent('#run-name'), old = await ver(p); assert.equal(await ver(c), old);
   for (const x of [s, f1, f2, c, p]) count(x);
   await down(); await up('C'); const now = await live(); assert.notEqual(now, old); const t = Date.now();
