@@ -470,3 +470,4 @@ export function suggestInsertion(input, order, newStop, opts = {}) {
   out.sort((x, y) => x.cost - y.cost || x.position - y.position);
   return out.slice(0, opts.limit || 3);
 }
+

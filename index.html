@@ -30,31 +30,14 @@
       <img class="brand-mark" src="icons/icon.svg" alt="" width="32" height="32">
       <span class="brand-name">Carol Route</span>
     </a>
-    <nav class="tabs" aria-label="Sections">
-      <a href="#admin" data-view="admin">Plan</a>
-      <a href="#admin" id="jump-share">Share</a>
-    </nav>
     <button type="button" class="btn btn-ghost more-btn" id="open-more" aria-haspopup="dialog">More</button>
   </header>
 
   <main id="main" tabindex="-1">
-    <!-- ================= PLAN (organizer): one route for the whole caroling session ================= -->
+    <!-- ================= PLAN: the houses, in visiting order ================= -->
     <section id="view-admin" class="view plan" aria-labelledby="admin-title">
       <h1 id="admin-title" class="sr-only">Plan the caroling route</h1>
       <div id="admin-body">
-        <section class="start-card" aria-label="Start">
-          <div class="field ac start-addr">
-            <label for="route-start">Start from</label>
-            <input id="route-start" type="text" autocomplete="off" enterkeyhint="done" placeholder="Where the group meets" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="route-start-list">
-            <ul class="ac-list" id="route-start-list" role="listbox" aria-label="Start address suggestions" hidden></ul>
-          </div>
-          <div class="field start-time">
-            <label for="route-time">Start time</label>
-            <input id="route-time" type="time">
-          </div>
-          <p class="hint start-hint" id="route-start-picked"></p>
-        </section>
-
         <form id="add-stop" class="add-bar" novalidate>
           <div class="field ac">
             <label for="stop-address" class="sr-only">Add a house address</label>
@@ -68,58 +51,32 @@
           <button type="button" class="linklike add-paste" id="open-paste">Paste messages or screenshot</button>
         </form>
 
-        <section class="plan-sum" id="plan-sum" aria-labelledby="sum-h" hidden>
-          <h2 id="sum-h" class="sr-only">Finish time</h2>
-          <div class="sum-top">
-            <div class="sum-finish"><span class="sum-label">Finish</span> <strong id="sum-finish">--</strong></div>
-            <button type="button" class="btn btn-small" id="optimize" hidden>Suggest best order</button>
-          </div>
-          <p class="sum-sub" id="sum-sub"></p>
-          <p class="sum-delta" id="sum-delta"></p>
-          <p class="hint" id="optimize-status" aria-live="polite"></p>
-        </section>
+        <p class="plan-sum" id="plan-sum" aria-live="polite" hidden></p>
+        <button type="button" class="linklike best-line" id="best-order" hidden></button>
 
         <section class="houses" aria-labelledby="stops-h">
-          <h2 id="stops-h" class="sr-only">Houses in visiting order <span id="stop-count"></span></h2>
-          <div class="start-row" aria-hidden="true">
-            <span class="pt-dot">S</span><span class="pt-name">Start</span><span class="pt-time" id="start-time-label"></span>
-          </div>
+          <h2 id="stops-h" class="sr-only">Houses in visiting order</h2>
           <ol class="stop-list" id="stop-list" aria-label="Houses in visiting order"></ol>
           <div class="houses-empty" id="houses-empty" hidden>
-            <p>No houses yet. Type an address above and press Enter.</p>
+            <p>No houses yet. Type an address above.</p>
             <button type="button" class="linklike" id="load-sample-empty">Or try a sample route</button>
           </div>
-          <div class="start-row end-row" id="end-row" hidden>
-            <span class="pt-dot">E</span><span class="pt-name" id="end-name">End</span><span class="pt-time" id="end-time"></span>
-          </div>
-        </section>
-
-        <details class="map-box" id="map-box">
-          <summary>Map</summary>
-          <div id="map" role="region" aria-label="Route map"></div>
-        </details>
-
-        <section class="card" id="share" aria-labelledby="share-h" hidden>
-          <h2 id="share-h">Share</h2>
-          <p class="note"><strong>Families never see addresses or the full route.</strong> Their link only says if the carolers are at their door, on the way, next, or how many stops away.</p>
-          <h3 class="sub">Caroler group</h3>
-          <p class="hint">Other carolers open the Go page and paste this group code. Only the phone that presses Start sends updates.</p>
-          <div class="row-actions">
-            <button type="button" class="btn btn-small" id="copy-group-code">Copy group code</button>
-          </div>
-          <h3 class="sub">Screen link (TV or group chat)</h3>
-          <div class="share-row">
-            <code class="share-url" id="share-general"></code>
-            <button type="button" class="btn btn-small" data-copy-target="share-general">Copy</button>
-          </div>
-          <h3 class="sub">One link per household</h3>
-          <ul class="share-list" id="share-list"></ul>
         </section>
         <p class="sr-only" id="sr-status" aria-live="polite"></p>
       </div>
+      <div class="plan-bar" id="plan-bar">
+        <button type="button" class="btn btn-primary btn-huge" id="start-btn">Start</button>
+        <button type="button" class="btn btn-huge" id="share-btn">Share</button>
+      </div>
     </section>
 
-    <!-- ================= COMPARE (admin sub-tab) ================= -->
+    <!-- ================= RUN: the leader's phone (same screen as go.html) ================= -->
+    <section id="view-run" class="view" aria-label="Caroling run" hidden>
+      <a href="#admin" class="linklike run-back" id="run-back">Edit plan</a>
+      <div class="run" id="run"></div>
+    </section>
+
+    <!-- ================= COMPARE (from More) ================= -->
     <section id="view-compare" class="view" aria-labelledby="compare-title" hidden>
       <h1 id="compare-title" class="view-title">Compare drive time sources</h1>
       <p><a href="#admin" class="linklike">Back to the plan</a></p>
@@ -133,91 +90,7 @@
         <div id="compare-out"></div>
       </section>
     </section>
-
-    <!-- ================= GO (caroler group) ================= -->
-    <section id="view-go" class="view go" aria-labelledby="go-title" hidden>
-      <h1 id="go-title" class="sr-only">Caroler group</h1>
-      <div class="go-top">
-        <div class="field grow">
-          <label for="go-route">Route</label>
-          <select id="go-route"></select>
-        </div>
-        <div class="chan" id="go-chan" aria-live="polite"><span class="dot" aria-hidden="true"></span><span class="chan-text">Not connected</span></div>
-      </div>
-      <p class="go-role" id="go-role"></p>
-
-      <div class="arrive-prompt" id="arrive-prompt" role="alertdialog" aria-labelledby="arrive-q" hidden>
-        <p class="arrive-q" id="arrive-q">Arrived?</p>
-        <div class="arrive-btns">
-          <button type="button" class="btn btn-primary btn-huge" id="arrive-yes">Yes</button>
-          <button type="button" class="btn btn-huge btn-ghost" id="arrive-no">Not yet</button>
-        </div>
-      </div>
-
-      <article class="next-card" id="next-card" aria-live="polite">
-        <div class="next-label" id="next-label">Next house</div>
-        <h2 class="next-name" id="next-name">Not started</h2>
-        <p class="next-addr" id="next-addr"></p>
-        <p class="next-eta" id="next-eta"></p>
-        <a class="btn btn-primary btn-huge btn-nav" id="nav-main" target="_blank" rel="noopener" hidden>Navigate</a>
-        <div class="nav-alt" id="nav-alt" hidden>
-          <a id="nav-alt-1" target="_blank" rel="noopener"></a>
-          <a id="nav-alt-2" target="_blank" rel="noopener"></a>
-          <button type="button" class="linklike" id="copy-address">Copy address</button>
-        </div>
-      </article>
-
-      <div class="go-actions" id="go-actions">
-        <button type="button" class="btn btn-primary btn-huge" id="g-start">Start route</button>
-        <button type="button" class="btn btn-primary btn-huge" id="g-arrived" hidden>Arrived</button>
-        <button type="button" class="btn btn-primary btn-huge" id="g-done" hidden>Done singing (next)</button>
-        <div class="go-secondary">
-          <button type="button" class="btn btn-huge btn-ghost" id="g-skip" hidden>Skip</button>
-          <button type="button" class="btn btn-huge btn-ghost" id="g-undo" hidden>Undo</button>
-        </div>
-        <button type="button" class="btn btn-small btn-ghost" id="g-takeover" hidden>Make this phone the leader</button>
-      </div>
-
-      <p class="go-after" id="go-after"></p>
-
-      <section class="card go-settings" aria-labelledby="go-set-h">
-        <h2 id="go-set-h" class="sub">This phone</h2>
-        <div class="field">
-          <label for="nav-app">Navigate with</label>
-          <select id="nav-app">
-            <option value="google">Google Maps</option>
-            <option value="apple">Apple Maps</option>
-            <option value="waze">Waze</option>
-          </select>
-        </div>
-        <label class="toggle"><input type="checkbox" id="auto-arrive"> Auto-detect arrival (uses location, within 80 m)</label>
-        <p class="hint" id="auto-arrive-status" aria-live="polite"></p>
-        <details class="more">
-          <summary>Add Carol Route to your home screen</summary>
-          <p class="hint" id="a2hs-tip">So you can jump back from the maps app in one tap. iPhone: Share button, then "Add to Home Screen". Android Chrome: menu, then "Add to Home screen" or "Install app".</p>
-          <button type="button" class="btn btn-small" id="a2hs-btn" hidden>Install app</button>
-        </details>
-        <details class="more">
-          <summary>Join a group (paste a group code)</summary>
-          <div class="field">
-            <label for="join-code">Group code from the organizer</label>
-            <textarea id="join-code" rows="3" spellcheck="false"></textarea>
-          </div>
-          <button type="button" class="btn" id="join-go">Join</button>
-          <p class="hint" id="join-status" aria-live="polite"></p>
-        </details>
-        <details class="more">
-          <summary>Remaining schedule</summary>
-          <ol class="timeline" id="go-remaining"></ol>
-        </details>
-        <button type="button" class="btn btn-small btn-danger-ghost" id="g-reset" hidden>Reset tracking</button>
-      </section>
-    </section>
   </main>
-
-  <footer class="site-footer">
-    <p>Your route stays on this device. Map data &copy; OpenStreetMap contributors.</p>
-  </footer>
 
   <dialog id="more" class="sheet" aria-labelledby="more-h">
     <div class="sheet-inner">
@@ -225,44 +98,60 @@
         <h2 id="more-h" class="sheet-title">More</h2>
         <button type="button" class="btn btn-ghost icon-btn" data-close aria-label="Close">&times;</button>
       </div>
-      <div class="field">
-        <label for="route-name">Name families see</label>
-        <input id="route-name" type="text" autocomplete="off" placeholder="Christmas caroling">
+      <div class="field ac">
+        <label for="route-start">Starting point</label>
+        <input id="route-start" type="text" autocomplete="off" enterkeyhint="done" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="route-start-list">
+        <ul class="ac-list" id="route-start-list" role="listbox" aria-label="Starting point suggestions" hidden></ul>
+        <button type="button" class="linklike small-link" id="reset-start" hidden>Start at Ebenezer Church again</button>
       </div>
       <div class="field-row">
         <div class="field">
-          <label for="route-date">Date</label>
-          <input id="route-date" type="date">
+          <label for="route-name">Name families see</label>
+          <input id="route-name" type="text" autocomplete="off" placeholder="Christmas caroling">
         </div>
         <div class="field">
-          <label for="route-mins">Minutes at each house</label>
+          <label for="route-mins">Minutes per house</label>
           <input id="route-mins" type="number" min="1" max="60" step="1" inputmode="numeric">
         </div>
-      </div>
-      <fieldset class="field">
-        <legend>After the last house</legend>
-        <div class="seg">
-          <label><input type="radio" name="endMode" value="none"> Stop there</label>
-          <label><input type="radio" name="endMode" value="round"> Back to start</label>
-          <label><input type="radio" name="endMode" value="fixed"> Somewhere else</label>
-        </div>
-      </fieldset>
-      <div class="field ac" id="end-field" hidden>
-        <label for="route-end">End address</label>
-        <input id="route-end" type="text" autocomplete="off" placeholder="Church, cocoa party, etc." role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="route-end-list">
-        <ul class="ac-list" id="route-end-list" role="listbox" aria-label="End address suggestions" hidden></ul>
-        <p class="hint" id="route-end-picked"></p>
       </div>
       <div class="field">
         <label for="route-provider">Drive times from</label>
         <select id="route-provider"></select>
-        <p class="hint">Driving by car. The suggested order is the shortest drive that keeps everyone on time.</p>
       </div>
+      <details class="map-box" id="map-box">
+        <summary>Map</summary>
+        <div id="map" role="region" aria-label="Route map"></div>
+      </details>
       <div class="more-links">
-        <button type="button" class="btn btn-ghost btn-left" id="open-settings" data-then-close>Google key and backup</button>
         <a class="btn btn-ghost btn-left" href="#compare">Compare drive time sources</a>
+        <button type="button" class="btn btn-ghost btn-left" id="open-settings" data-then-close>Google key and backup</button>
         <button type="button" class="btn btn-ghost btn-left" id="load-sample" data-then-close>Load the sample route</button>
+        <button type="button" class="btn btn-ghost btn-left" id="end-run" data-then-close hidden>End the current run</button>
         <button type="button" class="btn btn-danger-ghost btn-left" id="clear-houses" data-then-close>Remove all houses</button>
+      </div>
+      <p class="hint">Your route stays on this device. Map data &copy; OpenStreetMap contributors.</p>
+    </div>
+  </dialog>
+
+  <dialog id="share-dlg" class="sheet" aria-labelledby="share-h">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <h2 id="share-h" class="sheet-title">Share</h2>
+        <button type="button" class="btn btn-ghost icon-btn" data-close aria-label="Close">&times;</button>
+      </div>
+      <h3 class="sub">Other carolers' phones</h3>
+      <p class="hint">Holds every address, so send it only to your group. Their phones follow yours.</p>
+      <div class="share-row">
+        <code class="share-url clamp" id="share-group"></code>
+        <button type="button" class="btn btn-small btn-primary" id="copy-group-link">Send</button>
+      </div>
+      <h3 class="sub">Each household</h3>
+      <p class="hint">Families only see if you are at their door, on the way, next, or how many stops away. Never addresses.</p>
+      <ul class="share-list" id="share-list"></ul>
+      <h3 class="sub">TV or group chat (everyone)</h3>
+      <div class="share-row">
+        <code class="share-url" id="share-general"></code>
+        <button type="button" class="btn btn-small" data-copy-target="share-general">Copy</button>
       </div>
     </div>
   </dialog>
@@ -291,7 +180,7 @@
       <div class="field">
         <label for="google-key">Google Maps API key <span class="opt">optional</span></label>
         <input id="google-key" type="password" autocomplete="off" spellcheck="false" placeholder="AIza...">
-        <p class="hint">Turns on Google address search and Google driving times. Saved only in this browser (localStorage), never in a link, group code or export. Restrict the key by HTTP referrer to this site's address in Google Cloud Console, and limit it to the Maps JavaScript, Places and Routes APIs.</p>
+        <p class="hint">Turns on Google address search and Google driving times. Saved only in this browser (localStorage), never in a link or export. Restrict the key by HTTP referrer to this site's address in Google Cloud Console, and limit it to the Maps JavaScript, Places and Routes APIs.</p>
       </div>
       <div class="row-actions">
         <button type="button" class="btn btn-primary" id="save-key">Save key</button>

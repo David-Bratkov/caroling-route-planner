@@ -1,5 +1,6 @@
 // Household / TV screen. Shows only what live.js publishes: no addresses, never the full route.
 import { subscribe, viewForHousehold, viewForPublic } from './live.js';
+import { fmtTime } from './tz.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -13,7 +14,7 @@ function ago(ms) {
   if (s < 45) return 'just now';
   const m = Math.round(s / 60);
   if (m < 60) return `${m} min ago`;
-  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return fmtTime(ms);
 }
 
 function render() {

@@ -41,9 +41,37 @@ def resolve(url):
     return url
 
 
+DIRECTORY = ROOT / "data" / "directory.json"
+
+
+def search_people(q, limit=6):
+    """Private church directory (data/directory.json, git-ignored; self-hosted only)."""
+    try:
+        homes = json.loads(DIRECTORY.read_text())["households"]
+    except Exception:  # noqa: BLE001
+        return []
+    words = [w for w in q.lower().replace(",", " ").split() if w]
+    if not words or len(q.strip()) < 2:
+        return []
+    hits = []
+    for h in homes:
+        names = " ".join([h["name"], *h["adults"], *h["lasts"]]).lower()
+        hay = names + " " + h["address"].lower()
+        if all(w in hay for w in words):
+            score = sum(2 if w in names else 1 for w in words)
+            hits.append((-score, h["name"], h))
+    hits.sort(key=lambda x: (x[0], x[1]))
+    return [{"name": h["name"], "people": ", ".join(h["adults"][:4]), "address": h["address"]} for _, _, h in hits[:limit]]
+
+
 class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         parts = urllib.parse.urlsplit(self.path)
+        if parts.path == "/api/people":
+            q = urllib.parse.parse_qs(parts.query).get("q", [""])[0][:80]
+            return self._json(200, {"results": search_people(q)})
+        if parts.path.startswith("/data/") and parts.path != "/data/starter.json":
+            return self._json(404, {"error": "not found"})
         if parts.path != "/api/resolve":
             return super().do_GET()
         u = urllib.parse.parse_qs(parts.query).get("u", [""])[0]

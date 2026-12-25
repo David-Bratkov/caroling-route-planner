@@ -1,7 +1,12 @@
 // localStorage persistence for Carol Route. Every access is wrapped in try/catch so
 // private browsing or a full quota never breaks the app.
 
+import { pacificToday } from './tz.js';
+
 export const SCHEMA_VERSION = 2; // 2: a single route per device (one caroling session)
+
+/** Every route starts here unless changed under More, Starting point. */
+export const DEFAULT_START = Object.freeze({ name: 'Ebenezer Church', label: 'Ebenezer Church, 3511 SE Concord Rd, Portland, OR 97267', lat: 45.4088454, lng: -122.627944 });
 const KEY = 'carolroute.state.v1';
 const KEY_GOOGLE = 'carolroute.googleKey';
 
@@ -11,11 +16,8 @@ export function uid(prefix = 'id') {
   return prefix + '_' + Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function todayISO() {
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
+/** Today's date in Pacific time ("YYYY-MM-DD"). */
+export const todayISO = () => pacificToday();
 
 export function emptyState() {
   return { version: SCHEMA_VERSION, routes: [], activeRouteId: null, seenStarters: [] };
@@ -25,7 +27,7 @@ export function newRoute(fields = {}) {
   return {
     id: uid('r'),
     name: 'New route',
-    start: null,
+    start: { ...DEFAULT_START },
     endMode: 'none', // 'none' | 'round' | 'fixed'
     end: null,
     date: todayISO(),
@@ -74,6 +76,7 @@ function migrate(data) {
   const routes = keep ? [{
     ...newRoute(),
     ...keep,
+    start: keep.start && Number.isFinite(keep.start.lat) ? keep.start : { ...DEFAULT_START },
     result: null, // old multi-route cache; drive times now live in route.matrix
     stops: Array.isArray(keep.stops) ? keep.stops.map((s) => ({ ...newStop(), ...s })) : [],
   }] : [];

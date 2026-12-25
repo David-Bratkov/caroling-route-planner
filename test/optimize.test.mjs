@@ -336,3 +336,22 @@ test('suggestInsertion handles an empty route and a single gap', () => {
   assert.deepEqual(s[0].order, [0, 1]);
   assert.equal(s[0].addedSec, 15 * 60);
 });
+
+// ---------- fixed start (the church), end anywhere ----------
+
+test('fixed start, open end: first leg counts and the route ends at the far house', () => {
+  // start at x=0 (church), houses at 30, 10, 20: best is 10, 20, 30 and no return trip.
+  const D = lineMatrix([0, 30, 10, 20]);
+  const r = solveRoute({ durations: D, start: 0, end: null, startTime: T0, serviceSec: [0, 300, 300, 300] });
+  assert.deepEqual(r.order, [0, 2, 3, 1]);
+  assert.equal(r.totalTravelSec, 30 * 60);
+  assert.equal(r.timeline[1].arrive, T0 + 10 * MIN);
+  assert.equal(r.finishTime, T0 + (30 * 60 + 900) * 1000);
+});
+
+test('suggestInsertion can put a new house right after the start', () => {
+  const D = lineMatrix([0, 20, 30, 10]);
+  const s = suggestInsertion({ durations: D, start: 0, startTime: T0, serviceSec: 0 }, [0, 1, 2], 3);
+  assert.equal(s[0].position, 1);
+  assert.equal(s[0].addedSec, 0);
+});

@@ -17,7 +17,6 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/go.css">
   <script type="module" src="js/go-page.js"></script>
   <script>try{document.documentElement.dataset.theme=localStorage.getItem("carol-theme")==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
   <script type="module" src="js/theme.js"></script>
@@ -29,76 +28,16 @@
       <img class="brand-mark" src="icons/icon.svg" alt="" width="32" height="32">
       <span class="brand-name">Carol Route</span>
     </span>
-    <div class="chan go-chan" id="go-chan" aria-live="polite"><span class="dot" aria-hidden="true"></span><span class="chan-text">Not connected</span></div>
   </header>
 
   <main id="main" tabindex="-1">
-    <section class="go" aria-labelledby="go-route-name">
-      <h1 class="go-route-name" id="go-route-name">Caroler group</h1>
-      <p class="go-role" id="go-role"></p>
-
-      <div class="arrive-prompt" id="arrive-prompt" role="alertdialog" aria-labelledby="arrive-q" hidden>
-        <p class="arrive-q" id="arrive-q">Arrived?</p>
-        <div class="arrive-btns">
-          <button type="button" class="btn btn-primary btn-huge" id="arrive-yes">Yes</button>
-          <button type="button" class="btn btn-huge btn-ghost" id="arrive-no">Not yet</button>
-        </div>
-      </div>
-
-      <article class="next-card" id="next-card" aria-live="polite">
-        <div class="next-label" id="next-label">Loading</div>
-        <h2 class="next-name" id="next-name">Opening the route...</h2>
-        <p class="next-addr" id="next-addr"></p>
-        <p class="next-eta" id="next-eta"></p>
-        <a class="btn btn-primary btn-huge btn-nav" id="nav-main" target="_blank" rel="noopener" hidden>Navigate</a>
-        <div class="nav-alt" id="nav-alt" hidden>
-          <a id="nav-alt-1" target="_blank" rel="noopener"></a>
-          <a id="nav-alt-2" target="_blank" rel="noopener"></a>
-          <button type="button" class="linklike" id="copy-address">Copy address</button>
-        </div>
-      </article>
-
-      <div class="go-actions" id="go-actions">
-        <button type="button" class="btn btn-primary btn-huge" id="g-start" hidden>Start route</button>
-        <button type="button" class="btn btn-primary btn-huge" id="g-arrived" hidden>Arrived</button>
-        <button type="button" class="btn btn-primary btn-huge" id="g-done" hidden>Done singing (next)</button>
-        <div class="go-secondary">
-          <button type="button" class="btn btn-huge btn-ghost" id="g-skip" hidden>Skip</button>
-          <button type="button" class="btn btn-huge btn-ghost" id="g-undo" hidden>Undo</button>
-        </div>
-        <button type="button" class="btn btn-small btn-ghost" id="g-takeover" hidden>Make this phone the leader</button>
-        <button type="button" class="btn btn-small btn-ghost" id="g-stepdown" hidden>Let the other phone lead</button>
-      </div>
-
-      <p class="go-after" id="go-after"></p>
-
-      <section class="card go-settings" id="go-settings" aria-labelledby="go-set-h" hidden>
-        <h2 id="go-set-h" class="sub">This phone</h2>
-        <div class="field">
-          <label for="nav-app">Navigate with</label>
-          <select id="nav-app">
-            <option value="google">Google Maps</option>
-            <option value="apple">Apple Maps</option>
-            <option value="waze">Waze</option>
-          </select>
-        </div>
-        <label class="toggle"><input type="checkbox" id="auto-arrive"> Auto-detect arrival (uses location, within 80 m)</label>
-        <p class="hint" id="auto-arrive-status" aria-live="polite"></p>
-        <details class="more">
-          <summary>Add Carol Route to your home screen</summary>
-          <p class="hint">So you can jump back from the maps app in one tap. iPhone: Share button, then "Add to Home Screen". Android Chrome: menu, then "Add to Home screen".</p>
-        </details>
-        <details class="more">
-          <summary>Route schedule</summary>
-          <ol class="timeline" id="go-remaining"></ol>
-        </details>
-        <button type="button" class="btn btn-small btn-danger-ghost" id="g-reset" hidden>Reset tracking</button>
-      </section>
+    <section class="run" id="run" aria-label="Caroling route">
+      <p class="run-addr">Opening the route...</p>
     </section>
   </main>
 
   <footer class="site-footer">
-    <p>This link holds the route's addresses. Share it only with your caroling group. Families get their own links without addresses.</p>
+    <p>This link holds the route's addresses. Share it only with your caroling group.</p>
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
