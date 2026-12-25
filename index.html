@@ -18,7 +18,15 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vollkorn:wght@600;700&display=swap">
   <link rel="stylesheet" href="css/style.css">
-  <script>addEventListener("error",function(e){if(e.target.tagName==="SCRIPT"&&document.documentElement.className==="deciding")setTimeout(function(){location.reload()},3000)},true)</script>
+  <script>(function(){ // js/home.js shows the page when it is ready. It never stays hidden: after 3 seconds, or when a script fails, it shows anyway.
+    var r=document.documentElement
+    function show(){if(!r.classList.contains("deciding"))return
+      var a="";try{a=localStorage.getItem("carolroute.lead")||""}catch(e){}
+      if(location.hostname==="carol.rfgce.org"&&a.indexOf('"state":"approved"')<0)location.replace("2026");else r.classList.remove("deciding")}
+    setTimeout(show,3000)
+    addEventListener("error",function(e){if(e.target.tagName!=="SCRIPT"||!r.classList.contains("deciding"))return;show()
+      setInterval(function(){fetch("js/home.js",{cache:"no-store"}).then(function(x){if(x.ok)location.reload()}).catch(function(){})},3000)},true)
+  })()</script>
   <script type="module" src="js/home.js"></script>
   <script>try{document.documentElement.dataset.theme=localStorage.getItem("carol-theme")==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
   <script type="module" src="js/theme.js"></script>

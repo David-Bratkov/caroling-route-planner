@@ -7,11 +7,15 @@ import { toCaroling } from './ui.js';
 const TRIES = 'carolroute.tries';
 const me = readAccess();
 if (PRIVATE || window.CAROL_VIEW || (me && me.state === 'approved')) {
-  document.documentElement.classList.remove('deciding'); // until here the page stays blank: no flash of the wrong one
   document.title = 'Leader: plan the route (Carol Route)';
-  import('./app.js').then(() => sessionStorage.removeItem(TRIES)).catch((e) => { // the server was just being updated: try again
+  // Hidden until the buttons work: no flash of the wrong page, no tap that does nothing. index.html shows it after 3 seconds anyway.
+  const show = () => document.documentElement.classList.remove('deciding');
+  import('./app.js').then(() => { show(); sessionStorage.removeItem(TRIES); }).catch((e) => { // the server was just being updated: try again once it answers
     console.error(e);
+    show();
     const n = Number(sessionStorage.getItem(TRIES)) || 0;
-    if (n < 10) { sessionStorage.setItem(TRIES, n + 1); setTimeout(() => location.reload(), 3000); }
+    if (n >= 10) return;
+    sessionStorage.setItem(TRIES, n + 1);
+    setInterval(() => fetch('js/app.js', { cache: 'no-store' }).then((r) => { if (r.ok) location.reload(); }).catch(() => {}), 3000);
   });
 } else toCaroling();
