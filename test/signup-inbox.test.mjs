@@ -1,12 +1,13 @@
 // What the leader's list view offers from the church sign-ups (js/signup-inbox.js). Made-up addresses.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyTimes, decide, homeText, keepDecisions, sortEntries } from '../js/signup-inbox.js';
+import { applyNews, decide, homeText, keepDecisions, sortEntries } from '../js/signup-inbox.js';
 import { mergeSignups } from '../js/signups.js';
 
 const row = (id, x = {}) => ({ id, household: 'Oak', address: '101 SE Oak St, Portland, OR 97267', lat: 45.42, lng: -122.62, ready_from: '18:00', no_after: '21:00', created: `2025-12-2${id}T10:00:00Z`, ...x });
 const stop = (x = {}) => ({ id: 's1', label: '101 SE Oak St, Portland, OR 97267', lat: 45.42, lng: -122.62, publicName: 'Oak', earliest: '18:00', latest: '21:00', ...x });
-const look = (rows, route) => { const r = sortEntries(mergeSignups(rows, route.stops), route); return [r.fresh.length, r.changed.length, r.later.length].join(); };
+const sort = (rows, route) => sortEntries(mergeSignups(rows, route.stops), route, rows);
+const look = (rows, route) => { const r = sort(rows, route); return [r.fresh.length, r.changed.length, r.later.length].join(); };
 
 test('new, added, deleted, hidden', () => {
   const route = { stops: [] }, all = mergeSignups([row(1)], []);
@@ -26,7 +27,7 @@ test('only a newer sign-up asks about the times, never the leader\'s own edits',
   assert.equal(look([row(1)], route), '0,0,0', 'his own edit');
   const rows = [row(1), row(2, { household: 'Elm', ready_from: '19:00', no_after: '20:30' })];
   assert.equal(look(rows, route), '0,1,0');
-  applyTimes(route, route.stops[0], mergeSignups(rows, route.stops)[0]);
+  applyNews(route, route.stops[0], sort(rows, route).changed[0]);
   assert.deepEqual([route.stops[0].earliest, route.stops[0].latest, route.stops[0].publicName], ['19:00', '20:30', 'Oak / Elm']);
   assert.equal(look(rows, route), '0,0,0');
   assert.equal(look([row(1)], { stops: [stop({ latest: '19:00' })] }), '0,0,0', 'typed by hand with a time');
@@ -40,4 +41,25 @@ test('decisions on this phone survive a list from the server, and times read wel
   assert.equal(homeText('18:00', '21:00'), 'Home 6:00 PM to 9:00 PM');
   assert.equal(homeText('', '21:00'), 'Come before 9:00 PM');
   assert.equal(homeText('', ''), '');
+});
+
+test('a new name at a home on the route reaches the leader; his own name and times stay', () => {
+  const route = { stops: [stop({ publicName: 'Uncle Bob', latest: '20:00' })] };
+  decide(route, mergeSignups([row(1)], route.stops), 'added');
+  assert.equal(look([row(1), row(2)], route), '0,0,0', 'the same family again');
+  const rows = [row(1), row(2, { household: 'Elm' })];
+  const [x] = sort(rows, route).changed;
+  assert.deepEqual([x.times, x.names], [false, ['Elm']]);
+  applyNews(route, route.stops[0], x);
+  assert.deepEqual([route.stops[0].publicName, route.stops[0].latest], ['Uncle Bob / Elm', '20:00']);
+  assert.equal(look(rows, route), '0,0,0');
+  route.stops[0].publicName = 'Bob';
+  assert.equal(look(rows, route), '0,0,0', 'his own edit of the name');
+});
+
+test('the address decides: one name at two addresses is two homes', () => {
+  const rows = [row(1), row(2, { address: '202 SE Elm St, Portland, OR 97267', lat: 45.43 })];
+  const { fresh } = sort(rows, { stops: [] });
+  assert.deepEqual(fresh.map((e) => [e.names.join(), e.maybe]), [['Oak', false], ['Oak', false]]);
+  assert.equal(look(rows, { stops: [stop()] }), '1,0,0', 'one on the route, the other still offered');
 });
