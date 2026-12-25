@@ -5,9 +5,9 @@
 .su-field label { font-size: 1.1rem; font-weight: 600; }
 .su-field .opt { font-size: 0.95rem; }
 .su-input { font-size: 19px; min-height: 58px; padding: 10px 14px; }
-select.su-input { appearance: none; -webkit-appearance: none; padding-right: 40px;
-  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: calc(100% - 20px) 50%, calc(100% - 14px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
+input[type="time"].su-input { appearance: none; -webkit-appearance: none; display: block; width: 100%; min-width: 0; font-size: 21px; font-weight: 600; cursor: pointer; }
+input[type="time"].su-input::-webkit-date-and-time-value { text-align: left; }
+input[type="time"].su-input::-webkit-calendar-picker-indicator { margin-left: 4px; opacity: 0.8; }
 .su-times { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
 .su-send { margin-top: 8px; min-height: 64px; font-size: 1.35rem; }
 .su .form-error { font-size: 1.05rem; margin: 0 0 10px; }

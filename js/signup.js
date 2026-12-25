@@ -23,6 +23,8 @@ const T = {
     again: 'Send another',
     errAddress: 'Please write your address.',
     errTime: 'The second time should be later than the first.',
+    errNoTime: 'Please choose both times.',
+    errMorning: '{time} is in the morning. Please choose a time after noon (PM).',
     errSend: 'Could not send. Check your internet and try again.',
     lang: 'Русский',
     docTitle: 'Carolers at your home',
@@ -42,6 +44,8 @@ const T = {
     again: 'Отправить ещё',
     errAddress: 'Пожалуйста, напишите ваш адрес.',
     errTime: 'Второе время должно быть позже первого.',
+    errNoTime: 'Пожалуйста, выберите оба времени.',
+    errMorning: '{time} это утро. Пожалуйста, выберите время после полудня (PM).',
     errSend: 'Не удалось отправить. Проверьте интернет и попробуйте ещё раз.',
     lang: 'English',
     docTitle: 'Колядки у вашего дома',
@@ -72,20 +76,24 @@ function pickLang() {
 }
 
 // ---------------------------------------------------------------- times
-// Every half hour from 2:00 PM to 11:00 PM. English shows 12-hour, Russian 24-hour.
-const SLOTS = [];
-for (let m = 14 * 60; m <= 23 * 60; m += 30) SLOTS.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+// The phone's own time picker, any minute. The value is always 24-hour "HH:MM". A tap anywhere in
+// the box opens it.
+for (const box of [from, to]) {
+  box.addEventListener('click', () => { try { box.showPicker(); } catch { /* the phone opens it itself */ } });
+  box.addEventListener('input', () => showError(''));
+}
 const show = (hhmm) => {
   if (lang === 'ru') return hhmm;
   const [h, mm] = hhmm.split(':').map(Number);
   return `${((h + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 };
-function fillTimes() {
-  for (const [sel, def] of [[from, '18:00'], [to, '21:00']]) {
-    const cur = sel.value || def;
-    sel.innerHTML = '';
-    for (const s of SLOTS) sel.append(new Option(show(s), s, false, s === cur));
+/** The first thing wrong with the times: [message, field, the time it is about], or null. */
+function timeProblem() {
+  for (const box of [from, to]) {
+    if (!box.value) return ['errNoTime', box];
+    if (box.value < '12:00') return ['errMorning', box, box.value]; // almost always AM picked instead of PM
   }
+  return to.value <= from.value ? ['errTime', to] : null;
 }
 
 // ---------------------------------------------------------------- language
@@ -99,8 +107,7 @@ function applyLang() {
   b.textContent = t.lang;
   b.lang = lang === 'en' ? 'ru' : 'en';
   if (busy) send.textContent = t.sending;
-  if (err.dataset.key) err.textContent = t[err.dataset.key];
-  fillTimes();
+  showError(err.dataset.key, err.dataset.time);
 }
 $('lang').addEventListener('click', () => {
   lang = lang === 'en' ? 'ru' : 'en';
@@ -108,9 +115,10 @@ $('lang').addEventListener('click', () => {
   applyLang();
 });
 
-function showError(key) {
+function showError(key, time) {
   err.dataset.key = key || '';
-  err.textContent = key ? T[lang][key] : '';
+  err.dataset.time = time || '';
+  err.textContent = key ? T[lang][key].replace('{time}', time ? show(time) : '') : '';
 }
 
 // ---------------------------------------------------------------- address autofill
@@ -176,7 +184,8 @@ form.addEventListener('submit', async (e) => {
   if (busy) return;
   const address = addr.value.replace(/\s+/g, ' ').trim();
   if (address.length < 5) { showError('errAddress'); addr.focus(); return; }
-  if (to.value <= from.value) { showError('errTime'); to.focus(); return; }
+  const wrong = timeProblem();
+  if (wrong) { showError(wrong[0], wrong[2]); wrong[1].focus(); return; }
   showError('');
   busy = true;
   send.disabled = true;
@@ -215,8 +224,6 @@ form.addEventListener('submit', async (e) => {
 $('su-again').addEventListener('click', () => {
   form.reset();
   picked = null;
-  from.value = '18:00';
-  to.value = '21:00';
   showError('');
   thanks.hidden = true;
   form.hidden = false;
