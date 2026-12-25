@@ -132,7 +132,7 @@ await flow('New sign-ups: Add, Not now, Add all, Times changed', async () => {
   await sleep(3000); await p.reload(); await ready(); await sleep(1500); assert.equal((await houses(p)).length, before + 4); assert.ok(await p.isHidden('#signup-box'), 'nothing left to decide after a reload');
 }, () => p);
 await flow('Share and the caroling link', async () => {
-  await p.reload(); await ready(); await p.tap('#share-btn'); await p.waitForSelector('#share-qr svg'); await shot(p, '09-share'); await fits(p, 'share');
+  await p.reload(); await p.waitForSelector('#share-btn:visible'); await p.tap('#share-btn'); await p.waitForSelector('#share-qr svg'); await shot(p, '09-share'); await fits(p, 'share');
   code = await p.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].channelId); assert.ok((await p.evaluate(() => document.querySelector('#share-dlg').innerHTML + [...document.querySelectorAll('#share-dlg input')].map((x) => x.value))).includes('2026#' + code)); await p.tap('#share-dlg [data-close]');
   await c.goto(O + '2026#' + code); await text(c, '#d-headline', M); await shot(c, '10-before');
 }, () => p);
