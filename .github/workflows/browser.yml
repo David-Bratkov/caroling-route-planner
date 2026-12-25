@@ -37,6 +37,7 @@ jobs:
           BROWSER: ${{ matrix.browser }}
           GROUP: ${{ matrix.group }}
           OUT: shots
+          DEBUG: ${{ matrix.browser == 'firefox' && '1' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

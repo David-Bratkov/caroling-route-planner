@@ -100,7 +100,7 @@ const said = [];
 const phone = async (name) => {
   const ctx = await b.newContext({ ...PHONE, ignoreHTTPSErrors: true, locale: 'en-US', timezoneId: 'America/Los_Angeles' });
   ctx.setDefaultTimeout(20000);
-  const watch = (p) => { p.on('pageerror', (e) => said.push(`${name} PAGE ERROR ${e.message}`)); p.on('console', (m) => { if (m.type() === 'error') said.push(`${name}: ${m.text().slice(0, 220)} ${(m.location().url || '').slice(0, 90)}`); }); };
+  const watch = (p) => { p.on('pageerror', (e) => said.push(`${name} PAGE ERROR ${e.message}`)); p.on('console', (m) => { if (m.text().startsWith('DRAG')) console.log('     ', m.text()); if (m.type() === 'error') said.push(`${name}: ${m.text().slice(0, 220)} ${(m.location().url || '').slice(0, 90)}`); }); };
   ctx.on('page', watch);
   return { ctx, page: await ctx.newPage() };
 };
@@ -109,7 +109,7 @@ const shot = (p, f) => p.screenshot({ path: `${OUT}/${kind}-${f}.png` });
 const houses = (p) => p.$$eval('#stop-list li.stop .stop-name', (a) => a.map((x) => x.textContent));
 const add = async (p, t) => { await p.fill('#stop-address', t); await p.click('#add-stop-btn'); await p.waitForFunction((k) => [...document.querySelectorAll('#stop-list .stop-name')].some((x) => x.textContent.startsWith(k)), t.split(' ')[0] + ' '); };
 const fits = async (p, l) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), l + ' is wider than the phone');
-const ready = async () => { await p.waitForSelector('#stop-list li.stop:visible'); await sleep(300); };
+const ready = async (x = p) => { await x.waitForLoadState(); await sleep(300); await go(x, 'houses'); await x.waitForSelector('#stop-list li.stop:visible'); await sleep(300); }; // the page opens on Now
 /** Set a time on the sign-up form as a person does: iPhones have the 12-hour wheels (5-minute steps), others the browser's own input. */
 const WHEELS = existsSync(ROOT + 'js/time-wheel.js') && /iPhone|iPad/.test(PHONE.userAgent);
 const setTime = async (x, box, hhmm) => {
@@ -149,14 +149,14 @@ await flow('leader asks and is approved', async () => {
 const BAR = /Carry on/.test(readFileSync(ROOT + 'js/app.js', 'utf8') + readFileSync(ROOT + 'js/run.js', 'utf8') + readFileSync(ROOT + 'index.html', 'utf8'));
 const SHOWN = { now: '#run-main', houses: '#stop-address', map: '#map' };
 const go = async (x, where, bar = BAR) => {
-  if (bar) await x.locator('nav').getByText({ now: 'Now', houses: 'Houses', map: 'Map' }[where], { exact: true }).filter({ visible: true }).first().tap();
+  if (bar) await x.tap('#tab-' + where);
   else await x.evaluate((h) => { location.hash = h; }, { now: '#run', houses: '#admin', map: '#map' }[where]);
   await x.waitForSelector(SHOWN[where] + ':visible');
 };
+const start = async (x, bar = BAR) => { if (bar) { await go(x, 'now', bar); await text(x, '#run-main', '^Start$'); await x.tap('#run-main'); } else await x.tap('#start-btn'); await text(x, '#run-main', 'Go to'); };
 const track = (x) => x.evaluate(() => { const r = JSON.parse(localStorage['carolroute.state.v1']).routes[0], g = JSON.parse(localStorage['carolroute.go.' + r.channelId] || 'null'); return g && { phase: g.track.phase, cur: g.track.cur, status: g.track.status }; });
 const stored = (x) => x.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.map((s) => s.label));
 const face = async (x) => ({ label: await x.textContent('.run-label'), name: await x.textContent('#run-name'), button: await x.textContent('#run-main') });
-const ENDED = /Back to plan|Carry on|Houses/; // the button once the run is over
 const over = async (x) => (await track(x))?.phase === 'finished';
 const SECRET = 's'.repeat(43);
 await flow('ready with a list', async () => { // already approved, 14 houses
@@ -168,9 +168,10 @@ await flow('ready with a list', async () => { // already approved, 14 houses
   await p.goto(O); await ready(); assert.equal((await houses(p)).length, 14); await text(p, '#save-status', '^Saved$');
 }, () => p);
 await flow('adds houses', async () => { for (const k of [104, 107, 112, 118]) await add(p, k + ' Fake St, Portland'); await text(p, '#save-status', '^Saved$'); await fits(p, 'planner'); await shot(p, '04-list'); }, () => p);
-await flow('closes and comes back', async () => { const was = await houses(p); await p.close(); p = await L.ctx.newPage(); await p.goto(O); await p.waitForSelector('#stop-list li.stop:visible'); assert.deepEqual(await houses(p), was); }, () => p);
+await flow('closes and comes back', async () => { const was = await houses(p); await p.close(); p = await L.ctx.newPage(); await p.goto(O); await ready(); assert.deepEqual(await houses(p), was); }, () => p);
 await flow('reorders by dragging', async () => {
-  const was = await houses(p); await p.locator('#stop-list .handle').first().scrollIntoViewIfNeeded(); const h = await p.locator('#stop-list .handle').first().boundingBox(), x = h.x + h.width / 2, y = h.y + h.height / 2;
+  const was = await houses(p); await p.locator('#stop-list .handle').first().scrollIntoViewIfNeeded(); await sleep(1500); if (process.env.DEBUG) await p.evaluate(() => { for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture', 'gotpointercapture', 'dragstart', 'touchstart']) addEventListener(t, (e) => console.log('DRAG', t, e.pointerType, Math.round(e.clientY), e.target.className?.baseVal ?? e.target.className), true); });
+  const h = await p.locator('#stop-list .handle').first().boundingBox(), x = h.x + h.width / 2, y = h.y + h.height / 2;
   await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y + 30, { steps: 4 }); await p.mouse.move(x, y + 100, { steps: 6 }); await shot(p, '05-drag'); await p.mouse.up(); await sleep(400);
   const now = await houses(p); assert.notDeepEqual(now, was); assert.deepEqual([...now].sort(), [...was].sort());
 }, () => p);
@@ -218,7 +219,7 @@ await flow('standby page', async () => {
 });
 const label = (w, ms = 45000) => c.waitForFunction((x) => !document.querySelector('#d-now').hidden && document.querySelector('#d-now-label').textContent.includes(x), w, { timeout: ms });
 await flow('run: start, arrive, next house', async () => {
-  await p.tap('#start-btn'); await p.tap('#run-main'); await label('on the way'); await shot(p, '12-run'); await shot(c, '13-caroler'); await fits(p, 'run'); await fits(c, 'caroler');
+  await start(p); await p.tap('#run-main'); await label('on the way'); await shot(p, '12-run'); await shot(c, '13-caroler'); await fits(p, 'run'); await fits(c, 'caroler');
   const one = await c.textContent('#d-now-name'); await p.tap('#run-main'); await label('singing'); await p.tap('#run-main'); await shot(p, '14-next'); await p.tap('#run-main'); await label('on the way'); assert.notEqual(await c.textContent('#d-now-name'), one);
   await c.goto('about:blank'); await c.goto(O); await label('on the way');
 }, () => p);
@@ -266,13 +267,13 @@ await flow('finish, tapped quickly', async () => {
 await flow('hot reload on the list', async () => {
   if (!GROUP) await go(p, 'houses');
   await p.waitForSelector('#stop-list li.stop:visible'); const was = await houses(p);
-  const t2 = await L.ctx.newPage(); await t2.goto(O); await t2.waitForSelector('#stop-list li.stop:visible'); await t2.fill('#stop-address', '150 Fa');
+  const t2 = await L.ctx.newPage(); await t2.goto(O); await ready(t2); await t2.fill('#stop-address', '150 Fa');
   for (const x of [p, t2]) count(x);
   await down(); await up('D'); const now = await live(), t = Date.now(); await renewed(p, now, 'leader, list untouched'); await sleep(Math.max(0, 95000 - (Date.now() - t)));
   console.log('      versions this tab reloaded for', await p.evaluate(() => sessionStorage['carolroute.reloaded'])); assert.deepEqual([counts.get(p), counts.get(t2)], [1, 0], 'reloads: list untouched, leader typing'); await p.waitForSelector('#stop-list li.stop:visible'); assert.deepEqual(await houses(p), was); assert.equal(await t2.inputValue('#stop-address'), '150 Fa'); await shot(p, '17-reloaded');
 }, () => p);
 await flow('tabs at every step of a run', async () => {
-  await p.tap('#start-btn'); await p.waitForSelector('#run-main:visible'); await text(p, '#run-main', 'Go to');
+  await start(p);
   // start question, on the way, singing, next question, on the way, singing
   for (const step of ['who is first', 'on the way', 'singing', 'who is next', 'on the way again', 'singing again']) {
     if (!BAR && step === 'who is first') { await p.tap('#run-main'); await sleep(300); continue; } // without the bar there is no way back to this question but Start
@@ -311,7 +312,7 @@ await flow('the version before and this one, both ways', async () => {
   const swap = async (k, bar) => { await down(); await up(k); await p.reload(); await p.waitForSelector('#stop-list, #run-main', { state: 'attached' }); await sleep(900); assert.equal(await ver(p), await live(), 'the page is not version ' + k); return bar; };
   const keeps = async (what, list, marks, was, bar) => { assert.deepEqual(await stored(p), list, what + ': the list'); assert.deepEqual(await track(p), marks, what + ': the run'); if (was) { await go(p, 'now', bar); assert.deepEqual([(await face(p)).label, (await face(p)).name], [was.label, was.name], what + ': the house'); } console.log('      kept:', what); };
   await swap('OLD'); await go(p, 'houses', false); let list = await stored(p); await swap('A'); await keeps('a list, before to this', list, null);
-  await swap('OLD'); await keeps('a list, this to before', list, null); await p.tap('#start-btn'); for (let i = 0; i < 7; i++) { await p.tap('#run-main'); await sleep(120); } // two houses sung, on the way to the third or singing there
+  await swap('OLD'); await keeps('a list, this to before', list, null); await start(p, false); for (let i = 0; i < 7; i++) { await p.tap('#run-main'); await sleep(120); } // two houses sung, on the way to the third or singing there
   let was = await face(p), marks = await track(p); assert.ok(Object.keys(marks.status).length >= 2); await sleep(2500);
   await swap('A'); await keeps('half a run, before to this', list, marks, was, BAR); await p.tap('#run-main'); await sleep(200); if (/Go to/.test(await p.textContent('#run-main'))) await p.tap('#run-main'); await addMidRun(p, 161); list = await stored(p); marks = await track(p); await go(p, 'now'); was = await face(p); await sleep(2500);
   await swap('OLD'); await keeps('half a run with a new house, this to before', list, marks, was, false); await p.tap('#run-main'); await sleep(300); if (/Go to/.test(await p.textContent('#run-main'))) await p.tap('#run-main'); marks = await track(p); was = await face(p); await sleep(2500);
