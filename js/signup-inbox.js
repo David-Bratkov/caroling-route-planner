@@ -16,15 +16,26 @@ export const clock = (hhmm) => {
 export const homeText = (from, to) => (from && to ? `Home ${clock(from)} to ${clock(to)}` : from ? `Home from ${clock(from)}` : to ? `Come before ${clock(to)}` : '');
 
 export const nameOf = (e) => (e.names || []).filter(Boolean).join(' / ').slice(0, 120);
-// Every sign-up of the home counts, so the record still fits when homes are joined or the first one is gone.
-const keysOf = (e) => new Set([e.key, ...(e.ids || []).map((id) => `signup-${id}`)]);
-const recOf = (route, e) => { const keys = keysOf(e); return (route.signups || []).filter((x) => keys.has(x.k)).pop() || null; };
+const ms = (t) => (typeof t === 'number' ? t : Date.parse(t) || Number(t) || 0);
+const newer = (a, b) => ms(a) > ms(b);
+
+// A record names the home itself: "home:<lat>,<lng>|<address>". Never the sign-up's id: the table gives a
+// deleted sign-up's id to the next family. Records without an address (saved before this) count for nothing.
+const homeKey = (e) => `home:${Number.isFinite(e.lat) && Number.isFinite(e.lng) ? `${e.lat.toFixed(5)},${e.lng.toFixed(5)}` : ''}|${e.address}`.slice(0, 200);
+function homeOf(k) {
+  const m = /^home:(?:(-?[\d.]+),(-?[\d.]+))?\|(.*)$/s.exec(k);
+  return m && m[3] ? { address: m[3], lat: m[1] ? Number(m[1]) : null, lng: m[2] ? Number(m[2]) : null } : null;
+}
+const isHome = (rec, place) => { const h = homeOf(rec.k); return !!h && sameHome(h, place) === 'same'; };
+/** Did he decide about one of these very sign-ups? One that came later, with the old one gone, is a new family. */
+const sawIt = (rec, e, rows) => ms(rec.at) > 0 && rows.some((r) => e.ids.includes(r.id) && ms(r.created) > 0 && !newer(r.created, rec.at) && isHome(rec, { address: r.address, lat: r.lat, lng: r.lng }));
+
+const recOf = (route, e, rows) => (route.signups || []).filter((x) => isHome(x, e) || sawIt(x, e, rows)).sort((a, b) => ms(a.at) - ms(b.at)).pop() || null;
 
 /** Remember what he decided about these homes. s null forgets it again. */
 export function decide(route, entries, s) {
-  const keys = new Set(entries.flatMap((e) => [...keysOf(e)]));
-  const kept = (route.signups || []).filter((x) => !keys.has(x.k));
-  if (s) kept.push(...entries.map((e) => ({ k: e.key, s, at: String(e.createdLatest || '') })));
+  const kept = (route.signups || []).filter((x) => homeOf(x.k) && !entries.some((e) => isHome(x, e)));
+  if (s) kept.push(...entries.map((e) => ({ k: homeKey(e), s, at: String(e.createdLatest || '') })));
   route.signups = kept.slice(-MAX_KEPT);
 }
 
@@ -34,9 +45,6 @@ export function keepDecisions(next, cur) {
   const all = [...mine.filter((x) => !have.some((y) => y.k === x.k)), ...have];
   if (all.length) next.signups = all.slice(-MAX_KEPT);
 }
-
-const ms = (t) => (typeof t === 'number' ? t : Date.parse(t) || Number(t) || 0);
-const newer = (a, b) => ms(a) > ms(b);
 
 const plain = (n) => ` ${String(n || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
 
@@ -58,13 +66,13 @@ function newsFor(e, rec, stop, rows) {
 export function sortEntries(entries, route, rows) {
   const out = { fresh: [], changed: [], later: [] };
   for (const e of entries) {
-    const rec = recOf(route, e);
+    const rec = recOf(route, e, rows);
     const stop = e.onRoute ? route.stops.find((s) => s.id === e.onRoute) : null;
     if (stop) {
       const added = rec && rec.s === 'added' ? rec : null;
       const news = newsFor(e, added, stop, rows);
       if (news.times || news.names.length) out.changed.push({ e, stop, known: !!added, ...news });
-    } else (rec ? out.later : out.fresh).push(e);
+    } else (rec && sawIt(rec, e, rows) ? out.later : out.fresh).push(e);
   }
   return out;
 }
@@ -88,7 +96,7 @@ export function createInbox(o) {
   let asking = false, stopped = false, working = false;
   let shown = '';
   let laterOpen = false;
-  const trouble = new Map(); // key -> { text, place }: could not be added yet
+  const trouble = new Map(); // home -> { text, place }: could not be added yet
 
   const entries = () => o.merge(rows, o.route().stops);
 
@@ -109,16 +117,16 @@ export function createInbox(o) {
       const ready = [];
       for (let i = 0; i < list.length; i++) {
         const e = list[i];
-        const old = trouble.get(e.key);
+        const old = trouble.get(homeKey(e));
         let place = Number.isFinite(e.lat) && Number.isFinite(e.lng) ? { label: e.address, lat: e.lat, lng: e.lng } : (old && old.place) || null;
         if (!place) {
           if (i) await new Promise((r) => setTimeout(r, 1000)); // one lookup per second
           let text = '';
           try { place = await o.find(e.address); } catch (ex) { text = ex.message; }
-          if (!place) { trouble.set(e.key, { text: text || 'Address not found. Check the number, street and city.' }); continue; }
-          if (place.approx) { trouble.set(e.key, { text: 'House number not found on this street. Is it right?', place }); continue; }
+          if (!place) { trouble.set(homeKey(e), { text: text || 'Address not found. Check the number, street and city.' }); continue; }
+          if (place.approx) { trouble.set(homeKey(e), { text: 'House number not found on this street. Is it right?', place }); continue; }
         }
-        trouble.delete(e.key);
+        trouble.delete(homeKey(e));
         if (sameHome(place, e) !== 'same') place = { ...place, label: e.address }; // so it is known as this home later
         ready.push({ e, place });
       }
@@ -135,8 +143,8 @@ export function createInbox(o) {
         onAction: () => {
           const r = o.route();
           r.stops = r.stops.filter((s) => !res.added.some((x) => x.id === s.id));
-          const keys = new Set(ready.flatMap((x) => [...keysOf(x.e)]));
-          r.signups = [...(r.signups || []).filter((x) => !keys.has(x.k)), ...before.filter((x) => keys.has(x.k))];
+          decide(r, ready.map((x) => x.e), null);
+          r.signups.push(...before.filter((x) => ready.some(({ e }) => isHome(x, e))));
           o.changed(r);
         },
       });
@@ -152,7 +160,7 @@ export function createInbox(o) {
   const button = (text, label, fn, cls = 'btn') => el('button', { type: 'button', class: cls, 'aria-label': label, 'aria-disabled': working ? 'true' : null, onclick: act(fn) }, text);
 
   function card(e, title, buttons, note) {
-    const bad = trouble.get(e.key);
+    const bad = trouble.get(homeKey(e));
     return el('li', { class: 'signup', dataset: { key: e.key } },
       el('div', { class: 'signup-text' },
         el('strong', {}, title),
@@ -163,7 +171,7 @@ export function createInbox(o) {
       el('div', { class: 'signup-acts' }, buttons));
   }
   const addBtn = (e) => {
-    const bad = trouble.get(e.key);
+    const bad = trouble.get(homeKey(e));
     return button(working ? 'Adding' : bad && bad.place ? 'Add it anyway' : 'Add', `Add ${nameOf(e) || e.address}`, () => add([e]), 'btn btn-primary');
   };
 

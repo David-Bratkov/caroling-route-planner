@@ -134,11 +134,11 @@ const nameKey = (s) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+
  * rows: sign-ups as fetchSignups() gives them. stops: the route's stops (js/store.js newStop).
  * One entry per home, oldest first: { key, ids, address, lat, lng, from, to, names, createdLatest,
  *   onRoute: stop id or null, changed: on the route with other times than these, maybe: look at it }.
- * key stays the same when the home signs up again. Show names with names.join(' / ').
+ * key stays the same when the home signs up again. Do not save it: ids are used again after a deletion. Show names with names.join(' / ').
  */
 export function mergeSignups(rows, stops) {
   const byId = new Map();
-  for (const r of Array.isArray(rows) ? rows : []) if (r && typeof r === 'object') byId.set(r.id, r);
+  for (const r of Array.isArray(rows) ? rows : []) if (r && typeof r === 'object') byId.set(JSON.stringify([r.id, r.address, r.created]), r);
   const sorted = [...byId.values()].sort((x, y) => when(x) - when(y) || Number(x.id) - Number(y.id) || 0);
 
   // Word for word the same address first, so one of them knowing its place on the map helps the others.
@@ -195,7 +195,7 @@ export function mergeSignups(rows, stops) {
       if (n && !names.has(k)) names.set(k, n);
     }
     return {
-      key: `signup-${mine[0].r.id}`, ids: mine.map((x) => x.r.id), address: String(best.r.address || '').replace(/\s+/g, ' ').trim(),
+      key: `signup-${mine[0].r.id}-${when(mine[0].r)}`, ids: mine.map((x) => x.r.id), address: String(best.r.address || '').replace(/\s+/g, ' ').trim(),
       lat: p ? p.lat : null, lng: p ? p.lng : null, from, to, names: [...names.values()], createdLatest: newest[0].r.created,
       onRoute: on ? on.id : null, changed: !!on && !!timed && (from !== (on.earliest || '') || to !== (on.latest || '')), maybe: maybe || !!shared,
       order: sorted.indexOf(mine[0].r),

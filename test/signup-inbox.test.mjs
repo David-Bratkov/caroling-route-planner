@@ -18,7 +18,6 @@ test('new, added, deleted, hidden', () => {
   route.stops = [];
   assert.equal(look([row(1)], route), '0,0,1', 'a deleted house is not new again');
   assert.equal(look([row(1), row(2)], route), '0,0,1', 'nor when the family sends again');
-  assert.equal(look([row(2)], { stops: [], signups: [{ k: 'signup-2', s: 'hidden', at: '' }] }), '0,0,1');
 });
 
 test('only a newer sign-up asks about the times, never the leader\'s own edits', () => {
@@ -62,4 +61,48 @@ test('the address decides: one name at two addresses is two homes', () => {
   const { fresh } = sort(rows, { stops: [] });
   assert.deepEqual(fresh.map((e) => [e.names.join(), e.maybe]), [['Oak', false], ['Oak', false]]);
   assert.equal(look(rows, { stops: [stop()] }), '1,0,0', 'one on the route, the other still offered');
+});
+
+const ELM = { address: '202 SE Elm St, Portland, OR 97267', lat: 45.43, household: 'Elm' };
+test('an id used again never hides another family', () => {
+  for (const s of ['hidden', 'added']) {
+    const route = { stops: [] };
+    decide(route, mergeSignups([row(1)], []), s);
+    assert.equal(look([row(1)], route), '0,0,1');
+    assert.equal(look([row(1, { ...ELM, created: '2025-12-25T10:00:00Z' })], route), '1,0,0', 'another address');
+    assert.equal(look([row(1, ELM)], route), '1,0,0', 'another address, even at the same time');
+    assert.equal(look([row(1, { household: 'Elm', created: '2025-12-25T10:00:00Z' })], route), '1,0,0', 'the same address, a new sign-up');
+    assert.equal(look([row(1, { address: '101 SE Oak St Apt 4, Portland, OR 97267' })], route), '1,0,0', 'an apartment there');
+  }
+  const bare = { address: '101 SE Oak St' }, route = { stops: [] };
+  decide(route, mergeSignups([row(1, bare)], []), 'hidden');
+  assert.equal(look([row(1, bare)], route), '0,0,1');
+  assert.equal(look([row(1, { ...bare, lat: 45.6 })], route), '1,0,0', 'the same street name in another town');
+});
+
+test('an id used again at an address on the route still brings its new name and times', () => {
+  const route = { stops: [stop()] };
+  decide(route, mergeSignups([row(1)], route.stops), 'added');
+  const [x] = sort([row(1, { household: 'Elm', ready_from: '19:00', created: '2025-12-25T10:00:00Z' })], route).changed;
+  assert.deepEqual([x.times, x.names], [true, ['Elm']]);
+});
+
+test('records saved the old way, by id, hide nobody', () => {
+  const old = () => [{ k: 'signup-1', s: 'hidden', at: row(1).created }, { k: 'signup-2', s: 'added', at: row(2).created }];
+  assert.equal(look([row(1), row(2, ELM)], { stops: [], signups: old() }), '2,0,0');
+  assert.equal(look([row(1)], { stops: [stop()], signups: old() }), '0,0,0', 'on the route: not offered again');
+  const route = { stops: [], signups: old() };
+  decide(route, mergeSignups([row(1)], []), 'hidden');
+  assert.equal(route.signups.length, 1);
+  assert.equal(look([row(1), row(2, ELM)], route), '1,0,1');
+});
+
+test('two sign-ups with one id are both kept', () => {
+  assert.equal(mergeSignups([row(1), row(1, ELM)], []).length, 2);
+});
+
+test('what he hid stays hidden when the family sends again with a fuller address', () => {
+  const rows = [row(1, { address: '101 Oak St, Portland' }), row(2)], route = { stops: [] };
+  decide(route, mergeSignups(rows.slice(0, 1), []), 'hidden');
+  assert.equal(look(rows, route), '0,0,1');
 });
