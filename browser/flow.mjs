@@ -174,12 +174,15 @@ await flow('hot reload mid-run', async () => {
   const { page: s } = await phone('stranger'), { page: f1 } = await phone('family untouched'), { page: f2 } = await phone('family typing');
   await s.goto(O); await text(s, '#d-headline', M); await f1.goto(O + 'signup'); await f2.goto(O + 'signup'); await f2.fill('#su-address', '104 Fa'); await setTime(f2, '#su-from', '17:15'); await c.goto(O + '2026#' + code); await label('on the way');
   const house = await c.textContent('#d-now-name'), at = await p.textContent('#run-name'), old = await ver(p); assert.equal(await ver(c), old);
+  const { page: f3 } = await phone('family with the wheels open'); await f3.goto(O + 'signup');
+  if (WHEELS) { await f3.tap('#su-from-btn'); await f3.waitForSelector('dialog.tw[open]'); await shot(f3, '02b-wheels'); count(f3); }
   for (const x of [s, f1, f2, c, p]) count(x);
   await down(); await up('C'); const now = await live(); assert.notEqual(now, old); const t = Date.now();
   await Promise.all([renewed(s, now, 'standby page'), renewed(f1, now, 'untouched sign-up form'), renewed(c, now, 'caroling page')]); console.log('      all three after', Math.round((Date.now() - t) / 1000), 's');
   await label('on the way'); assert.equal(await c.textContent('#d-now-name'), house); await text(s, '#d-headline', M);
   await sleep(Math.max(0, 95000 - (Date.now() - t)));
   assert.deepEqual([s, f1, f2, c, p].map((x) => counts.get(x)), [1, 1, 0, 1, 0], 'reloads: standby, untouched form, typing, caroler, leader mid-run');
+  if (WHEELS) { assert.equal(counts.get(f3), 0, 'reloaded under the open wheels'); assert.ok(await f3.isVisible('dialog.tw[open] .tw-done')); await f3.tap('.tw-done'); assert.equal(await f3.inputValue('#su-from'), '18:00'); console.log('      open wheels left alone'); }
   assert.deepEqual([await f2.inputValue('#su-address'), await f2.inputValue('#su-from')], ['104 Fa', '17:15']); assert.equal(await ver(p), old); assert.equal(await p.textContent('#run-name'), at);
   await p.tap('#run-main'); await label('singing');
 }, () => p);
