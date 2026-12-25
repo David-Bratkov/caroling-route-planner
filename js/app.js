@@ -733,7 +733,7 @@ function refreshPlan() {
   if (track) {
     const sung = `${route.stops.filter((x) => track.status[x.token] === 'visited').length} of ${route.stops.length} sung`;
     const end = ahead && run.schedule().pop();
-    sum.replaceChildren(el('span', {}, sung), end ? el('span', {}, `Done about ${fmtTime(end.depart)}`) : '');
+    sum.replaceChildren(el('span', {}, sung), end ? el('span', {}, `Done about ${fmtTime(end.depart).replace(' ', '\u00a0')}`) : '');
     return;
   }
   if (!pl) { sum.textContent = 'Getting drive times...'; return; }

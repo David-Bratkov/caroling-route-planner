@@ -288,7 +288,8 @@ body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); 
 .add-bar .form-error { margin: 2px 2px 8px; }
 .form-error .btn { display: flex; margin-top: 8px; }
 
-.plan-sum { flex: 1; margin: 0; line-height: 1.3; color: var(--c-text-muted); font-size: 1rem; }
+.plan-say { flex: 1; min-width: 0; }
+.plan-sum { margin: 0; line-height: 1.3; color: var(--c-text-muted); font-size: 1rem; }
 .plan-sum span { display: block; }
 .plan-sum .late { color: var(--c-bad); }
 .best-line { display: block; color: var(--c-focus); font-weight: 600; font-size: var(--fs-small); min-height: 44px; padding: 0 2px; text-align: left; }
@@ -304,6 +305,8 @@ body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); 
 .stop.late .stop-time { color: var(--c-bad); }
 .stop.done { background: transparent; }
 .stop.done :is(.stop-n, .stop-name) { color: var(--c-text-muted); font-weight: 600; }
+.stop.done .handle { display: none; }
+.stop.done .stop-main { padding-right: 12px; }
 .stop.sung .stop-time { color: var(--c-good); }
 .stop.now { border: 2px solid var(--c-focus); background: var(--c-surface-2); }
 .stop.now .stop-time { color: var(--c-focus); font-size: 1.15rem; }
@@ -331,7 +334,7 @@ body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); 
 .stop-fields .field { margin: 0; min-width: 0; }
 .stop-fields .field:first-child { grid-column: 1 / -1; }
 .stop-acts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 14px; }
-.save-status { margin: 2px 2px 0; color: var(--c-text-muted); font-size: var(--fs-small); }
+.save-status { margin: 0; line-height: 1.3; color: var(--c-text-muted); font-size: var(--fs-small); }
 .save-status[data-state="saved"] { display: none; }
 .save-status[data-state="unsaved"] { color: var(--c-text); font-weight: 600; }
 .run-offer { margin: 6px 2px; }
