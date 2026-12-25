@@ -152,7 +152,7 @@ await flow('church service down and back', async () => { await down(); await sle
 await flow('home server down', async () => { n.down = true; try { await p.reload(); await p.waitForSelector('#run-main:visible'); await p.tap('#run-main'); await p.tap('#run-main'); await label('on the way'); } finally { n.down = false; } }, () => p);
 // Open pages find a new version by themselves: up to about a minute and a half, once, and never over someone's work.
 const ver = (x) => x.evaluate(() => document.querySelector('meta[name="carol-version"]').content), counts = new Map();
-const count = (x) => { counts.set(x, 0); x.on('load', () => counts.set(x, counts.get(x) + 1)); };
+const count = (x) => { const again = counts.has(x); counts.set(x, 0); if (!again) x.on('load', () => counts.set(x, counts.get(x) + 1)); };
 const renewed = async (x, want, what) => { await x.waitForFunction((v) => document.querySelector('meta[name="carol-version"]')?.content === v, want, { timeout: 110000 }); await x.waitForLoadState(); console.log('      reloaded by itself:', what); };
 const live = async () => (await (await fetch(`http://127.0.0.1:${app}/version.json`)).json()).version;
 await flow('hot reload mid-run', async () => {
@@ -174,7 +174,7 @@ await flow('hot reload on the finished list', async () => {
   const t2 = await L.ctx.newPage(); await t2.goto(O); await t2.waitForSelector('#stop-list li.stop:visible'); await t2.fill('#stop-address', '150 Fa');
   for (const x of [p, t2]) count(x);
   await down(); await up('D'); const now = await live(), t = Date.now(); await renewed(p, now, 'leader, list untouched'); await sleep(Math.max(0, 95000 - (Date.now() - t)));
-  assert.deepEqual([counts.get(p), counts.get(t2)], [1, 0], 'reloads: list untouched, leader typing'); await p.waitForSelector('#stop-list li.stop:visible'); assert.deepEqual(await houses(p), was); assert.equal(await t2.inputValue('#stop-address'), '150 Fa'); await shot(p, '17-reloaded');
+  console.log('      versions this tab reloaded for', await p.evaluate(() => sessionStorage['carolroute.reloaded'])); assert.deepEqual([counts.get(p), counts.get(t2)], [1, 0], 'reloads: list untouched, leader typing'); await p.waitForSelector('#stop-list li.stop:visible'); assert.deepEqual(await houses(p), was); assert.equal(await t2.inputValue('#stop-address'), '150 Fa'); await shot(p, '17-reloaded');
 }, () => p);
 console.log('refused hosts', [...refused].join(' ') || 'none'); console.log('errors said by pages:'); for (const x of new Set(said)) console.log('  ', x);
 console.log(failed ? `${failed} FAILED` : 'ALL OK'); await b.close(); kids.forEach((k) => k.kill()); process.exit(failed ? 1 : 0);
