@@ -23,7 +23,7 @@ const GROUPS = {
   form: ['sign-up form', 'standby page'],
   plan: ['leader asks and is approved', 'adds houses', 'closes and comes back', 'reorders by dragging', 'map', 'Upload image', 'New sign-ups', 'several houses at once', 'Share and the caroling link'],
   run: ['ready with a list', 'Share and the caroling link', 'run: start', 'new version mid-run', 'church service down', 'home server down', 'quick taps', 'finish'],
-  tabs: ['ready with a list', 'Share and the caroling link', 'tabs at every step', 'adds a house mid-run', 'adds houses after Finish'],
+  tabs: ['ready with a list', 'Share and the caroling link', 'tabs at every step', 'adds a house mid-run', 'carries on after Finish'],
   versions: ['ready with a list', 'Share and the caroling link', 'the version before and this one'],
   'reload-run': ['ready with a list', 'Share and the caroling link', 'run: start', 'hot reload mid-run'],
   'reload-list': ['ready with a list', 'hot reload on the list'],
@@ -211,6 +211,7 @@ await flow('Share and the caroling link', async () => {
   await c.goto(O + '2026#' + code); await text(c, '#d-headline', M); await shot(c, '10-before');
 }, () => p);
 await flow('standby page', async () => {
+  if (GROUP) n.table.set('access', { rid: 'access', hash: 'f'.repeat(64), state: 'locked', name: 'Sam', at: 1 });
   const { page: s, ctx } = await phone('stranger');
   for (const w of ['', '2026', '2026#cut', 'lead']) { await s.goto('about:blank'); await s.goto(O + w); await s.waitForURL('**/2026*'); await text(s, '#d-headline', M); assert.equal(await s.$$eval('a,button,input', (a) => a.filter((x) => x.checkVisibility()).length), 0); }
   await shot(s, '11-standby'); await ctx.close();
@@ -297,7 +298,7 @@ await flow('adds a house mid-run', async () => {
   await c.waitForFunction((x) => document.querySelector('#d-now-name').textContent === x, was.name); void seen;
 }, () => p);
 const finish = async (x) => { for (let i = 0; i < 90 && !(await over(x)); i++) { await x.tap('#run-main'); await sleep(60); } assert.ok(await over(x)); };
-await flow('adds houses after Finish and carries on', async () => {
+await flow('carries on after Finish with new houses', async () => {
   await finish(p); await text(c, '#d-headline', 'done for tonight', 30000); const marks = (await track(p)).status, had = await stored(p); await shot(p, '21-finished');
   if (!BAR) { console.log('      this version has no Carry on'); return; }
   await go(p, 'houses'); for (const k of [163, 167]) await add(p, k + ' Fake St, Portland'); await sleep(300); const carry = p.getByRole('button', { name: /^Carry on/ }).filter({ visible: true }).first();
