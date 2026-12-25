@@ -211,3 +211,16 @@ test('chat bubble wrapped after the street joins with the next line', () => {
 test('wrapped line that is just chat is not joined', () => {
   assert.equal(one('meet at 901 SE Main St\nbring cocoa please').text, '901 SE Main St');
 });
+
+test('an address that a chat bubble wrapped anywhere is found whole', () => {
+  const one = (t) => extractAddresses(t).map((x) => x.text);
+  const full = ['9034 SE Sample Street, Portland, OR 97266'];
+  const words = 'Please also stop at 9034 SE Sample Street, Portland, OR 97266 before 8:30'.split(' ');
+  for (let i = 1; i < words.length; i++) {
+    assert.deepEqual(one(words.slice(0, i).join(' ') + '\n' + words.slice(i).join(' ')), full, 'cut before ' + words[i]);
+    for (let j = i + 2; j < words.length; j++) assert.deepEqual(one([words.slice(0, i), words.slice(i, j), words.slice(j)].map((w) => w.join(' ')).join('\n')), full, `cut before ${words[i]} and ${words[j]}`);
+  }
+  assert.deepEqual(one('The Lees\n1187 Testing Ln, Oregon City,\nOR 97045 after 7pm'), ['1187 Testing Ln, Oregon City, OR 97045']);
+  assert.deepEqual(one('see you at 7\n123 Oak St\n45 Elm St, Portland, OR\n97266 SE Pine St'), ['123 Oak St', '45 Elm St, Portland, OR', '97266 SE Pine St']);
+  assert.deepEqual(one('12 Oak St, Portland\nOr come after 7'), ['12 Oak St, Portland']);
+});

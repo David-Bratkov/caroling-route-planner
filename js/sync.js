@@ -1,6 +1,6 @@
-// Keeps a copy of the planner's list on the self-hosted server (serve.py /api/planner), with every
-// earlier version. localStorage stays the working copy: nothing here blocks or can break the planner
-// when the server is missing, slow or too old to know /api/planner. Never used on GitHub Pages.
+// Keeps a copy of the leader's list on the server (js/access.js, n8n workflow carol_leader), with
+// earlier versions. localStorage stays the working copy: nothing here blocks or can break the planner
+// when the server is missing or slow. Only used once this phone is approved as the leader.
 //
 // Rules: the newer list wins and the other one is always in the server's history first. An empty
 // list is never sent. A phone with a run underway keeps its own list. Run progress is saved apart
@@ -14,17 +14,16 @@ const TIMEOUT_MS = 10000;
 const RUN_FRESH_MS = 12 * 3600e3;
 
 const ROUTE_KEYS = ['id', 'name', 'start', 'endMode', 'end', 'date', 'time', 'minutesPerHouse', 'channelId'];
-const STOP_KEYS = ['id', 'label', 'lat', 'lng', 'publicName', 'earliest', 'latest', 'minutes', 'token', 'fromStarter', 'note'];
+const STOP_KEYS = ['id', 'label', 'lat', 'lng', 'publicName', 'earliest', 'latest', 'minutes', 'token'];
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 
 /** What goes to the server: the route and its houses. No Google key, no device settings, no caches. */
-export function packState(state, extras = {}) {
+export function packState(state) {
   const r = state.routes[0];
   return {
     version: state.version,
     routes: r ? [{ ...pick(r, ROUTE_KEYS), stops: r.stops.map((s) => pick(s, STOP_KEYS)) }] : [],
-    seenStarters: state.seenStarters || [],
-    ...extras,
+    seenStarters: [],
   };
 }
 
@@ -46,14 +45,13 @@ const dayFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short'
 export const versionDate = (ms) => dayFmt.format(new Date(ms));
 
 /**
- * o: { url, getState(), extras(), running(), busy(), adopt(state), onStatus(kind), onAdopt(info),
- *      onRun(info|null), fetch, storage }
+ * o: { transport(path, body, { signal, keepalive }) -> reply, getState(), running(), busy(),
+ *      adopt(state), onStatus(kind), onAdopt(info), onRun(info|null), storage }
  * kinds: 'off' (no such server), 'saved', 'unsaved', 'cleared' (houses removed here, list still saved)
  */
 export function createSync(o) {
-  const doFetch = o.fetch || ((...a) => fetch(...a));
   const storage = o.storage || localStorage;
-  const pack = () => packState(o.getState(), o.extras ? o.extras() : {});
+  const pack = () => packState(o.getState());
 
   let meta = null;
   try { meta = JSON.parse(storage.getItem(META_KEY)); } catch { /* start over */ }
@@ -62,8 +60,7 @@ export function createSync(o) {
   if (!meta || typeof meta !== 'object') {
     // First time here. An existing list was last changed about when its drive times were fetched.
     const r = o.getState().routes[0];
-    const mine = r && r.stops.some((s) => !s.fromStarter);
-    meta = { base: null, changedAt: (mine && r.matrix && r.matrix.at) || 0, savedPrint: '', fresh: !housesIn(packed), cleared: false, progSent: '', progAt: 0, progSeen: '' };
+    meta = { base: null, changedAt: (r && r.matrix && r.matrix.at) || 0, savedPrint: '', fresh: !housesIn(packed), cleared: false, progSent: '', progAt: 0, progSeen: '' };
   }
   const keep = () => { try { storage.setItem(META_KEY, JSON.stringify(meta)); } catch { /* private mode */ } };
   keep();
@@ -71,23 +68,24 @@ export function createSync(o) {
   let supported = null; // null: not asked yet
   let failed = false;
   let orphan = null; // a list that was removed before it was saved: goes to history first
-  let auto = false;
   let adopting = false;
   let timer = null;
   let dueAt = 0;
   let backoff = 0;
   let chain = Promise.resolve();
   let queued = false;
+  let stopped = false;
 
   const dirty = () => housesIn(packed) > 0 && print !== meta.savedPrint;
 
   function status() {
-    if (!supported && !(failed && supported === null) && meta.base == null) return o.onStatus('off');
+    if (!supported && !failed && meta.base == null) return o.onStatus('off');
     if (!housesIn(packed)) return o.onStatus(meta.cleared && meta.base != null && !orphan ? 'cleared' : 'off');
     o.onStatus(dirty() || orphan || progressRaw() ? 'unsaved' : 'saved');
   }
 
   function later(ms) {
+    if (stopped) return;
     const at = Date.now() + ms;
     if (timer && dueAt <= at) return;
     clearTimeout(timer);
@@ -100,19 +98,9 @@ export function createSync(o) {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
     try {
-      const text = body ? JSON.stringify(body) : undefined;
-      const r = await doFetch(new URL(path, o.url), {
-        method: body ? 'POST' : 'GET', cache: 'no-store', signal: ctrl.signal, body: text,
-        headers: body ? { 'Content-Type': 'application/json' } : {},
-        keepalive: !!(keepalive && text.length < 60000),
-      });
-      let data = null;
-      try { data = await r.json(); } catch { /* not our server */ }
-      if (r.ok && data && data.ok === true) { supported = true; return data; }
-      const e = new Error('server said ' + r.status);
-      // An older serve.py (or a plain file server) does not know these addresses.
-      e.missing = r.status === 404 || r.status === 405 || r.status === 501 || (r.ok && !data);
-      throw e;
+      const data = await o.transport(path, body, { signal: ctrl.signal, keepalive });
+      supported = true;
+      return data;
     } finally { clearTimeout(t); }
   }
 
@@ -151,19 +139,21 @@ export function createSync(o) {
   }
 
   // ---- lists
+  // A phone that never held the saved list cannot win over it; its houses go to the history.
   const post = (list, changedAt, edited, keepalive) => call('planner', {
-    state: list, base: meta.base, edited, changedAgoMs: changedAt && !(meta.fresh && meta.base == null) ? Math.max(0, Date.now() - changedAt) : null,
+    state: list, base: meta.base, edited, changedAgoMs: changedAt && meta.base != null ? Math.max(0, Date.now() - changedAt) : null,
   }, keepalive);
 
   function adopt(rec, asRestore) {
     const had = housesIn(packed);
+    const before = packed, first = meta.base == null;
     adopting = true;
     try { o.adopt(rec.state); } finally { adopting = false; }
     packed = pack();
     print = fingerprint(packed);
     Object.assign(meta, asRestore ? { savedPrint: '', changedAt: Date.now() } : { savedPrint: print, base: rec.id, changedAt: rec.changedAt }, { cleared: false, fresh: false });
     keep();
-    if (!asRestore) o.onAdopt({ houses: housesIn(packed), replaced: had > 0 });
+    if (!asRestore) o.onAdopt({ houses: housesIn(packed), replaced: had > 0, first, before });
   }
 
   /** Send the list on this phone. False: a newer list is waiting but this phone cannot take it yet. */
@@ -191,7 +181,7 @@ export function createSync(o) {
     await sendProgress(keepalive);
     let settled = true;
     if (supported && dirty()) settled = await pushList(keepalive);
-    else if (!(supported && o.running())) {
+    else {
       const got = await call('planner');
       const n = housesIn(packed);
       const cur = got.latest;
@@ -205,10 +195,11 @@ export function createSync(o) {
 
   /** One pass at a time. Never throws. */
   function sync({ keepalive = false } = {}) {
-    if (queued) return chain;
+    if (queued || stopped) return chain;
     queued = true;
     chain = chain.then(async () => {
       queued = false;
+      if (stopped) return;
       try {
         const settled = await round(keepalive);
         failed = false;
@@ -217,12 +208,10 @@ export function createSync(o) {
         else if (dirty() || orphan) later(SAVE_MS);
       } catch (e) {
         failed = true;
-        if (e.missing) { supported = false; later(120000); } else {
-          backoff = Math.min(60000, backoff ? backoff * 2 : 5000);
-          later(backoff);
-        }
+        backoff = Math.min(60000, backoff ? backoff * 2 : 5000);
+        later(backoff);
       }
-      status();
+      if (!stopped) status();
     });
     return chain;
   }
@@ -241,18 +230,19 @@ export function createSync(o) {
         meta.cleared = true;
         if (before.print !== meta.savedPrint) orphan = { ...before, changedAt: meta.changedAt };
       }
-      if (!auto) meta.changedAt = Date.now();
+      meta.changedAt = Date.now();
       keep();
       status();
-      if (supported !== false) later(SAVE_MS);
+      later(SAVE_MS);
     },
-    /** Changes the page makes by itself (starter houses) do not count as somebody's newer edit. */
-    setAuto(v) { auto = v; },
     /** The run moved on: save its progress soon. */
     poke() { if (progressRaw()) { status(); if (supported) later(SAVE_MS); } },
     /** The page is going away: send what is left right now. */
     flush() { if (supported && (dirty() || orphan || progressRaw())) sync({ keepalive: true }); },
     supported: () => supported === true,
+    /** Is everything on this phone in the server's history? */
+    clean: () => meta.base != null && !dirty() && !orphan,
+    stop() { clearTimeout(timer); stopped = true; },
     async history() { return (await call('planner/history')).versions; },
     /** Is this version what the planner shows right now? */
     isCurrent: (id) => housesIn(packed) > 0 && !dirty() && id === meta.base,

@@ -1,140 +1,96 @@
-// The saved planner list: serve.py /api/planner and js/sync.js, run against a real serve.py copied
-// to a temporary folder, so the real data/ is never touched. All addresses are made up.
+// The leader's saved list: js/sync.js through js/access.js against the real decision code of the n8n
+// workflow (n8n/carol-leader.js) with a table in memory. All addresses are made up.
 import assert from 'node:assert/strict';
 import { test, before, after, beforeEach } from 'node:test';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, cpSync, rmSync, mkdirSync, writeFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { createServer } from 'node:net';
-import { request } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { randomBytes, createHash } from 'node:crypto';
+import { fakeN8n } from './fake-n8n.mjs';
 import { createSync, packState, versionDate } from '../js/sync.js';
+import { leaderTransport } from '../js/access.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'carol-save-'));
-const saved = join(dir, 'data', 'planner');
-let port, base, proc;
+const n8n = fakeN8n('k');
+const secret = randomBytes(32).toString('base64url');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function up() {
-  proc = spawn('python3', ['serve.py', String(port)], { cwd: dir, stdio: 'ignore' });
-  for (let i = 0; i < 100; i++) { try { await fetch(base + 'api/planner'); return; } catch { await sleep(50); } }
-  throw new Error('serve.py did not start');
-}
-async function down() { const p = proc; const gone = new Promise((r) => p.once('exit', r)); p.kill('SIGKILL'); await gone; }
-
-before(async () => {
-  cpSync(new URL('../serve.py', import.meta.url), join(dir, 'serve.py'));
-  mkdirSync(join(dir, 'data'));
-  writeFileSync(join(dir, 'data', 'directory.json'), '{"households":[]}');
-  writeFileSync(join(dir, 'data', 'starter.json'), '{"routes":[]}');
-  port = await new Promise((r) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
-  base = `http://127.0.0.1:${port}/`;
-  await up();
+before(() => n8n.start());
+after(() => n8n.stop());
+beforeEach(() => {
+  n8n.table.clear();
+  n8n.now = 0;
+  n8n.table.set('access', { rid: 'access', hash: createHash('sha256').update(secret).digest('hex'), state: 'locked', name: 'Sam', at: 1 });
 });
-after(async () => { await down(); rmSync(dir, { recursive: true, force: true }); });
-beforeEach(() => rmSync(saved, { recursive: true, force: true }));
 
 const stop = (n) => ({ id: 's' + n, label: `${n} Fake St, Testville, OR`, lat: 45 + n / 1000, lng: -122, publicName: '', token: 'tok' + n });
 const listOf = (ns, extra = {}) => ({ version: 2, activeRouteId: 'r1', seenStarters: [], routes: [{ id: 'r1', name: 'Test', channelId: 'chan1', minutesPerHouse: 5, stops: ns.map(stop), ...extra }] });
 const EMPTY = () => listOf([]);
-
-const hdrs = () => ({ 'Content-Type': 'application/json', Origin: base.slice(0, -1) });
-const post = (path, body, headers = hdrs()) => fetch(base + path, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) });
-const get = async (path) => (await fetch(base + path)).json();
+const send = async (body) => (await fetch(n8n.url, { method: 'POST', body: JSON.stringify(body) })).json();
+const api = (a, more = {}) => send({ a, secret, ...more });
 const ids = (rec) => rec.state.routes[0].stops.map((s) => s.id).join();
-const save = async (ns, more = {}) => (await post('api/planner', { state: packState(listOf(ns)), base: null, changedAgoMs: 0, edited: true, ...more })).json();
+const save = (ns, more = {}) => api('save', { state: packState(listOf(ns)), base: null, changedAgoMs: 0, edited: true, ...more });
 
-/** A pretend phone: its own storage, the real sync code, the real server. */
+/** A pretend phone: its own storage, the real sync code, the real server rules. */
 function phone(state = EMPTY(), storage = new Map()) {
   const p = {
-    state, storage, net: 'ok', isRunning: false, isBusy: false, status: '', run: null, adopted: 0, calls: 0,
+    state, storage, net: 'ok', isRunning: false, isBusy: false, status: '', run: null, adopted: 0, ended: '',
     ids: () => p.state.routes[0].stops.map((s) => s.id).join(),
     set(ns) { p.state = listOf(ns); p.sync.changed(); return p.sync.sync(); },
   };
   p.sync = createSync({
-    url: base + 'api/',
+    transport: leaderTransport(secret, (why) => { p.ended = why; }, async (body) => { if (p.net === 'down') throw new TypeError('no network'); return send(body); }),
     storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) },
-    fetch: async (u, i) => {
-      p.calls++;
-      if (p.net === 'down') throw new TypeError('no network');
-      if (p.net === 'old') return new Response('<h1>404</h1>', { status: 404 });
-      return fetch(u, { ...i, keepalive: false, headers: { ...i.headers, Origin: base.slice(0, -1) } });
-    },
-    getState: () => p.state, extras: () => ({}), running: () => p.isRunning, busy: () => p.isBusy,
+    getState: () => p.state, running: () => p.isRunning, busy: () => p.isBusy,
     adopt: (s) => { p.adopted++; p.state = { ...EMPTY(), ...structuredClone(s) }; p.sync.changed(); },
-    onStatus: (k) => { p.status = k; }, onAdopt: (x) => { p.info = x; }, onRun: (x) => { p.run = x; },
+    onStatus: (k) => { p.status = k; }, onAdopt: ({ before, ...x }) => { p.info = x; p.before = before; }, onRun: (x) => { p.run = x; },
   });
   return p;
 }
 
-// ------------------------------------------------------------------ server
+// ------------------------------------------------------------------ server rules
 
 test('server: saves, keeps history, returns old versions, skips identical saves', async () => {
   const a = await save([1, 2]);
   assert.equal(a.accepted, true);
   assert.equal((await save([1, 2])).latest.id, a.latest.id, 'same list again is not a new version');
-  const b = await save([1, 2, 3], { base: a.latest.id });
-  const h = (await get('api/planner/history')).versions;
-  assert.deepEqual(h.map((v) => [v.houses, v.latest]), [[3, true], [2, false]]);
-  assert.equal(ids((await get('api/planner')).latest), 's1,s2,s3');
-  assert.equal(ids((await get('api/planner/version?id=' + a.latest.id)).version), 's1,s2');
-  assert.ok(b.latest.id > a.latest.id);
-  assert.ok(readdirSync(saved).every((f) => /^v\d+\.json$/.test(f)), 'no temporary files left');
-  assert.equal(statSync(join(saved, readdirSync(saved)[0])).mode & 0o077, 0, 'private files');
+  await save([1, 2, 3], { base: a.latest.id });
+  assert.deepEqual((await api('history')).versions.map((v) => [v.houses, v.latest]), [[3, true], [2, false]]);
+  assert.equal(ids((await api('get')).latest), 's1,s2,s3');
+  assert.equal(ids((await api('version', { id: a.latest.id })).version), 's1,s2');
+  assert.equal((await api('version', { id: 5 })).ok, false);
 });
 
-test('server: a stale phone with an older change goes to history, a newer change wins', async () => {
+test('server: a stale save with an older change goes to history, a newer change wins', async () => {
+  n8n.now = 1.4e12;
   const a = await save([1, 2]);
+  n8n.now += 60000;
   const old = await save([7], { changedAgoMs: 3600e3 });
   assert.equal(old.accepted, false);
   assert.equal(old.latest.id, a.latest.id);
   assert.equal((await save([8], { changedAgoMs: null })).accepted, false, 'unknown age never wins');
-  await sleep(20);
   assert.equal((await save([9])).accepted, true);
-  assert.deepEqual((await get('api/planner/history')).versions.map((v) => v.houses).sort(), [1, 1, 1, 2]);
+  assert.equal((await api('history')).versions.length, 4);
 });
 
-test('server: refuses bad, empty, huge and cross-site requests', async () => {
-  const good = { state: packState(listOf([1])), base: null, changedAgoMs: 0, edited: true };
-  const code = async (body, headers) => (await post('api/planner', body, headers)).status;
-  assert.equal(await code({ ...good, state: packState(EMPTY()) }), 400);
-  assert.equal(await code('{nope'), 400);
-  assert.equal(await code('[]'), 400);
-  assert.equal(await code('['.repeat(100000)), 400);
-  assert.equal(await code(JSON.stringify(good).replace('"lat":45.001', '"lat":NaN')), 400);
-  assert.equal(await code(JSON.stringify(good).replace('"lat":45.001', '"lat":1e999')), 400);
-  assert.equal(await code({ ...good, state: { ...good.state, googleKey: 'x' } }), 400);
-  assert.equal(await code('x'.repeat(600 * 1024)), 413);
-  assert.equal(await code(good, { ...hdrs(), 'Content-Type': 'text/plain' }), 415);
-  assert.equal(await code(good, { ...hdrs(), Origin: 'https://evil.example' }), 403);
-  assert.equal(await code(good, { ...hdrs(), Origin: 'null' }), 403);
-  assert.equal(await code(good, { 'Content-Type': 'application/json' }), 403, 'no Origin');
-  assert.equal(await code(good, { ...hdrs(), 'Sec-Fetch-Site': 'cross-site' }), 403);
-  const rebind = await new Promise((ok) => request({ host: '127.0.0.1', port, path: '/api/planner', headers: { Host: 'evil.example' } }, (r) => { r.resume(); ok(r.statusCode); }).end());
-  assert.equal(rebind, 403, 'another host name pointed at this machine');
-  assert.equal((await get('api/planner')).latest, null, 'nothing was stored');
-  for (const q of ['../../directory', '1', '', '9999999999999', '%2e%2e']) assert.equal((await fetch(base + 'api/planner/version?id=' + q)).status, 404);
+test('server: refuses bad, empty and huge lists, and drops unknown fields', async () => {
+  const good = packState(listOf([1]));
+  const ok = async (state) => (await api('save', { state, base: null, changedAgoMs: 0, edited: true })).ok;
+  const withStop = (x) => ({ ...good, routes: [{ ...good.routes[0], stops: [{ ...stop(1), ...x }] }] });
+  for (const bad of [null, [], {}, packState(EMPTY()), { ...good, routes: [good.routes[0], good.routes[0]] }, withStop({ label: 5 }), withStop({ label: 'x'.repeat(301) }), withStop({ lat: '45' }), withStop({ lat: 999 }), withStop({ token: '<b>' }), packState(listOf(Array.from({ length: 301 }, (_, i) => i)))]) assert.equal(await ok(bad), false);
+  assert.equal((await api('save', { state: good, pad: 'x'.repeat(210000) })).ok, false);
+  assert.equal((await api('get')).latest, null, 'nothing was stored');
+  assert.equal(await ok({ ...withStop({ evil: 'EVIL', publicName: 9 }), googleKey: 'EVIL' }), true);
+  assert.ok(!JSON.stringify([...n8n.table.values()]).includes('EVIL'));
 });
 
-test('server: data/ is not served, however the path is spelled', async () => {
-  await save([1]);
-  const raw = (path, method = 'GET') => new Promise((ok) => request({ host: '127.0.0.1', port, path, method }, (r) => { r.resume(); ok(r.statusCode); }).end());
-  const file = 'data/planner/' + readdirSync(saved)[0];
-  for (const p of ['/' + file, '/' + file.replace('data', '%64ata'), '/./' + file, '/x/../' + file, '/data/directory.json', '/%64ata/directory.json', '/%64ata/', '/data/planner/']) {
-    assert.equal(await raw(p), 404, p);
-    assert.equal(await raw(p, 'HEAD'), 404, 'HEAD ' + p);
-  }
-  assert.equal(await raw('/data/starter.json'), 200);
-});
-
-test('server: many saves at once all land in history, and it survives a restart and a broken file', async () => {
-  await Promise.all(Array.from({ length: 20 }, (_, i) => save([i + 1])));
-  assert.equal((await get('api/planner/history')).versions.length, 20);
-  const top = (await get('api/planner')).latest;
-  writeFileSync(join(saved, 'v9999999999999.json'), '{"half');
-  await down();
-  await up();
-  assert.deepEqual((await get('api/planner')).latest, top);
+test('server: a big list fits, old slots are reused, the current list is never dropped, and saves are limited', async () => {
+  n8n.now = 1.5e12;
+  assert.equal((await save(Array.from({ length: 300 }, (_, i) => i + 1))).ok, true);
+  let busy = 0;
+  for (let i = 0; i < 25; i++) if (!(await save([i + 1])).ok) busy++;
+  assert.ok(busy > 0, 'more than 20 a minute has to wait');
+  n8n.now += 60000;
+  for (let i = 0; i < 80; i++) { n8n.now += 10000; assert.equal((await save([400 + i])).ok, true); }
+  const h = (await api('history')).versions;
+  assert.equal(h.length, 60);
+  assert.equal(h[0].latest, true);
+  assert.equal(ids((await api('get')).latest), 's479');
 });
 
 // ------------------------------------------------------------------ phones
@@ -155,9 +111,9 @@ test('phone: saves by itself, and an emptied phone gets the list back', async ()
   const wiped = phone();
   await wiped.sync.sync();
   assert.equal(wiped.ids(), 's1,s2');
-  assert.deepEqual(wiped.info, { houses: 2, replaced: false });
+  assert.deepEqual(wiped.info, { houses: 2, replaced: false, first: true });
   assert.equal(wiped.status, 'saved');
-  assert.equal((await get('api/planner/history')).versions.length, 1);
+  assert.equal((await api('history')).versions.length, 1);
 });
 
 test('phone: an empty or fresh phone never replaces the saved list', async () => {
@@ -165,14 +121,15 @@ test('phone: an empty or fresh phone never replaces the saved list', async () =>
   const fresh = phone();
   fresh.net = 'down';
   await fresh.sync.sync();
-  assert.equal(fresh.status, 'off');
   await fresh.set([9]); // one house typed before the server answered
   assert.equal(fresh.status, 'unsaved');
   fresh.net = 'ok';
   await fresh.sync.sync();
   assert.equal(fresh.ids(), 's1,s2,s3');
-  assert.equal(ids((await get('api/planner')).latest), 's1,s2,s3');
-  assert.deepEqual((await get('api/planner/history')).versions.map((v) => v.houses), [1, 3], 'the typed house is in history');
+  assert.equal(ids((await api('get')).latest), 's1,s2,s3');
+  assert.deepEqual((await api('history')).versions.map((v) => v.houses), [1, 3], 'the typed house is in history');
+  assert.equal(fresh.info.first, true);
+  assert.equal(ids({ state: fresh.before }), 's9', 'and can be offered back');
 });
 
 test('phone: removing every house is kept on this phone but the saved list stays', async () => {
@@ -185,9 +142,9 @@ test('phone: removing every house is kept on this phone but the saved list stays
   const again = phone(EMPTY(), a.storage);
   await again.sync.sync();
   assert.equal(again.ids(), '', 'nor after a reload');
-  assert.equal(ids((await get('api/planner')).latest), 's1,s2');
+  assert.equal(ids((await api('get')).latest), 's1,s2');
   await a.set([5]);
-  assert.equal(ids((await get('api/planner')).latest), 's5');
+  assert.equal(ids((await api('get')).latest), 's5');
 });
 
 test('phone: houses removed before they were saved still reach the history', async () => {
@@ -196,7 +153,7 @@ test('phone: houses removed before they were saved still reach the history', asy
   a.state = listOf([1, 2]);
   a.sync.changed();
   await a.set([]);
-  assert.equal(ids((await get('api/planner')).latest), 's1,s2');
+  assert.equal(ids((await api('get')).latest), 's1,s2');
   assert.equal(a.status, 'cleared');
 });
 
@@ -224,7 +181,7 @@ test('two phones: the newer change wins, the other is in history, and nobody los
   await a.sync.sync();
   assert.equal(a.ids(), 's6,s8');
   const seen = [];
-  for (const v of (await get('api/planner/history')).versions) seen.push(ids((await get('api/planner/version?id=' + v.id)).version));
+  for (const v of (await api('history')).versions) seen.push(ids((await api('version', { id: v.id })).version));
   for (const want of ['s1,s2', 's1,s2,s3', 's1,s2,s4', 's7', 's6,s8']) assert.ok(seen.includes(want), want);
 });
 
@@ -238,7 +195,7 @@ test('phone: a run underway is never swapped for another list, nor is someone mi
   a.isRunning = true;
   await a.sync.sync();
   assert.equal(a.ids(), 's1,s2');
-  assert.equal(await a.sync.restore((await get('api/planner/history')).versions[0].id), 'running');
+  assert.equal(await a.sync.restore((await api('history')).versions[0].id), 'running');
   a.isRunning = false;
   a.isBusy = true;
   await a.sync.sync();
@@ -251,7 +208,7 @@ test('phone: a run underway is never swapped for another list, nor is someone mi
 test('phone: restoring puts the current list in history first, and does nothing when it cannot', async () => {
   const a = phone();
   await a.set([1, 2]);
-  const first = (await get('api/planner')).latest.id;
+  const first = (await api('get')).latest.id;
   a.state = listOf([3]); // changed and not saved yet
   a.sync.changed();
   a.net = 'down';
@@ -262,32 +219,7 @@ test('phone: restoring puts the current list in history first, and does nothing 
   await a.sync.sync();
   assert.equal(a.ids(), 's1,s2');
   assert.equal(a.status, 'saved');
-  assert.deepEqual((await get('api/planner/history')).versions.map((v) => [v.houses, v.latest]), [[2, true], [1, false], [2, false]]);
-});
-
-test('phone: older serve.py without the endpoints: no status, no errors, picked up later', async () => {
-  const a = phone(listOf([1]));
-  a.net = 'old';
-  await a.sync.sync();
-  assert.equal(a.status, 'off');
-  assert.equal(a.sync.supported(), false);
-  await a.set([1, 2]);
-  assert.equal(a.status, 'off');
-  a.net = 'ok';
-  await a.sync.sync();
-  assert.equal(a.status, 'saved');
-});
-
-test('phone: a list from before this feature beats nothing but its real age counts', async () => {
-  const a = phone(listOf([1, 2], { matrix: { at: Date.now() - 1000 } }));
-  await a.sync.sync();
-  const older = phone(listOf([9], { matrix: { at: Date.now() - 86400e3 } }));
-  await older.sync.sync();
-  assert.equal(older.ids(), 's1,s2');
-  const newer = phone(listOf([1, 2, 3], { matrix: { at: Date.now() } }));
-  await newer.sync.sync();
-  assert.equal(newer.ids(), 's1,s2,s3');
-  assert.equal((await get('api/planner/history')).versions.length, 3);
+  assert.deepEqual((await api('history')).versions.map((v) => [v.houses, v.latest]), [[2, true], [1, false], [2, false]]);
 });
 
 test('phone: run progress is saved, offered on an empty phone, and older progress never wins', async () => {
@@ -302,7 +234,7 @@ test('phone: run progress is saved, offered on an empty phone, and older progres
   await a.sync.sync();
   assert.equal(a.status, 'unsaved');
   await sleep(20);
-  await post('api/planner/progress', { channelId: 'chan1', track: track('tok3', { tok1: 'visited', tok2: 'visited' }), changedAgoMs: 0 });
+  await api('progress', { channelId: 'chan1', track: track('tok3', { tok1: 'visited', tok2: 'visited' }), changedAgoMs: 0 });
   a.net = 'ok';
   await a.sync.sync();
   assert.equal(a.run, null, 'no offer to the phone that leads');
@@ -314,9 +246,24 @@ test('phone: run progress is saved, offered on an empty phone, and older progres
   const p = JSON.parse(b.storage.get('carolroute.go.chan1'));
   assert.equal(p.leader, true);
   assert.equal(p.track.cur, 'tok3');
-  assert.equal((await post('api/planner/progress', { channelId: 'chan1', track: { phase: 'x' }, changedAgoMs: 0 })).status, 400);
+  assert.equal((await api('progress', { channelId: 'chan1', track: { phase: 'x' }, changedAgoMs: 0 })).ok, false);
 });
 
 test('dates in the list are Pacific', () => {
   assert.equal(versionDate(Date.UTC(2026, 11, 26, 4, 5)), 'Fri, Dec 25, 8:05 PM');
+});
+
+test('phone: access removed stops the phone, and a server that only forgot does not', async () => {
+  const a = phone();
+  await a.set([1]);
+  assert.equal(a.sync.clean(), true);
+  const row = n8n.table.get('access');
+  n8n.table.set('access', { ...row, state: 'open', hash: '' });
+  await a.sync.sync();
+  assert.equal(a.ended, '', 'no clear no: keep going');
+  n8n.table.set('access', { ...row, hash: '' });
+  await a.set([1, 2]);
+  assert.equal(a.ended, 'closed');
+  assert.equal(a.sync.clean(), false, 'house 2 is only here');
+  assert.equal(a.ids(), 's1,s2');
 });

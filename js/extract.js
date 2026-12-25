@@ -167,15 +167,44 @@ function buildAddress(m, line) {
   return { text, start: m.index, end, streetKey };
 }
 
+function addressesIn(line) {
+  const out = [];
+  STREET.lastIndex = 0;
+  let m;
+  while ((m = STREET.exec(line))) {
+    const a = buildAddress(m, line);
+    STREET.lastIndex = a ? a.end : m.index + 1;
+    if (a) out.push(a);
+  }
+  return out;
+}
+
+/** Did a chat bubble wrap in the middle of an address? "...at 9034 SE" / "Sample Street, Portland, OR" / "97266 before 8" */
+function wraps(line, next) {
+  if (!/\d/.test(line) || !next.trim()) return false;
+  const a = line.trimEnd(), b = next.trim();
+  const cross = addressesIn(a + ' ' + b).find((x) => x.start < a.length && x.end > a.length + 1);
+  if (!cross || addressesIn(b).some((x) => x.start + a.length + 1 < cross.end)) return false;
+  const before = addressesIn(a).find((x) => x.start === cross.start);
+  // The street itself was cut (a lone digit is more likely chat), or the city, state and zip were.
+  if (!before) return /^\d{2}/.test(a.slice(cross.start)) || new RegExp(`^\\d\\w?\\s+(?:${DIRS})\\b`, 'i').test(a.slice(cross.start));
+  return cross.text.length > before.text.length && /[A-Z]{2}(?: \d{5}\S*)?$|\d{5}$/.test(cross.text);
+}
+
 /** Group lines into an address block when a street line is followed by unit/city/zip/country lines. */
 function joinBlocks(lines) {
   const out = []; // { text, raw, block }
   let block = 0;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    let line = lines[i];
     if (!line.trim()) { block++; continue; }
-    let text = line;
     const raw = [line];
+    while (i + 1 < lines.length && (wraps(line, lines[i + 1]) || (lines[i + 2] && lines[i + 1].trim() && lines[i + 2].trim() && !addressesIn(line).length && wraps(line, `${lines[i + 1]} ${lines[i + 2].trim()}`)))) {
+      i++;
+      raw.push(lines[i]);
+      line = line.trimEnd() + ' ' + lines[i].trim();
+    }
+    let text = line;
     STREET.lastIndex = 0;
     let m, lastEnd = -1;
     while ((m = STREET.exec(line))) lastEnd = m.index + m[0].length;

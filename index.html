@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Carol Route: caroling route planner</title>
+  <title>Leader: plan the route (Carol Route)</title>
   <meta name="description" content="Plan the best caroling route, then share one live page with carolers and families.">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#12352b">
@@ -35,6 +35,22 @@
     <!-- ================= PLAN: the houses, in visiting order ================= -->
     <section id="view-admin" class="view plan" aria-labelledby="admin-title">
       <h1 id="admin-title" class="sr-only">Plan the caroling route</h1>
+      <p class="page-role" id="page-role"></p>
+      <section class="gate" id="gate" hidden>
+        <h1 id="gate-title"></h1>
+        <p id="gate-text"></p>
+        <a class="btn btn-primary btn-huge" id="gate-btn"></a>
+      </section>
+      <section class="card only-here" id="only-here" hidden>
+        <p id="only-text"></p>
+        <a class="btn btn-primary" id="only-ask" href="lead">Ask to join as the leader</a>
+        <a class="btn" id="only-host">David: hand them to the leader</a>
+      </section>
+      <section class="card only-here" id="bring" hidden>
+        <p id="bring-text"></p>
+        <button type="button" class="btn btn-primary" id="bring-yes">Add to the list</button>
+        <button type="button" class="btn" id="bring-no">No, leave out</button>
+      </section>
       <nav class="tabs" aria-label="List or map">
         <a href="#admin" aria-current="page">List</a>
         <a href="#map">Map</a>
@@ -136,7 +152,6 @@
       <div class="more-links">
         <button type="button" class="btn btn-ghost btn-left" id="end-run" data-then-close hidden>End the current run</button>
         <button type="button" class="btn btn-ghost btn-left" id="open-versions" data-then-close hidden>Earlier versions</button>
-        <a class="btn btn-ghost btn-left" id="open-leader" href="approve" hidden>Leader access</a>
         <button type="button" class="btn btn-danger-ghost btn-left" id="clear-houses" data-then-close>Remove all houses</button>
       </div>
       <details class="map-box advanced">
@@ -161,22 +176,9 @@
         <h2 id="share-h" class="sheet-title">Share</h2>
         <button type="button" class="btn btn-ghost icon-btn" data-close aria-label="Close">&times;</button>
       </div>
-      <h3 class="sub">For families and carolers</h3>
-      <p class="hint">Shows only the house you are at right now.</p>
+      <p class="hint">The caroling page, for families and carolers. It shows only the house you are at right now.</p>
       <code class="share-url clamp" id="share-general"></code>
-      <button type="button" class="btn btn-primary btn-big" data-copy-target="share-general">Copy live page link</button>
-      <h3 class="sub">For the person leading the route</h3>
-      <div id="share-old">
-        <p class="hint">Opens the whole route, with every address, on their phone.</p>
-        <code id="share-group" hidden></code>
-        <button type="button" class="btn btn-big" id="copy-group-link">Send route to leader</button>
-      </div>
-      <div id="share-lead" hidden>
-        <p class="hint">He asks to join with his name, you approve him, then the route opens. Houses you add later reach him by themselves.</p>
-        <code class="share-url" id="share-lead-link">https://david-bratkov.github.io/caroling-route-planner/lead</code>
-        <button type="button" class="btn btn-big" data-copy-target="share-lead-link">Copy leader link</button>
-        <a class="btn btn-big" href="approve">Approve the leader</a>
-      </div>
+      <button type="button" class="btn btn-primary btn-big" data-copy-target="share-general">Copy caroling link</button>
     </div>
   </dialog>
 

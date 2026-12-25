@@ -5,8 +5,9 @@ Static files from this folder, plus one helper the static site can't do itself:
 GET /api/resolve?u=<maps short link> follows the redirect of a Google Maps share
 link (maps.app.goo.gl / goo.gl only) and returns {"url": final}.
 GET /api/signups returns the church sign-up form rows from n8n (key in data/signups-key.txt).
-/approve and /api/leader: David lets one leader's phone in (see Leader). Tailnet only.
-/api/planner* keeps the planner's list and every earlier version in data/planner/ (see PlannerStore).
+/approve and /api/leader: David is the host. He lets one leader's phone in and can hand over houses
+he already has (see Leader). Tailnet only. The leader plans on the public site; every version he
+saves is also copied to data/planner/ (see PlannerStore).
 """
 import hashlib, json, os, re, sys, threading, time, urllib.parse, urllib.request
 from functools import partial
@@ -199,9 +200,9 @@ def write_atomic(path, obj):
 
 
 class PlannerStore:
-    """Every saved list is one file, v<id>.json, never changed afterwards. The id is the save time
-    in ms. "latest" in the file says whether that save became the current list; the current list is
-    the newest file that did. A save that lost to a newer one is kept as history only."""
+    """This server's own copy of every version of the list, so nothing is lost when n8n is cleaned up.
+    One file each, v<id>.json, never changed afterwards. The id is the save time in ms. "latest" says
+    whether that save became the current list."""
 
     def __init__(self, folder, keep=500):
         self.dir, self.keep = Path(folder), keep
@@ -236,44 +237,21 @@ class PlannerStore:
             self._scan()
             return self._read(self._latest_id())
 
-    def history(self):
+    def ids(self):
         with self.lock:
-            top = (self._scan(), self._latest_id())[1]
-            return [{"id": i, "savedAt": m["savedAt"], "houses": m["houses"], "latest": i == top}
-                    for i, m in sorted(self.meta.items(), reverse=True)]
+            return set(self._scan())
 
-    def version(self, i):
-        with self.lock:
-            self._scan()
-            return (self._read(i) if i in self.meta else None), self._latest_id()
-
-    def save(self, state, base, age_ms, edited):
-        """Returns (accepted, current list). base: the version this phone started from. age_ms: how
-        long ago someone changed the phone's list (None: not known, so it never beats a saved list)."""
+    def keep_copy(self, i, changed, latest, state):
         houses = check_state(state)
         digest = hashlib.sha256(json.dumps(state["routes"], sort_keys=True, allow_nan=False).encode()).hexdigest()
         with self.lock:
             self._scan()
-            now = now_ms()
-            top = self._latest_id()
-            cur = self.meta.get(top)
-            if cur and cur["hash"] == digest:
-                return True, self._read(top)
-            changed = 0 if age_ms is None else now - age_ms
-            known = any(m["hash"] == digest for m in self.meta.values())
-            if not cur:
-                wins = True
-            elif base == top:
-                wins, changed = True, max(changed, cur["changedAt"] + 1)
-            else:
-                wins = changed > cur["changedAt"] and (edited or not known)
-            if wins or not known:
-                i = max([now, *(k + 1 for k in self.meta)])
-                rec = {"id": i, "savedAt": now, "changedAt": changed, "houses": houses, "hash": digest, "latest": wins, "state": state}
-                write_atomic(self._path(i), rec)
-                self.meta[i] = {k: v for k, v in rec.items() if k != "state"}
-                self._prune()
-            return wins, self._read(self._latest_id())
+            if i in self.meta:
+                return
+            rec = {"id": i, "savedAt": i, "changedAt": changed, "houses": houses, "hash": digest, "latest": latest, "state": state}
+            write_atomic(self._path(i), rec)
+            self.meta[i] = {k: v for k, v in rec.items() if k != "state"}
+            self._prune()
 
     def _prune(self):
         top = self._latest_id()
@@ -281,31 +259,6 @@ class PlannerStore:
             if i != top:
                 self._path(i).unlink(missing_ok=True)
                 self.meta.pop(i, None)
-
-    # Run progress (which houses are done) is kept apart from the lists, so restoring a list never
-    # touches it. Per live channel, the newest wins.
-    def progress(self):
-        try:
-            p = json.loads((self.dir / "progress.json").read_text())
-            return p if isinstance(p, dict) else {}
-        except (OSError, ValueError):
-            return {}
-
-    def save_progress(self, channel, track, age_ms):
-        if not _text(channel, 100, False) or not isinstance(track, dict) or not isinstance(track.get("status"), dict) \
-                or track.get("phase") not in ("not-started", "traveling", "at-stop", "finished"):
-            raise BadInput("bad progress")
-        at = 0 if age_ms is None else now_ms() - age_ms
-        with self.lock:
-            self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            allp = self.progress()
-            old = allp.get(channel)
-            if old and old["at"] > at:
-                return False
-            allp[channel] = {"at": at, "track": track}
-            newest = sorted(allp.items(), key=lambda kv: -kv[1]["at"])[:5]
-            write_atomic(self.dir / "progress.json", dict(newest))
-            return True
 
 
 planner = PlannerStore(PLANNER_DIR)
@@ -325,7 +278,7 @@ class Leader:
     def __init__(self, key_file, url):
         self.key_file, self.url = key_file, url
         self.lock = threading.Lock()
-        self.wake = threading.Event()
+        self.shown = (None, [])
 
     def ready(self):
         return self.key_file.exists()
@@ -336,7 +289,7 @@ class Leader:
         with urllib.request.urlopen(req, timeout=15) as r:
             data = json.load(r)
         if not data.get("ok"):
-            raise RuntimeError("n8n refused")
+            raise Refused("n8n did not take it (" + str(data.get("error"))[:40] + "). Try again.")
         return data
 
     def _rows(self):
@@ -347,50 +300,70 @@ class Leader:
     def _set(self, key, **row):
         self._call("set", row={**row, "rid": key})
 
-    def _push_list(self, rows):
-        cur = planner.latest()
-        if not cur or rows.get("list", {}).get("ver") == cur["id"]:
-            return
-        r = cur["state"]["routes"][0]
-        keep = ("token", "label", "publicName", "lat", "lng", "minutes", "latest")
-        body = {"name": r.get("name"), "channelId": r["channelId"], "start": r.get("start"), "minutesPerHouse": r.get("minutesPerHouse"),
-                "stops": [{k: s.get(k) for k in keep} for s in r["stops"] if s.get("lat") is not None and s.get("token")]}
-        self._set("list", ver=cur["id"], at=now_ms(), body=json.dumps(body))
+    def _lists(self, rows):
+        vs = sorted((r for k, r in rows.items() if k.startswith("v:")), key=lambda r: -r["ver"])
+        return vs, next((r for r in vs if r["state"] == "latest"), None)
 
     def keep_fresh(self):
-        """Background: send houses David adds later, only while someone has access."""
+        """Background: copy the leader's versions to this server."""
         while True:
-            self.wake.wait(60)
-            self.wake.clear()
-            if not self.ready():
-                continue
             try:
-                with self.lock:
-                    rows = self._rows()
-                    if rows["access"]["hash"]:
-                        self._push_list(rows)
+                if self.ready():
+                    self.copy_all(self._rows())
             except Exception:  # noqa: BLE001
-                time.sleep(5)
-                self.wake.set()
+                pass  # n8n is away: next round
+            time.sleep(60)
+
+    def copy_all(self, rows):
+        have = planner.ids()
+        for r in self._lists(rows)[0]:
+            if r["ver"] not in have:
+                body = self._call("read", row={"rid": r["rid"]})["row"]
+                if body["ver"] == r["ver"]:
+                    planner.keep_copy(int(r["ver"]), int(r["at"]), r["state"] == "latest", json.loads(body["body"]))
+
+    @staticmethod
+    def _names(state):
+        return [{"name": s.get("publicName") or "", "label": s["label"]} for s in state["routes"][0]["stops"]]
 
     def view(self):
         rows = self._rows()
         a = rows["access"]
-        out = {"ok": True, "locked": a["state"] == "locked", "leader": None,
+        vs, top = self._lists(rows)
+        out = {"ok": True, "locked": a["state"] == "locked", "leader": None, "list": None, "versions": [{"at": r["ver"], "houses": int(r["code"])} for r in vs],
                "requests": sorted(({"id": k, "name": r["name"], "code": r["code"], "at": r["at"]} for k, r in rows.items()
                                    if k.startswith("r:") and r["state"] == "waiting" and a["state"] != "locked"), key=lambda r: r["at"])}
         if a["hash"]:
             out["leader"] = {"name": a["name"], "code": a["code"], "at": a["at"], "progress": self._progress(rows)}
+        if top:
+            if self.shown[0] != top["ver"]:
+                self.shown = (top["ver"], self._names(json.loads(self._call("read", row={"rid": top["rid"]})["row"]["body"])))
+            out["list"] = {"at": top["ver"], "houses": self.shown[1]}
+        else:  # houses this server saved before the leader had a list
+            old = planner.latest()
+            if old:
+                out["saved"] = {"at": old["savedAt"], "houses": self._names(old["state"])}
         return out
 
     @staticmethod
     def _progress(rows):
         lead = rows.get("lead")
-        if not lead or lead["hash"] != rows["access"]["hash"]:
+        if not lead:
             return None
-        d = json.loads(lead["body"])
-        t = d.get("track") or {"phase": "not-started", "status": {}}
-        return {"at": lead["at"], "phase": t["phase"], "sung": sum(v == "visited" for v in t["status"].values()), "houses": len(d["order"])}
+        t = json.loads(lead["body"])["track"]
+        return {"at": lead["at"], "phase": t["phase"], "sung": sum(v == "visited" for v in t["status"].values())}
+
+    def hand_over(self, state):
+        """David's houses go to the leader. They never replace a list the leader already has: then
+        they only show up in his Earlier versions. Returns whether they became the current list."""
+        if state is None:
+            old = planner.latest()
+            if not old:
+                raise Refused("There are no saved houses on this server.")
+            state = old["state"]
+        check_state(state)
+        with self.lock:
+            return self._call("save", state=state, changedAgoMs=0)["accepted"]
 
     def act(self, do, rid):
         with self.lock:  # one at a time: a second Approve sees the lock the first one left
@@ -405,7 +378,6 @@ class Leader:
                     return self._set(rid, **{**req, "state": "declined"})
                 if a["state"] == "locked":
                     raise Refused("Someone already has access.")
-                self._push_list(rows)
                 # This one write lets the new phone in, locks, and shuts out any earlier phone.
                 self._set("access", hash=req["hash"], name=req["name"], code=req["code"], at=now_ms(), state="locked")
                 self._set(rid, **{**req, "state": "approved"})
@@ -413,7 +385,6 @@ class Leader:
             elif do == "remove":
                 self._removed(rows, a["hash"])  # first, so his page says "removed" and not "someone else leads"
                 self._set("access", hash="", state="locked", at=now_ms())
-                self._call("del", row={"rid": "list"})
             elif do in ("reopen", "lock"):
                 self._set("access", **keep, state="open" if do == "reopen" else "locked")
                 if do == "reopen":  # start with an empty waiting list
@@ -432,44 +403,94 @@ leader = Leader(ROOT / "data" / "leader-key.txt", os.environ.get("CAROL_LEADER_U
 
 APPROVE_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Leader access: Carol Route</title><meta name="robots" content="noindex"><link rel="icon" href="icons/icon.svg">
+<title>Host: approve the leader (Carol Route)</title><meta name="robots" content="noindex"><link rel="icon" href="icons/icon.svg">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("carol-theme")==="light"?"light":"dark"}catch(e){}</script>
 <link rel="stylesheet" href="css/style.css"><link rel="stylesheet" href="css/lead.css"></head>
-<body><main class="lead"><p><a href="./">Back to the planner</a></p><h1>Leader access</h1>
-<p class="lead-say" id="say" role="status">Loading...</p><div id="who"></div><ul class="ask-list" id="asks"></ul><div class="lead-acts" id="acts"></div>
+<body><main class="lead"><p class="page-role">Host: approve the leader</p>
+<p class="lead-say" id="say" role="status">Loading...</p><div id="hand"></div><div id="who"></div><ul class="ask-list" id="asks"></ul><div class="lead-acts" id="acts"></div>
 <p class="form-error" id="err" role="alert"></p>
-<h2>Link for the leader</h2><p class="hint">He opens it, types his name and taps Ask to join. Check that the code on his phone matches.</p>
+<div id="houses"></div>
+<h2>Link for the leader</h2><p class="hint">He opens it, types his name and taps Ask to join. Check that the code on his phone matches. Then he adds and arranges the houses.</p>
 <code class="share-url" id="link">https://david-bratkov.github.io/caroling-route-planner/lead</code><button type="button" class="btn btn-big" id="copy">Copy link</button>
+<div id="signups"></div>
 </main><script>
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
 const when = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
-let busy = false, shown = '';
-async function act(what, id) {
-  if (busy) return;
+const day = (ms) => new Date(ms).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const count = (n) => n + (n === 1 ? ' house' : ' houses');
+const copy = async (text, b, done) => { try { await navigator.clipboard.writeText(text); b.textContent = done; } catch { b.textContent = 'Could not copy'; } };
+let busy = false, shown = '', mine = null, handed = '';
+async function send(body) {
+  if (busy) return null;
   busy = true; $('err').textContent = '';
-  document.querySelectorAll('#asks button, #acts button').forEach((b) => { b.disabled = true; });
+  document.querySelectorAll('#asks button, #acts button, #hand button').forEach((b) => { b.disabled = true; });
+  let out = null;
   try {
-    const r = await fetch('api/leader', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ do: what, id }) });
+    const r = await fetch('api/leader', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json();
-    if (!r.ok) $('err').textContent = d.error;
+    if (r.ok) out = d; else $('err').textContent = d.error;
   } catch { $('err').textContent = 'No connection. Try again.'; }
   busy = false; shown = ''; load();
+  return out;
 }
 function button(cls, text, what, id, sure) {
   const b = el('button', 'btn ' + cls, text);
   let armed = !sure;
-  b.onclick = () => { if (armed) return act(what, id); armed = true; b.textContent = sure; setTimeout(() => { armed = false; b.textContent = text; }, 5000); };
+  b.onclick = () => { if (armed) return send({ do: what, id }); armed = true; b.textContent = sure; setTimeout(() => { armed = false; b.textContent = text; }, 5000); };
   return b;
+}
+function houseList(houses, title) {
+  const d = el('details'), ol = el('ol', 'host-list');
+  d.append(el('summary', '', title));
+  houses.forEach((h) => ol.append(el('li', '', (h.name ? h.name + ', ' : '') + h.label)));
+  d.append(ol);
+  return d;
+}
+// Houses David already has: sent along in the link (#houses=...), on this phone, or saved on this server.
+async function findMine() {
+  try {
+    const m = /^#houses=([zj])([A-Za-z0-9_-]+)$/.exec(location.hash);
+    if (m) {
+      let bytes = Uint8Array.from(atob(m[2].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+      if (m[1] === 'z') bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+  } catch { $('err').textContent = 'That link is damaged. Go back and tap the button again.'; }
+  try {
+    const st = JSON.parse(localStorage.getItem('carolroute.state.v1')), r = st.routes.find((x) => x.id === st.activeRouteId) || st.routes[0];
+    const { matrix, result, track, provider, ...route } = r;
+    return route.stops.length ? { version: 2, routes: [route], seenStarters: [] } : null;
+  } catch { return null; }
+}
+function handCard(houses, where, body) {
+  const c = el('div', 'card'), b = el('button', 'btn btn-primary btn-big', 'Hand them to the leader');
+  c.append(el('p', 'ask-name', count(houses.length) + ' ' + where), houseList(houses, 'Show them'), b);
+  b.onclick = async () => {
+    const d = await send({ do: 'handover', ...body });
+    if (!d) return;
+    handed = d.accepted ? 'Done. The leader has these ' + count(houses.length) + '.' : 'The leader already has a list, so it was not replaced. Yours is in his planner under More, Earlier versions.';
+    history.replaceState(null, '', location.pathname); shown = ''; load();
+  };
+  return c;
 }
 function draw(d) {
   const L = d.leader;
   $('say').textContent = L && d.locked ? 'Locked. Nobody else can ask.' : d.locked ? 'Locked. Nobody has access.' : L ? 'Waiting for the new phone. The old one works until you approve.' : d.requests.length ? 'Someone is asking to join.' : 'Nobody has asked yet. This page updates by itself.';
+  const same = (a, b) => JSON.stringify(a.map((h) => h.label).sort()) === JSON.stringify(b.map((h) => h.label).sort());
+  const cards = [], has = d.list ? d.list.houses : [];
+  if (handed) cards.push(el('p', 'card', handed));
+  else {
+    const own = mine && mine.routes[0].stops.map((s) => ({ name: s.publicName || '', label: s.label }));
+    if (own && !same(own, has)) cards.push(handCard(own, 'on this phone', { state: mine }));
+    if (d.saved && !(own && same(own, d.saved.houses))) cards.push(handCard(d.saved.houses, 'saved here ' + day(d.saved.at), {}));
+  }
+  $('hand').replaceChildren(...cards);
   $('who').replaceChildren();
   if (L) {
     const c = el('div', 'card'), p = L.progress;
     c.append(el('p', 'ask-name', L.name), el('p', 'hint', 'Has access since ' + when(L.at) + ', code ' + L.code));
-    if (p) c.append(el('p', '', (p.phase === 'not-started' ? 'Not started yet' : p.phase === 'finished' ? 'Finished' : 'Caroling') + ', ' + p.sung + ' of ' + p.houses + ' sung (' + when(p.at) + ')'));
+    if (p && p.phase !== 'not-started') c.append(el('p', '', (p.phase === 'finished' ? 'Finished, ' : 'Caroling, ') + p.sung + ' sung (' + when(p.at) + ')'));
     $('who').append(c);
   }
   $('asks').replaceChildren(...d.requests.map((r) => {
@@ -484,6 +505,13 @@ function draw(d) {
   else if (L) acts.push(button('btn-big', 'Never mind, stay locked', 'lock'));
   if (L) acts.push(button('btn-big btn-danger-ghost', 'Remove access', 'remove', null, 'Tap again to remove ' + L.name));
   $('acts').replaceChildren(...acts);
+  $('houses').replaceChildren(el('h2', '', "The leader's list"));
+  if (!d.list) { $('houses').append(el('p', 'hint', 'No houses yet.')); return; }
+  $('houses').append(el('p', '', count(has.length) + ', saved ' + day(d.list.at)), houseList(has, 'Show the houses'));
+  const old = el('details'), ul = el('ul', 'host-list');
+  old.append(el('summary', '', 'Earlier versions'), ul);
+  d.versions.forEach((v) => ul.append(el('li', '', day(v.at) + ', ' + count(v.houses))));
+  $('houses').append(old);
 }
 async function load() {
   if (busy) return;
@@ -494,15 +522,27 @@ async function load() {
     if ($('err').dataset.net) { $('err').textContent = ''; delete $('err').dataset.net; }
   } catch (e) { $('err').textContent = 'Cannot check right now. Trying again.'; $('err').dataset.net = '1'; }
 }
-$('copy').onclick = async () => { try { await navigator.clipboard.writeText($('link').textContent); $('copy').textContent = 'Link copied'; } catch { $('copy').textContent = 'Press and hold the link to copy'; } };
-load(); setInterval(() => { if (!document.hidden) load(); }, 4000); document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+// Church sign-ups are only visible here. David can send them to the leader, who pastes them in.
+async function signups() {
+  try {
+    const r = await fetch('api/signups', { cache: 'no-store' }), rows = r.ok ? (await r.json()).rows.filter((x) => x.address) : [];
+    if (!rows.length) return;
+    const b = el('button', 'btn btn-big', 'Copy the sign-ups');
+    b.onclick = () => copy(rows.map((x) => x.address + (x.no_after ? ' before ' + x.no_after : '')).join('\\n'), b, 'Copied');
+    $('signups').append(el('h2', '', 'Church sign-ups'), el('p', 'hint', 'Copy them and text them to the leader. He pastes the text into the address box.'), houseList(rows.map((x) => ({ name: x.household || '', label: x.address })), count(rows.length)), b);
+  } catch { /* not available */ }
+}
+$('copy').onclick = () => copy($('link').textContent, $('copy'), 'Link copied');
+findMine().then((x) => { mine = x && x.routes && x.routes[0] && x.routes[0].stops.length ? x : null; load(); });
+addEventListener('hashchange', () => { if (location.hash) location.reload(); });
+signups(); setInterval(() => { if (!document.hidden) load(); }, 4000); document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 </script></body></html>
 """
 
 
 class Handler(SimpleHTTPRequestHandler):
     def _same_site(self, post):
-        """Only our own pages may use /api/planner: another website cannot read or change it."""
+        """Only our own host page may use /api/leader: another website cannot read or change it."""
         host = (self.headers.get("Host") or "").lower()
         if urllib.parse.urlsplit("//" + host).hostname not in PLANNER_HOSTS:
             return False
@@ -534,24 +574,7 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception:  # noqa: BLE001
             return self._json(502, {"error": "could not reach n8n"})
 
-    def _planner_get(self, parts):
-        if not self._same_site(False):
-            return self._json(403, {"error": "not allowed"})
-        try:
-            if parts.path == "/api/planner":
-                return self._json(200, {"ok": True, "now": now_ms(), "latest": planner.latest(), "progress": planner.progress()})
-            if parts.path == "/api/planner/history":
-                return self._json(200, {"ok": True, "versions": planner.history()})
-            if parts.path == "/api/planner/version":
-                raw = urllib.parse.parse_qs(parts.query).get("id", [""])[0]
-                rec, top = planner.version(int(raw)) if re.fullmatch(r"[0-9]{13,16}", raw) else (None, None)
-                if rec:
-                    return self._json(200, {"ok": True, "version": rec, "latestId": top})
-        except Exception:  # noqa: BLE001
-            return self._json(500, {"error": "could not read the saved lists"})
-        return self._json(404, {"error": "not found"})
-
-    def _planner_post(self, path):
+    def _leader_post(self):
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -570,28 +593,16 @@ class Handler(SimpleHTTPRequestHandler):
             data = json.loads(body, parse_constant=_reject)
             if not isinstance(data, dict):
                 raise BadInput("bad body")
-            if path == "/api/leader":
-                if not leader.ready():
-                    return self._json(404, {"error": "not set up"})
-                try:
-                    leader.act(data.get("do"), data.get("id"))
-                except Refused as e:
-                    return self._json(409, {"error": str(e)})
-                except OSError:
-                    return self._json(502, {"error": "Could not reach n8n. Try again."})
-                return self._json(200, {"ok": True})
-            age = data.get("changedAgoMs")
-            if age is not None:
-                if isinstance(age, bool) or not isinstance(age, (int, float)):
-                    raise BadInput("bad age")
-                age = int(min(MAX_AGE_MS, max(0, age)))
-            if path == "/api/planner":
-                won, cur = planner.save(data.get("state"), data.get("base"), age, data.get("edited") is True)
-                leader.wake.set()
-                return self._json(200, {"ok": True, "accepted": won, "latest": cur})
-            if path == "/api/planner/progress":
-                return self._json(200, {"ok": True, "accepted": planner.save_progress(data.get("channelId"), data.get("track"), age)})
-            return self._json(404, {"error": "not found"})
+            if not leader.ready():
+                return self._json(404, {"error": "not set up"})
+            if data.get("do") == "handover":
+                return self._json(200, {"ok": True, "accepted": leader.hand_over(data.get("state"))})
+            leader.act(data.get("do"), data.get("id"))
+            return self._json(200, {"ok": True})
+        except Refused as e:
+            return self._json(409, {"error": str(e)})
+        except OSError:
+            return self._json(502, {"error": "Could not reach n8n. Try again."})
         except (ValueError, RecursionError):
             return self._json(400, {"error": "that list could not be read"})
         except Exception:  # noqa: BLE001
@@ -609,8 +620,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
-        if path in ("/api/planner", "/api/leader") or path.startswith("/api/planner/"):
-            return self._planner_post(path)
+        if path == "/api/leader":
+            return self._leader_post()
         if path != "/api/parse":
             return self._json(404, {"error": "not found"})
         try:
@@ -626,8 +637,6 @@ class Handler(SimpleHTTPRequestHandler):
         parts = urllib.parse.urlsplit(self.path)
         if parts.path in ("/approve", "/api/leader"):
             return self._leader_get(parts.path)
-        if parts.path == "/api/planner" or parts.path.startswith("/api/planner/"):
-            return self._planner_get(parts)
         if parts.path == "/api/signups":
             try:
                 return self._json(200, {"rows": fetch_signups()})

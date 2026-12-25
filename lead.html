@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Carol Route: leader</title>
+  <title>Leader: ask to join (Carol Route)</title>
   <meta name="robots" content="noindex">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark light">
@@ -32,10 +32,10 @@
   </header>
 
   <main id="main" class="lead" tabindex="-1">
-    <p class="lead-note" id="lead-note" role="status" hidden></p>
+    <p class="page-role">Leader: ask to join</p>
     <form id="ask" hidden>
       <h1>Lead the caroling</h1>
-      <p class="lead-say" id="ask-say">Type your name and ask to join. David lets you in.</p>
+      <p class="lead-say" id="ask-say"></p>
       <div class="field">
         <label for="ask-name">Your name</label>
         <input id="ask-name" class="input-big" type="text" maxlength="40" autocomplete="name" autocapitalize="words" enterkeyhint="go">
@@ -45,31 +45,9 @@
     </form>
     <section id="wait" hidden>
       <h1>Waiting for David</h1>
-      <p class="lead-say">The route opens here by itself. Your code is</p>
+      <p class="lead-say">The planner opens here by itself. Your code is</p>
       <p class="lead-code" id="wait-code"></p>
       <p class="hint" id="wait-hint" role="status"></p>
-    </section>
-    <section id="route" hidden>
-      <div class="lead-tabs" role="group" aria-label="Run or houses">
-        <button type="button" id="tab-run" aria-pressed="true">Run</button>
-        <button type="button" id="tab-houses" aria-pressed="false">Map and houses</button>
-      </div>
-      <div class="run" id="run"></div>
-      <div id="houses" hidden>
-        <div class="lead-map">
-          <div class="map-frame">
-            <div id="map" role="region" aria-label="Route map"></div>
-            <button type="button" class="btn map-all" id="map-all">Show all</button>
-          </div>
-          <p class="map-note" id="map-note" role="status"></p>
-        </div>
-        <ol class="stop-list" id="lead-list" aria-label="Houses in visiting order"></ol>
-        <div class="move-bar"><div class="move-in">
-          <p id="move-name" aria-live="polite"></p>
-          <button type="button" class="btn" id="move-up">Earlier</button>
-          <button type="button" class="btn" id="move-down">Later</button>
-        </div></div>
-      </div>
     </section>
   </main>
 

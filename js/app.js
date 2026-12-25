@@ -9,11 +9,10 @@ import { autocomplete, suggestHouses, findHouse, pickGooglePlace, loadGoogle, ge
 import { newChannelId, newStopToken } from './live.js';
 import * as store from './store.js';
 import './intake.js';
-import './signups.js';
 import { SAMPLE_ROUTE } from './sample.js';
-import { groupLinkUrl } from './go-page.js';
 import { mountRun, runActive, loadProgress } from './run.js';
-import { createSync, versionDate } from './sync.js';
+import { createSync, packState, versionDate } from './sync.js';
+import { ENDED, HOST, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
 import { createRouteMap } from './map.js';
 import { movableSlots, moveBy, moveTo } from './order.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, shareBase } from './ui.js';
@@ -33,7 +32,7 @@ const BEST_MIN_SEC = 120; // only suggest the best order when it saves 2+ minute
 let state = store.load();
 let googleKey = store.getGoogleKey();
 let googleReady = null;
-let sync = null; // copy on the self-hosted server (js/sync.js); stays null on the public site
+let sync = null; // the leader's copy on the server (js/sync.js); null when this phone is not the leader's
 
 const activeRoute = () => state.routes.find((r) => r.id === state.activeRouteId) || null;
 
@@ -410,7 +409,6 @@ let stopAc = null;
 let adding = false;
 let bulkBusy = false;
 let placing = 0; // single houses waiting for drive times
-let starterBusy = false;
 
 function pushStop(route, place, extra = {}) {
   const s = store.newStop({ label: place.label, lat: place.lat, lng: place.lng, token: newStopToken(), ...extra });
@@ -516,7 +514,7 @@ async function placeMany(route, added) {
 }
 
 /**
- * Look up several houses and put each at its best spot (used by intake.js and signups.js).
+ * Look up several houses and put each at its best spot (used by intake.js).
  * houses: [{ address, name, latest, anyway }]. Returns { added, failed }, both lists of those same
  * objects. A house whose number is not on the map fails once, then goes in when sent again (anyway).
  */
@@ -570,6 +568,7 @@ function renderAdmin() {
   setText('#start-btn', running ? 'Back to run' : 'Start');
   const endRun = $('#end-run');
   if (endRun) endRun.hidden = !running;
+  renderWho();
   renderStops();
   refreshPlan();
   renderPicked();
@@ -705,9 +704,8 @@ function afterReorder(route, movedId) {
 function deleteStop(route, idx) {
   const [gone] = route.stops.splice(idx, 1);
   if (expandedId === gone.id) expandedId = null;
-  if (gone.fromStarter) starterDeleted.add(gone.id);
   afterChange(route);
-  toast(`Removed ${stopName(gone)}`, { action: 'Undo', onAction: () => { route.stops.splice(idx, 0, gone); starterDeleted.remove(gone.id); afterChange(route); } });
+  toast(`Removed ${stopName(gone)}`, { action: 'Undo', onAction: () => { route.stops.splice(idx, 0, gone); afterChange(route); } });
 }
 
 function onStopListEvent(e) {
@@ -963,27 +961,7 @@ function displayUrl(channelId) {
   return u.toString();
 }
 
-/** What go.html needs, in the current order (planned arrivals if you started now). */
-function groupRoute(route) {
-  ensureIds(route);
-  const pl = planFor(route);
-  const stops = validStops(route);
-  const t0 = pl ? pl.problem.startTime : Date.now();
-  return {
-    name: route.name, channelId: route.channelId, startTime: t0,
-    minutesPerHouse: route.minutesPerHouse, roadTimes: !!(pl && pl.used !== 'straight'),
-    endMode: 'none', start: startOf(route), end: null,
-    stops: stops.map((s, i) => ({
-      label: s.label, lat: s.lat, lng: s.lng, publicName: stopName(s), token: s.token,
-      arrive: pl ? arrivalOf(pl, i).arrive : null,
-      minutes: Number(s.minutes) > 0 ? Number(s.minutes) : null,
-      legSec: pl ? pl.matrix.durations[i][i + 1] : null, // from the start for the first house
-    })),
-  };
-}
-
-let shareSeq = 0;
-async function openShare() {
+function openShare() {
   const route = activeRoute();
   const dlg = $('#share-dlg');
   if (!route || !dlg) return;
@@ -991,26 +969,7 @@ async function openShare() {
   ensureIds(route);
   persist();
   setText('#share-general', displayUrl(route.channelId));
-  const code = $('#share-group');
-  const seq = ++shareSeq;
-  if (code) code.textContent = 'Building link...';
   openDialog(dlg);
-  await ensureMatrix(route).catch(() => {});
-  const url = await groupLinkUrl(groupRoute(route), shareBase()).catch((e) => 'Could not build the link: ' + e.message);
-  if (seq === shareSeq && code) code.textContent = url;
-}
-
-async function sendGroupLink(e) {
-  const url = ($('#share-group') || {}).textContent || '';
-  if (!/^https?:/.test(url)) return;
-  const route = activeRoute();
-  if (navigator.share) {
-    try { await navigator.share({ title: route ? route.name : 'Carol Route', text: 'Caroling route for our group', url }); return; } catch (err) { if (err && err.name === 'AbortError') return; }
-  }
-  const ok = await copyText(url);
-  const b = e.target;
-  b.textContent = ok ? 'Link copied' : 'Could not copy';
-  setTimeout(() => { b.textContent = 'Send route to leader'; }, 1800);
 }
 
 // ================================================================== compare view
@@ -1118,7 +1077,6 @@ function restore(snap) {
 function loadSample() {
   const snap = snapshot();
   const cur = activeRoute();
-  if (cur) cur.stops.filter((s) => s.fromStarter).forEach((s) => starterDeleted.add(s.id));
   const r = ensureIds(store.newRoute({
     name: SAMPLE_ROUTE.name,
     start: { ...(cur && cur.start ? cur.start : store.DEFAULT_START) },
@@ -1132,14 +1090,13 @@ function loadSample() {
   if (run) { run.destroy(); run = null; }
   expandedId = null;
   if (currentView() === 'admin') renderAdmin(); else location.hash = '#admin';
-  toast(`Loaded the sample route (${r.stops.length} houses)`, { action: 'Undo', onAction: () => { restore(snap); starterDeleted.load(); } });
+  toast(`Loaded the sample route (${r.stops.length} houses)`, { action: 'Undo', onAction: () => restore(snap) });
 }
 
 function clearHouses() {
   const r = activeRoute();
   if (!r || !r.stops.length) return;
   const snap = snapshot();
-  r.stops.filter((s) => s.fromStarter).forEach((s) => starterDeleted.add(s.id));
   const n = r.stops.length;
   r.stops = [];
   expandedId = null;
@@ -1158,65 +1115,81 @@ function endRun() {
   toast('Run ended. Families see "not started".', { action: 'Undo', onAction: () => { rr.restore(old); renderAdmin(); } });
 }
 
-// ================================================================== starter houses (self-hosted demo only)
-// data/starter.json (git-ignored, never on the public site) lists houses to keep on the route.
-// Any starter house not on the route yet is added at its best spot; houses the user deleted
-// are remembered here and never re-added.
+// ================================================================== who is this, and saving on the server
+// The leader's approved phone plans here and saves to the server. On any other phone this page only
+// points the way in, except that houses already on a phone are always shown and never thrown away.
 
-const STARTER_DELETED_KEY = 'carolroute.starterDeleted';
-const starterDeleted = {
-  set: new Set(),
-  load() { try { this.set = new Set(JSON.parse(localStorage.getItem(STARTER_DELETED_KEY)) || []); } catch { this.set = new Set(); } },
-  save() { try { localStorage.setItem(STARTER_DELETED_KEY, JSON.stringify([...this.set])); } catch { /* ignore */ } },
-  add(id) { this.set.add(id); this.save(); },
-  remove(id) { this.set.delete(id); this.save(); },
-  has(id) { return this.set.has(id); },
-};
-starterDeleted.load();
+const PUBLIC = /(^|\.)github\.io$/i.test(location.hostname);
 
-async function loadStarter() {
-  if (/(^|\.)github\.io$/i.test(location.hostname) || location.protocol === 'file:') return;
-  try {
-    const res = await fetch(new URL('../data/starter.json', import.meta.url), { cache: 'no-store' });
-    if (!res.ok) return;
-    const data = await res.json();
-    const route = theRoute();
-    const wasEmpty = !route.stops.length;
-    const have = new Set(route.stops.map((s) => s.id));
-    const added = [];
-    for (const raw of data.routes || []) {
-      for (const st of raw.stops || []) {
-        if (!st || !st.id || have.has(st.id) || starterDeleted.has(st.id) || !Number.isFinite(st.lat)) continue;
-        const s = store.newStop({ ...st, token: newStopToken(), fromStarter: true });
-        route.stops.push(s);
-        have.add(s.id);
-        added.push(s);
-      }
-      if (wasEmpty && added.length) {
-        for (const k of ['minutesPerHouse', 'provider']) if (raw[k] != null) route[k] = raw[k];
-        if (raw.name && (!route.name || route.name === 'Caroling' || route.name === 'New route')) route.name = raw.name;
-      }
-    }
-    if (!added.length) return;
-    planMemo = null;
-    starterBusy = true;
-    if (sync) sync.setAuto(true);
-    persist();
-    if (route.stops.length > added.length) await placeMany(route, added); else afterChange(route);
-    toast(`Added ${added.length} house${added.length === 1 ? '' : 's'} from your list`);
-  } catch { /* no starter file: normal on the public site */ } finally {
-    starterBusy = false;
-    if (sync) sync.setAuto(false);
-  }
+function renderWho() {
+  const route = activeRoute();
+  const n = route ? route.stops.length : 0;
+  document.body.dataset.who = sync ? 'leader' : n ? 'here' : 'nobody';
+  const said = (readAccess() || {}).said;
+  setText('#page-role', sync ? 'Leader: plan the route' : n ? 'Houses on this phone' : PUBLIC ? 'Leader page' : 'Host');
+  const gate = $('#gate'), only = $('#only-here'), btn = $('#gate-btn');
+  if (!gate || !only) return;
+  gate.hidden = !!sync || n > 0;
+  only.hidden = !!sync || !n;
+  setText('#gate-title', PUBLIC ? 'Are you leading the caroling?' : 'You are the host');
+  setText('#gate-text', PUBLIC ? ENDED[said] || 'Ask to join and David lets you in. Then you add and arrange the houses here. Coming along to sing? Use the caroling link you were sent.' : 'The leader adds and arranges the houses. You let him in.');
+  btn.textContent = PUBLIC ? 'Ask to join' : 'Approve the leader';
+  btn.href = PUBLIC ? 'lead' : 'approve';
+  if (only.hidden) return;
+  setText('#only-text', `${ENDED[said] ? ENDED[said] + ' ' : ''}${n === 1 ? 'This house is' : `These ${n} houses are`} only on this phone. The leader does not see ${n === 1 ? 'it' : 'them'} yet.`);
+  $('#only-ask').hidden = !PUBLIC;
+  const link = $('#only-host');
+  link.textContent = PUBLIC ? 'David: hand them to the leader' : 'Hand them to the leader';
+  link.classList.toggle('btn-primary', !PUBLIC);
+  const base = PUBLIC ? HOST : new URL('./', location.href).href;
+  packLink(packState(state)).then((x) => { link.href = `${base}approve#houses=${x}`; }).catch(() => { link.href = `${base}approve`; });
 }
 
-// ================================================================== saved on the server (self-hosted only)
+/** The server said this phone is no longer the leader's. Houses it does not have yet stay here. */
+function accessEnded(why) {
+  if (!sync) return;
+  const saved = sync.clean();
+  sync.stop();
+  sync = null;
+  const a = readAccess();
+  if (a) saveAccess({ ...a, state: 'new', said: why });
+  if (run) { run.destroy(); run = null; const root = $('#run'); if (root) root.innerHTML = ''; }
+  const route = activeRoute();
+  if (route) { try { localStorage.removeItem('carolroute.go.' + route.channelId); } catch { /* ignore */ } }
+  if (saved) { state = store.emptyState(); theRoute(); try { localStorage.removeItem('carolroute.sync'); } catch { /* ignore */ } }
+  for (const id of ['#save-status', '#run-offer', '#open-versions', '#bring']) { const n = $(id); if (n) n.hidden = true; }
+  setText('#where-saved', 'Your route stays on this device.');
+  history.replaceState(null, '', '#admin');
+  showView();
+}
 
-const SIGNUPS_ADDED_KEY = 'carol-signups-added'; // written by signups.js
-const readList = (key) => { try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
+/** Houses that were on this phone before it became the leader's: offer them, never drop them silently. */
+function offerBring(before) {
+  const route = activeRoute();
+  const same = (a, b) => a.label === b.label || (Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lng - b.lng) < 1e-5);
+  const extra = before.routes[0].stops.filter((s) => !route.stops.some((x) => same(x, s)));
+  const box = $('#bring');
+  if (!box || !extra.length) return;
+  setText('#bring-text', `This phone had ${housesText(extra.length)} that ${extra.length === 1 ? 'is' : 'are'} not on the saved list. Add ${extra.length === 1 ? 'it' : 'them'}?`);
+  box.hidden = false;
+  $('#bring-no').onclick = () => { box.hidden = true; toast('Left out. They are in More, Earlier versions.', { ms: 6000 }); };
+  $('#bring-yes').onclick = async () => {
+    if (bulkBusy) return;
+    box.hidden = true;
+    bulkBusy = true;
+    try {
+      const r = activeRoute();
+      const added = extra.map((s) => store.newStop({ ...s, id: store.uid('s'), token: newStopToken() }));
+      r.stops.push(...added);
+      persist();
+      await placeMany(r, added);
+      toast(`Added ${housesText(added.length)}`);
+    } finally { bulkBusy = false; }
+  };
+}
 
 /** Someone is in the middle of something: do not swap the list under them. */
-const midEdit = () => !!(adding || bulkBusy || placing || starterBusy || currentView() === 'run' || document.querySelector('dialog[open]')
+const midEdit = () => !!(adding || bulkBusy || placing || currentView() === 'run' || document.querySelector('dialog[open]')
   || document.documentElement.classList.contains('is-sorting') || (document.activeElement && document.activeElement.matches('#stop-list input')));
 
 /** Show a list that came from the server. Drive time source stays this phone's own choice. */
@@ -1224,17 +1197,13 @@ function adoptSaved(saved) {
   const next = store.importJSON(JSON.stringify(saved));
   const cur = activeRoute();
   if (cur) next.routes[0].provider = cur.provider;
-  next.seenStarters = Array.isArray(saved.seenStarters) ? saved.seenStarters : [];
   next.routes.forEach(ensureIds);
-  if (Array.isArray(saved.starterDeleted)) { starterDeleted.set = new Set(saved.starterDeleted); starterDeleted.save(); }
-  if (Array.isArray(saved.signupsAdded)) { try { localStorage.setItem(SIGNUPS_ADDED_KEY, JSON.stringify(saved.signupsAdded)); } catch { /* private mode */ } }
   if (run) { run.destroy(); run = null; const root = $('#run'); if (root) root.innerHTML = ''; }
   state = next;
   planMemo = null;
   expandedId = null;
   persist();
   showView();
-  document.dispatchEvent(new CustomEvent('carol:list-loaded'));
 }
 
 const housesText = (n) => `${n} house${n === 1 ? '' : 's'}`;
@@ -1248,7 +1217,7 @@ function showSaveStatus(kind) {
   }
   const btn = $('#open-versions');
   if (btn) btn.hidden = !sync || !sync.supported();
-  if (sync && sync.supported()) setText('#where-saved', 'Your route is saved on this device and on your own server.');
+  if (sync && sync.supported()) setText('#where-saved', 'Your route is saved on this phone and on the server.');
 }
 
 function showRunOffer(info) {
@@ -1291,16 +1260,15 @@ async function openVersions() {
 }
 
 async function useVersion(v, btn) {
-  if (adding || bulkBusy || placing || starterBusy) { setText('#versions-note', 'Still adding houses. Try again in a moment.'); return; }
+  if (adding || bulkBusy || placing) { setText('#versions-note', 'Still adding houses. Try again in a moment.'); return; }
   const snap = snapshot();
-  const lists = { starterDeleted: [...starterDeleted.set], signupsAdded: readList(SIGNUPS_ADDED_KEY) };
   const buttons = $$('#versions-list button');
   buttons.forEach((b) => { b.disabled = true; });
   btn.textContent = 'Loading';
   const res = await sync.restore(v.id);
   if (res === 'ok') {
     $('#versions').close();
-    toast(`Using the list from ${versionDate(v.savedAt)}`, { action: 'Undo', onAction: () => adoptSaved({ ...JSON.parse(snap), ...lists }) });
+    toast(`Using the list from ${versionDate(v.savedAt)}`, { action: 'Undo', onAction: () => restore(snap) });
     return;
   }
   buttons.forEach((b) => { b.disabled = false; });
@@ -1309,35 +1277,29 @@ async function useVersion(v, btn) {
 }
 
 function startSync() {
-  if (/(^|\.)github\.io$/i.test(location.hostname) || !/^https?:$/.test(location.protocol)) return Promise.resolve();
+  const a = readAccess();
+  if (!PUBLIC || !a || a.state !== 'approved') return;
   sync = createSync({
-    url: new URL('../api/', import.meta.url),
+    transport: leaderTransport(a.secret, accessEnded),
     getState: () => state,
-    extras: () => ({ starterDeleted: [...starterDeleted.set], signupsAdded: readList(SIGNUPS_ADDED_KEY) }),
     running: () => isRunning(activeRoute()),
     busy: midEdit,
     adopt: adoptSaved,
     onStatus: showSaveStatus,
     onRun: showRunOffer,
-    onAdopt: ({ houses, replaced }) => toast(replaced ? 'Loaded the newer saved list. The one from this phone is in Earlier versions.' : `Loaded your saved list, ${housesText(houses)}`, { ms: 7000 }),
+    onAdopt: ({ houses, replaced, first, before }) => {
+      toast(replaced ? 'Loaded the saved list. The one from this phone is in Earlier versions.' : `Loaded the saved list, ${housesText(houses)}`, { ms: 7000 });
+      if (replaced && first) offerBring(before);
+    },
   });
   on('#open-versions', 'click', openVersions);
   on('#run-offer-btn', 'click', continueRun);
-  addEventListener('online', () => sync.sync());
-  addEventListener('pagehide', () => sync.flush());
-  document.addEventListener('visibilitychange', () => { if (document.hidden) sync.flush(); else sync.sync(); });
-  setInterval(() => sync.poke(), 15000);
-  showLeaderAccess();
-  return sync.sync();
-}
-
-/** The leader asks to join (lead.html) and David approves (/approve). Until serve.py has it, the old button stays. */
-async function showLeaderAccess() {
-  try {
-    const r = await fetch(new URL('../api/leader', import.meta.url), { cache: 'no-store' });
-    if (!r.ok) return;
-    for (const [id, off] of [['#share-old', true], ['#share-lead', false], ['#open-leader', false]]) { const n = $(id); if (n) n.hidden = off; }
-  } catch { /* the old button stays */ }
+  const go = () => { if (sync) sync.sync(); };
+  addEventListener('online', go);
+  addEventListener('pagehide', () => { if (sync) sync.flush(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (sync) sync.flush(); } else go(); });
+  setInterval(() => { if (sync) sync.poke(); }, 15000);
+  setInterval(() => { if (!document.hidden) go(); }, 60000); // notices David's changes: houses handed over, access removed
 }
 
 // ================================================================== wiring
@@ -1349,7 +1311,6 @@ function wire() {
   on('#end-run', 'click', endRun);
   on('#start-btn', 'click', startRun);
   on('#share-btn', 'click', openShare);
-  on('#copy-group-link', 'click', sendGroupLink);
   on('#best-order', 'click', applyBest);
 
   on('#route-name', 'input', (e) => { const r = activeRoute(); r.name = e.target.value.trim() || 'Caroling'; persist(); });
@@ -1455,11 +1416,11 @@ function init() {
   const route = theRoute();
   persist();
   wire();
+  startSync();
   if (!location.hash) history.replaceState(null, '', isRunning(route) ? '#run' : '#admin');
   if (isRunning(route)) ensureRun(route);
   showView();
-  // The saved list comes first, so starter houses never count as a new list on an empty phone.
-  Promise.race([Promise.resolve().then(startSync).catch(() => {}), sleep(4000)]).then(loadStarter);
+  if (sync) sync.sync();
 }
 
 init();

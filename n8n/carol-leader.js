@@ -2,9 +2,11 @@
 // Table carol_leader, one row per rid:
 //   access    who may open the list: hash (sha256 of the approved phone's secret), state open|locked
 //   r:<hash>  one request to join: name, code, state waiting|approved|declined|removed
-//   list      the houses, written only by serve.py    lead   the leader's order and progress
+//   v:<slot>  one saved list: ver = its id (save time), at = when it was changed, code = houses,
+//             state latest|old. The current list is the newest "latest". Old slots are reused.
+//   lead      the leader's run progress
 // Only ONE hash fits in the access row, so two phones can never both be let in.
-// Public calls can only ask, get and put. Everything else needs the owner key and must come
+// Public calls can only ask, and once approved read and save the list. Everything else needs the owner key and must come
 // straight from this server: a call through the Cloudflare tunnel is always refused.
 const KEY_HASH = '__KEY_HASH__';
 const END = Date.parse('2026-12-29T08:00:00Z'); // everything is deleted after this
@@ -51,21 +53,66 @@ const say = (reply, op = 'none', row = null) => ({ reply, op, row });
 const no = (error) => say({ ok: false, error });
 const row = (rid, x = {}) => ({ rid, hash: x.hash || '', name: x.name || '', code: x.code || '', state: x.state || '', at: Number(x.at) || 0, ip: x.ip || '', ver: Number(x.ver) || 0, body: x.body || '' });
 
-/** Keep only the known fields of the leader's order and progress, or null. */
-function cleanLead(d) {
-  const tok = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v);
-  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-  if (!d || typeof d !== 'object' || !tok(d.channelId) || !Array.isArray(d.order) || d.order.length > 300 || !d.order.every(tok)) return null;
-  const out = { channelId: d.channelId, order: d.order, track: null };
-  const t = d.track;
-  if (t) {
-    const st = t.status;
-    if (!['not-started', 'traveling', 'at-stop', 'finished'].includes(t.phase) || !tok(t.cur) || !st || typeof st !== 'object') return null;
-    const keys = Object.keys(st);
-    if (keys.length > 300 || !keys.every((k) => tok(k) && (st[k] === 'visited' || st[k] === 'skipped'))) return null;
-    out.track = { phase: t.phase, cur: t.cur, from: tok(t.from) ? t.from : null, since: num(t.since) || 0, firstLegSec: num(t.firstLegSec), firstFor: tok(t.firstFor) ? t.firstFor : null, firstFixed: t.firstFixed === true, status: { ...st }, history: [] };
+const VERSIONS = 60;
+const text = (v, max) => typeof v === 'string' && v.length <= max;
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const tok = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v);
+const age = (v, now) => (typeof v === 'number' && Number.isFinite(v) ? now - Math.max(0, v) : 0); // 0: not known
+
+/** Keep only the known fields of the run progress, or null. */
+function cleanTrack(t) {
+  const st = t && t.status;
+  if (!t || !['not-started', 'traveling', 'at-stop', 'finished'].includes(t.phase) || !tok(t.cur) || !st || typeof st !== 'object') return null;
+  const keys = Object.keys(st);
+  if (keys.length > 300 || !keys.every((k) => tok(k) && (st[k] === 'visited' || st[k] === 'skipped'))) return null;
+  return { phase: t.phase, cur: t.cur, from: tok(t.from) ? t.from : null, since: num(t.since) || 0, firstLegSec: num(t.firstLegSec), firstFor: tok(t.firstFor) ? t.firstFor : null, firstFixed: t.firstFixed === true, status: { ...st }, history: [] };
+}
+
+/** Keep only the known fields of a list (one route, 1 to 300 houses), or null. */
+function cleanState(s) {
+  const r = s && Array.isArray(s.routes) && s.routes.length === 1 && s.routes[0];
+  if (!r || typeof r !== 'object' || !tok(r.id) || !tok(r.channelId) || !Array.isArray(r.stops) || !r.stops.length || r.stops.length > 300) return null;
+  const coord = (v, lim) => v === null || (num(v) !== null && Math.abs(v) <= lim);
+  const hhmm = (v) => (typeof v === 'string' && /^\d\d:\d\d$/.test(v) ? v : '');
+  const stops = [];
+  for (const x of r.stops) {
+    if (!x || !tok(x.id) || !tok(x.token) || !text(x.label, 300) || !coord(x.lat, 90) || !coord(x.lng, 180)) return null;
+    stops.push({ id: x.id, label: x.label, lat: x.lat, lng: x.lng, publicName: text(x.publicName, 120) ? x.publicName : '', earliest: hhmm(x.earliest), latest: hhmm(x.latest), minutes: num(x.minutes), token: x.token });
   }
-  return out;
+  const st = r.start;
+  const start = st && num(st.lat) !== null && num(st.lng) !== null && text(st.label, 300) ? { ...(text(st.name, 120) ? { name: st.name } : {}), label: st.label, lat: st.lat, lng: st.lng } : null;
+  return { version: 2, routes: [{ id: r.id, name: text(r.name, 120) ? r.name : 'Caroling', start, endMode: 'none', end: null, date: text(r.date, 10) ? r.date : '', time: hhmm(r.time), minutesPerHouse: num(r.minutesPerHouse) || 5, channelId: r.channelId, stops }], seenStarters: [] };
+}
+
+const lists = (rows) => rows.filter((r) => r && typeof r.rid === 'string' && r.rid.startsWith('v:')).sort((a, b) => b.ver - a.ver);
+const current = (rows) => lists(rows).find((r) => r.state === 'latest') || null;
+const opened = (r) => (r ? { id: Number(r.ver), savedAt: Number(r.ver), changedAt: Number(r.at), houses: Number(r.code), state: JSON.parse(r.body) } : null);
+
+/**
+ * The newest change becomes the current list; the other one is always kept as a version.
+ * b: { state, base: the version it was made from, changedAgoMs, edited }. onlyIfEmpty: never replace.
+ */
+function saveList(rows, b, now, onlyIfEmpty) {
+  const state = cleanState(b.state);
+  if (!state) return no('bad list');
+  const all = lists(rows);
+  const top = current(rows);
+  const hash = sha256(JSON.stringify(state.routes));
+  if (top && top.hash === hash) return say({ ok: true, state: 'approved', accepted: true, latest: opened(top) });
+  const known = all.some((r) => r.hash === hash);
+  let changed = age(b.changedAgoMs, now);
+  let wins;
+  if (!top) wins = true;
+  else if (onlyIfEmpty) wins = false;
+  else if (b.base === Number(top.ver)) { wins = true; changed = Math.max(changed, Number(top.at) + 1); } else wins = changed > Number(top.at) && (b.edited === true || !known);
+  if (!wins && known) return say({ ok: true, state: 'approved', accepted: false, latest: opened(top) });
+  if (all.filter((r) => now - r.ver < 60000).length >= 20) return no('busy');
+  const used = new Set(all.map((r) => r.rid));
+  let rid = '';
+  for (let i = 0; i < VERSIONS && !rid; i++) if (!used.has('v:' + i)) rid = 'v:' + i;
+  if (!rid) rid = all.filter((r) => r !== top).pop().rid;
+  const rec = row(rid, { hash, code: String(state.routes[0].stops.length), state: wins ? 'latest' : 'old', at: changed, ver: Math.max(now, all.length ? Number(all[0].ver) + 1 : 0), body: JSON.stringify(state) });
+  return say({ ok: true, state: 'approved', accepted: wins, latest: opened(wins ? rec : top) }, 'set', rec);
 }
 
 function decide({ owner, body, headers, rows, now }) {
@@ -77,16 +124,18 @@ function decide({ owner, body, headers, rows, now }) {
   if (owner) {
     if (h['cf-ray'] || h['cf-connecting-ip'] || h['x-forwarded-for']) return no('not found');
     if (sha256(String(h['x-carol-key'] || '')) !== KEY_HASH) return no('not found');
-    if (b.a === 'all') return say({ ok: true, rows: rows.filter((r) => r && r.rid).map((r) => (r.rid === 'list' ? row(r.rid, { ver: r.ver, at: r.at }) : row(r.rid, r))) });
+    if (b.a === 'all') return say({ ok: true, rows: rows.filter((r) => r && r.rid).map((r) => row(r.rid, r.rid.startsWith('v:') ? { ...r, body: '' } : r)) });
+    if (b.a === 'save') return saveList(rows, b, now, true); // David's houses never replace the leader's
     const rid = b.row && b.row.rid;
-    if (typeof rid !== 'string' || !/^(access|list|lead|r:[0-9a-f]{64})$/.test(rid)) return no('bad row');
+    if (b.a === 'read') return at[rid] ? say({ ok: true, row: row(rid, at[rid]) }) : no('not found');
+    if (typeof rid !== 'string' || !/^(access|r:[0-9a-f]{64})$/.test(rid)) return no('bad row');
     if (b.a === 'set') return say({ ok: true }, 'set', row(rid, b.row));
     if (b.a === 'del') return say({ ok: true }, 'del', row(rid));
     return no('not found');
   }
 
   if (now > END) return say({ ok: true, state: 'over' });
-  if (JSON.stringify(b).length > 60000) return no('too large');
+  if (JSON.stringify(b).length > (b.a === 'save' ? 200000 : 60000)) return no('too large');
   if (typeof b.secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(b.secret)) return no('bad request');
   const hash = sha256(b.secret);
   const rid = 'r:' + hash;
@@ -94,22 +143,30 @@ function decide({ owner, body, headers, rows, now }) {
   const access = at.access || row('access', { state: 'open' });
   const inside = !!access.hash && access.hash === hash;
 
-  if (b.a === 'put') {
-    if (!inside) return no('no access');
-    const lead = cleanLead(b.data);
-    return lead ? say({ ok: true, state: 'approved' }, 'set', row('lead', { hash, at: now, body: JSON.stringify(lead) })) : no('bad request');
-  }
-  if (b.a !== 'ask' && b.a !== 'get') return no('bad request');
-
   if (inside) {
-    const list = at.list;
-    const reply = { ok: true, state: 'approved', ver: list ? Number(list.ver) : 0 };
-    if (list && Number(b.have) !== Number(list.ver)) reply.list = JSON.parse(list.body);
-    if (b.first === true && at.lead && at.lead.body) reply.lead = JSON.parse(at.lead.body);
-    return say(reply);
+    if (b.a === 'ask' || b.a === 'status') return say({ ok: true, state: 'approved' });
+    if (b.a === 'get') {
+      const lead = at.lead && at.lead.body ? JSON.parse(at.lead.body) : null;
+      return say({ ok: true, state: 'approved', now, latest: opened(current(rows)), progress: lead ? { [lead.channelId]: { at: Number(at.lead.at), track: lead.track } } : {} });
+    }
+    if (b.a === 'history') { const top = current(rows); return say({ ok: true, state: 'approved', versions: lists(rows).map((r) => ({ id: Number(r.ver), savedAt: Number(r.ver), houses: Number(r.code), latest: r === top })) }); }
+    if (b.a === 'version') {
+      const v = lists(rows).find((r) => Number(r.ver) === b.id);
+      return v ? say({ ok: true, state: 'approved', version: opened(v), latestId: Number((current(rows) || v).ver) }) : no('gone');
+    }
+    if (b.a === 'save') return saveList(rows, b, now, false);
+    if (b.a === 'progress') {
+      const track = cleanTrack(b.track);
+      if (!track || !tok(b.channelId)) return no('bad request');
+      const when = age(b.changedAgoMs, now);
+      const old = at.lead && at.lead.body ? JSON.parse(at.lead.body) : null;
+      if (old && old.channelId === b.channelId && Number(at.lead.at) > when) return say({ ok: true, state: 'approved', accepted: false });
+      return say({ ok: true, state: 'approved', accepted: true }, 'set', row('lead', { hash, at: when, body: JSON.stringify({ channelId: b.channelId, track }) }));
+    }
+    return no('bad request');
   }
   if (access.state === 'locked') return say({ ok: true, state: mine && mine.state === 'removed' ? 'removed' : 'closed' });
-  if (b.a === 'get') return say(mine ? { ok: true, state: mine.state, code: mine.code } : { ok: true, state: 'none' });
+  if (b.a !== 'ask') return say(mine ? { ok: true, state: mine.state, code: mine.code } : { ok: true, state: 'none' });
 
   if (mine && mine.state === 'waiting') return say({ ok: true, state: 'waiting', code: mine.code });
   const name = String(b.name == null ? '' : b.name).slice(0, 200).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
