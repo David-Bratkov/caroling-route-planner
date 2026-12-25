@@ -1,0 +1,36 @@
+# The main flows in Safari's engine (and Chromium to compare), with fake data. Only for this branch: it never touches Release.
+name: Wheel check
+on:
+  push:
+    branches: [wheel-check]
+permissions: {}
+jobs:
+  flows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit, chromium]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright@1.59.1
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: node browser/wheel.mjs
+        env:
+          BROWSER: ${{ matrix.browser }}
+          OUT: shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.browser }}
+          path: shots
+          retention-days: 3
