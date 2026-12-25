@@ -29,6 +29,24 @@ export async function call(body, { signal, keepalive = false } = {}) {
   return r.json();
 }
 
+const PASS = 'carolroute.pass';
+/** Gets the pass that lets this phone write to the live service (live/server.mjs): a new one for every
+    send, or the last one while the server cannot be reached. '' when this phone is not the leader. */
+export const passFor = (secret, send = call) => async (topic) => {
+  let last = null;
+  try { last = JSON.parse(localStorage.getItem(PASS)); } catch { /* none */ }
+  try {
+    const d = await send({ a: 'pass', secret, topic }, { signal: AbortSignal.timeout(6000) });
+    if (d.ok && d.state === 'approved' && d.pass) {
+      try { localStorage.setItem(PASS, JSON.stringify({ topic, pass: d.pass })); } catch { /* this time only */ }
+      return d.pass;
+    }
+    if (d.ok) { try { localStorage.removeItem(PASS); } catch { /* nothing kept */ } return ''; }
+  } catch { /* the server is away */ }
+  if (last && last.topic === topic) return last.pass;
+  throw new Error('no pass');
+};
+
 /** The line between js/sync.js and the server. onEnded(state) when the server says access is over. */
 export function leaderTransport(secret, onEnded, send = call, screen = () => null) {
   return async (path, body, opts) => {

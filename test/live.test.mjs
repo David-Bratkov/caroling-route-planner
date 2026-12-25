@@ -379,7 +379,7 @@ test('subscribe fails over to the next broker when the first is dead', async () 
 test('subscribe throws for a bad channel id and reports offline if the library cannot load', async () => {
   assert.throws(() => subscribe('bad id!', () => {}, { mqttImpl: fakeMqtt() }));
   const states = [];
-  const unsub = subscribe('chan123', () => {}, { mqttUrl: 'data:text/javascript,export default {}', onState: (s) => states.push(s), loadRetryMs: 100000 });
+  const unsub = subscribe('chan123', () => {}, { service: '', mqttUrl: 'data:text/javascript,export default {}', onState: (s) => states.push(s), loadRetryMs: 100000 });
   await tick(30);
   unsub();
   assert.deepEqual(states, ['connecting', 'offline']);

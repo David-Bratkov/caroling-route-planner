@@ -33,10 +33,11 @@
     <div id="qr" role="img" aria-label="QR code for the sign-up form"></div>
     <p class="url" id="url"></p>
   </main>
-  <script>
+  <script type="module">
+    import { SITE } from './js/config.js';
     (function () {
-      // Always the public GitHub Pages form, so the poster works for everyone.
-      var FORM = 'https://david-bratkov.github.io/caroling-route-planner/signup.html';
+      // Always the public form, so the poster works for everyone.
+      var FORM = SITE + 'signup.html';
       var short = FORM.replace(/^https:\/\//, '');
       var u = document.getElementById('url');
       u.textContent = short.split('/')[0] + '/';

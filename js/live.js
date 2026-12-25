@@ -14,11 +14,18 @@
 // link can read the status, and could also send a false one. Only the current house carries a name and address; the rest of
 // the route (other addresses, names, coordinates) is never published.
 //
-// Transport: mqtt.js v5, lazily imported from vendor/ as an ES module. (ntfy.sh
+// Transport: our own small service first (live/server.mjs). It takes a status only from the leader David approved.
+// The public broker is the automatic backup: the same sealed message goes there
+// too, and pages listen to it only while our service is down or has no status yet.
+// While a page is on the backup, someone with the link could show it a false status.
+//
+// Backup transport: mqtt.js v5, lazily imported from vendor/ as an ES module. (ntfy.sh
 // was dropped: it rejects publishes that carry an Origin header, so browsers
 // cannot publish.) Tests and Node inject a client library via opts.mqttImpl.
 //
 // Plain ES module, no build step, no npm deps.
+
+import { LIVE_SERVICE } from './config.js';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const STATES = new Set(['not-started', 'at-stop', 'traveling', 'finished']);
@@ -291,6 +298,7 @@ export function closePublisher() {
   connections.clear();
   for (const p of publishers.values()) if (p.timer) clearTimeout(p.timer);
   publishers.clear();
+  ownSends.clear();
 }
 
 /**
@@ -300,7 +308,7 @@ export function closePublisher() {
  * a newer status supersedes. Resolves {ok:true, attempts} or
  * {ok:false, error, attempts}; rejects only for invalid input.
  */
-export function publishStatus(channelId, status, opts = {}) {
+function publishBackup(channelId, status, opts = {}) {
   const {
     coalesceMs = 2000,
     retries = 4,
@@ -379,10 +387,52 @@ export function publishStatus(channelId, status, opts = {}) {
   return result;
 }
 
+const ownSends = new Map(); // code -> number of the newest send; an older one stops trying
+
+/** To our own service, until it is there or a newer status takes over. onTry(true | false) after each try. */
+async function publishOwn(service, channelId, status, opts, onTry) {
+  const n = (ownSends.get(channelId) || 0) + 1;
+  ownSends.set(channelId, n);
+  const channel = await channelFor(channelId);
+  const topic = channel.topic.split('/').pop();
+  const message = await seal(channel, JSON.stringify(status));
+  for (let wait = 1000; ownSends.get(channelId) === n && Date.now() - status.updatedAt < MAX_AGE_MS; wait = Math.min(wait * 2, 8000)) {
+    try {
+      const pass = await opts.getPass(topic); // '' when this phone is not the leader (any more)
+      if (!pass) break;
+      const r = await fetch(service + '/write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pass, topic, message }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true, signal: AbortSignal.timeout(8000) });
+      onTry(r.ok);
+      if (r.ok || r.status === 400) return;
+    } catch { onTry(false); }
+    await sleep(wait);
+  }
+  onTry(false);
+}
+
+/** Send the status to our own service (opts.getPass: the approved leader's pass for a topic) and to the backup. Same result as above. */
+export async function publishStatus(channelId, status, opts = {}) {
+  const service = opts.service ?? (opts.mqttImpl ? '' : LIVE_SERVICE);
+  const backup = publishBackup(channelId, status, opts);
+  if (!service || !opts.getPass) return backup;
+  backup.catch(() => {});
+  const own = await new Promise((resolve) => { setTimeout(resolve, 4000, false); publishOwn(service, channelId, status, opts, resolve).catch(() => resolve(false)); });
+  return own ? { ok: true, attempts: 1 } : backup;
+}
+
 // -------------------------------------------------------------- subscribe
 
 /** Too old to trust (nobody finished the run), or from the future. */
 export const isStale = (s, now = Date.now()) => !s || now - s.updatedAt > MAX_AGE_MS || s.updatedAt - now > CLOCK_ALLOWANCE_MS;
+
+// The newest status this phone has shown, kept over a reload.
+const seenKey = (topic) => 'carolroute.seen.' + topic.slice(-16);
+function seenBefore(topic, now) {
+  try { const v = Number(globalThis.localStorage.getItem(seenKey(topic))); if (v > 0 && v - now <= CLOCK_ALLOWANCE_MS) return v; } catch { /* no storage */ }
+  return -Infinity;
+}
+function rememberSeen(topic, at) {
+  try { globalThis.localStorage.setItem(seenKey(topic), String(at)); } catch { /* no storage */ }
+}
 
 export function parseStatus(text) {
   if (typeof text !== 'string' || !text) return null; // empty = retained message cleared
@@ -401,7 +451,7 @@ export function parseStatus(text) {
  * connection auto-reconnects and fails over between brokers. Throws
  * synchronously for an invalid channelId. Returns unsubscribe().
  */
-export function subscribe(channelId, onStatus, opts = {}) {
+function subscribeBackup(channelId, onStatus, opts = {}) {
   const { onState = () => {}, brokers = DEFAULT_BROKERS, offlineAfter = 2 } = opts;
   checkCode(channelId);
   const clock = opts.now || Date.now;
@@ -416,8 +466,7 @@ export function subscribe(channelId, onStatus, opts = {}) {
   const start = () => Promise.all([loadMqtt(opts), channelFor(channelId)]).then(([lib, channel]) => {
     if (closed) return;
     const { topic } = channel;
-    const seenKey = 'carolroute.seen.' + topic.slice(-16);
-    try { const v = Number(globalThis.localStorage.getItem(seenKey)); if (v > 0 && v - clock() <= CLOCK_ALLOWANCE_MS) newest = v; } catch { /* no storage */ }
+    newest = seenBefore(topic, clock());
     conn = openConnection(lib, brokers, {
       onConnect: (client) => {
         client.subscribe(topic, { qos: 1 }, (err) => {
@@ -431,7 +480,7 @@ export function subscribe(channelId, onStatus, opts = {}) {
         const s = parseStatus(await unseal(channel, message));
         if (closed || !s || isStale(s, clock()) || s.updatedAt <= lastUpdatedAt || s.updatedAt < newest) return;
         lastUpdatedAt = newest = s.updatedAt;
-        try { globalThis.localStorage.setItem(seenKey, String(newest)); } catch { /* no storage */ }
+        rememberSeen(topic, newest);
         onStatus(s);
       },
     }, opts);
@@ -449,6 +498,106 @@ export function subscribe(channelId, onStatus, opts = {}) {
     if (retryTimer) clearTimeout(retryTimer);
     if (conn) conn.end();
     conn = null;
+  };
+}
+
+/**
+ * Follow a run: our own service first, the backup only while ours is down or has no
+ * status yet. What our service says always wins over the backup. Same arguments and result as above.
+ */
+export function subscribe(channelId, onStatus, opts = {}) {
+  const service = opts.service ?? (opts.mqttImpl ? '' : LIVE_SERVICE);
+  if (!service) return subscribeBackup(channelId, onStatus, opts);
+  checkCode(channelId);
+  const { onState = () => {}, pollMs = 5000, quietMs = 25000, graceMs = 20000 } = opts;
+  const clock = opts.now || Date.now;
+  let closed = false, source = null, channel = null, polling = false, misses = 0, heardAt = 0, streamAt = 0;
+  let stopBackup = null, backupState = 'connecting', state = null;
+  let shown = null, shownFrom = '', ownText = null, held = null, turn = 0;
+
+  const ownUp = () => misses < 2 && heardAt > 0;
+  const tellState = () => {
+    const s = ownUp() ? (streamAt ? 'live' : 'polling') : stopBackup ? backupState : 'connecting';
+    if (s !== state && !closed) { state = s; onState(s); }
+  };
+  const show = (s, from) => { shown = s; shownFrom = from; onStatus(s); };
+  const useBackup = (on) => {
+    if (on && !stopBackup) {
+      backupState = 'connecting';
+      stopBackup = subscribeBackup(channelId, (s) => { if (!closed && stopBackup && (!shown || s.updatedAt > shown.updatedAt)) show(s, 'backup'); }, { ...opts, onState: (x) => { backupState = x; tellState(); } });
+    } else if (!on && stopBackup) { stopBackup(); stopBackup = null; }
+  };
+
+  async function heard(text, streamed) {
+    let d;
+    try { d = JSON.parse(text); } catch { return; }
+    if (closed || !d || typeof d !== 'object') return;
+    misses = 0;
+    heardAt = Date.now();
+    if (streamed) streamAt = heardAt;
+    const mine = ++turn;
+    const s = d.message ? parseStatus(await unseal(channel, d.message)) : null;
+    if (closed || mine !== turn) return;
+    const good = s && !isStale(s, clock());
+    useBackup(!good);
+    tellState();
+    if (good && d.message === ownText) return; // shown already, or about to be
+    clearTimeout(held);
+    ownText = null;
+    if (!good) return;
+    ownText = d.message;
+    const take = () => { if (!closed) { rememberSeen(channel.topic, s.updatedAt); show(s, 'own'); } };
+    // Back after an outage: the leader's phone sends its newest again within seconds. Do not jump back meanwhile.
+    if (shownFrom === 'backup' && s.updatedAt < shown.updatedAt) held = setTimeout(take, graceMs);
+    else if (!shown || s.updatedAt !== shown.updatedAt) take();
+    else shownFrom = 'own';
+  }
+
+  function openStream() {
+    if (typeof EventSource !== 'function') return;
+    if (source) source.close();
+    const es = source = new EventSource(`${service}/stream/${channel.topic.split('/').pop()}`);
+    es.onmessage = (e) => { if (es === source) heard(e.data, true); };
+    es.addEventListener('ping', () => { if (es === source) { misses = 0; heardAt = streamAt = Date.now(); tellState(); } });
+    es.onerror = () => { if (es === source) { streamAt = 0; poll(); } };
+  }
+
+  async function poll() {
+    if (closed || polling || !channel) return;
+    polling = true;
+    try {
+      const r = await fetch(`${service}/now/${channel.topic.split('/').pop()}`, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(6000) });
+      if (!r.ok) throw new Error('down');
+      const text = await r.text();
+      if (!streamAt) await heard(text, false);
+    } catch {
+      if (!streamAt && ++misses >= 2) { ownText = null; clearTimeout(held); useBackup(true); }
+      else if (!streamAt) setTimeout(poll, 800); // once more right away, for example where the name does not resolve
+    }
+    polling = false;
+    if (!closed) tellState();
+  }
+
+  let reopenAt = 0;
+  const timer = setInterval(() => {
+    if (!channel) return;
+    if (streamAt && Date.now() - streamAt > quietMs) streamAt = 0; // a stream that went silent
+    if (streamAt) return;
+    poll();
+    if (Date.now() >= reopenAt) { reopenAt = Date.now() + 15000; openStream(); }
+  }, pollMs);
+
+  tellState();
+  channelFor(channelId).then((c) => { if (!closed) { channel = c; reopenAt = Date.now() + 15000; openStream(); poll(); setTimeout(() => { if (!closed && !heardAt) useBackup(true); }, 3000); } }).catch(() => useBackup(true));
+
+  return function unsubscribe() {
+    closed = true;
+    clearInterval(timer);
+    clearTimeout(held);
+    if (source) source.close();
+    source = null;
+    if (stopBackup) stopBackup();
+    stopBackup = null;
   };
 }
 

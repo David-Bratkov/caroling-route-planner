@@ -15,6 +15,7 @@ import { createSync, packState, versionDate } from './sync.js';
 import { ENDED, HOST, call, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
 import { createRouteMap } from './map.js';
 import { movableSlots, moveBy, moveTo } from './order.js';
+import { PRIVATE } from './config.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, shareBase } from './ui.js';
 
 const fmtMiles = (m) => (m == null || !Number.isFinite(m) ? 'n/a' : `${(m / 1609.344).toFixed(1)} mi`);
@@ -255,7 +256,7 @@ function startRun() {
  * only shown in the list; nothing is stored except the house the user picks.
  */
 async function searchPeople(q, signal) {
-  if (/(^|\.)github\.io$/i.test(location.hostname) || location.protocol === 'file:') return [];
+  if (!PRIVATE) return [];
   try {
     const r = await fetch(new URL('../api/people?q=' + encodeURIComponent(q), import.meta.url), { signal, cache: 'no-store' });
     if (!r.ok) return [];
@@ -1161,7 +1162,7 @@ function endRun() {
 // The leader's approved phone plans here and saves to the server. On any other phone this page only
 // points the way in, except that houses already on a phone are always shown and never thrown away.
 
-const PUBLIC = /(^|\.)github\.io$/i.test(location.hostname);
+const PUBLIC = !PRIVATE;
 
 function renderWho() {
   const route = activeRoute();

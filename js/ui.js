@@ -2,6 +2,8 @@
 // No window.confirm/alert/prompt anywhere: in-app browsers block them silently, so risky
 // actions happen right away and offer Undo in the toast instead.
 
+import { SITE } from './config.js';
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
@@ -74,4 +76,4 @@ export function openDialog(d) {
 }
 
 /** Where shared links point: the private self-hosted copy hands out the public site, which anyone can open. */
-export const shareBase = () => (/\.ts\.net$/i.test(location.hostname) ? 'https://david-bratkov.github.io/caroling-route-planner/' : location.href);
+export const shareBase = () => (/\.ts\.net$/i.test(location.hostname) ? SITE : location.href);

@@ -13,6 +13,7 @@
 // so a reload resumes and the organizer can reorder or add houses mid-run.
 // Arrival is detected by GPS (within 80 m) when location works; otherwise the house counts
 // as reached once its ETA has passed. The live page (display.html) gets the current and next house via live.js.
+import { readAccess, passFor } from './access.js';
 import { buildStatus, publishStatus, subscribe } from './live.js';
 import * as store from './store.js';
 import { el, fmtTime, fmtMin, toast, copyText, metersBetween, shareBase } from './ui.js';
@@ -214,6 +215,8 @@ export function mountRun(root, opts = {}) {
     });
   }
 
+  const leaderPass = () => { const a = readAccess(); return a && a.state === 'approved' ? passFor(a.secret) : null; };
+
   async function publish() {
     if (viewOnly || !prog.leader || !prog.track) return;
     lastPub = Date.now();
@@ -221,7 +224,7 @@ export function mountRun(root, opts = {}) {
     try {
       const st = publicStatus();
       sentAt.add(st.updatedAt);
-      const res = await publishStatus(trip.channelId, st);
+      const res = await publishStatus(trip.channelId, st, { getPass: leaderPass() });
       if (!res.ok) { setChan('offline', 'Update not sent yet. Retrying.'); return; }
       lastSentAt = Date.now();
       setChan('live', `Families updated ${fmtTime(lastSentAt)}`);

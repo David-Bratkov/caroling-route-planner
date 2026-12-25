@@ -1,3 +1,4 @@
+import { SITE } from '../js/config.js';
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
 const when = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
@@ -126,7 +127,7 @@ function view() {
   else line.textContent = now.leader.name + (seen.screen === 'away' ? ' is in ' : ' is on the ') + SCREENS[seen.screen] + (SHEETS[seen.sheet] ? ', ' + SHEETS[seen.sheet] + ' is open' : '') + '. Last seen ' + ago(Math.max(seen.at, list.at)) + '.';
   if (any && list.state.routes[0].channelId !== channel) {
     channel = list.state.routes[0].channelId;
-    const f = el('iframe'); f.title = 'The caroling page'; f.src = 'https://david-bratkov.github.io/caroling-route-planner/display.html?c=' + encodeURIComponent(channel);
+    const f = el('iframe'); f.title = 'The caroling page'; f.src = SITE + 'display.html?c=' + encodeURIComponent(channel);
     if ($('p-all').querySelector('iframe')) $('p-all').querySelector('iframe').remove();
     $('p-all').append(f);
   }
@@ -183,6 +184,7 @@ async function signups() {
     $('signups').append(el('h2', '', 'Church sign-ups'), el('p', 'hint', 'Copy them and text them to the leader. He pastes the text into the address box.'), houseList(rows.map((x) => ({ name: x.household || '', label: x.address })), count(rows.length)), b);
   } catch { /* not available */ }
 }
+$('link').textContent = SITE + 'lead';
 $('copy').onclick = () => copy($('link').textContent, $('copy'), 'Link copied');
 findMine().then((x) => { mine = x && x.routes && x.routes[0] && x.routes[0].stops.length ? x : null; load(); });
 addEventListener('hashchange', () => { if (location.hash) location.reload(); });

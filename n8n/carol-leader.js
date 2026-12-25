@@ -169,6 +169,7 @@ function decide({ owner, body, headers, rows, now, memory = {} }) {
       const lead = at.lead && at.lead.body ? JSON.parse(at.lead.body) : null;
       return say({ ok: true, state: 'approved', now, latest: opened(current(rows)), progress: lead ? { [lead.channelId]: { at: Number(at.lead.at), track: lead.track } } : {} }, ...sawHim(b, now, hash));
     }
+    if (b.a === 'pass') return typeof b.topic === 'string' && /^[A-Za-z0-9_-]{43}$/.test(b.topic) ? { ...say({ ok: true, state: 'approved', given: now }, 'sign'), sign: `carol-live.${now}.${b.topic}` } : no('bad request');
     if (b.a === 'link') return followLink(b.url, now, memory);
     if (b.a === 'seen') return say({ ok: true, state: 'approved' }, ...sawHim(b, now, hash));
     if (b.a === 'history') { const top = current(rows); return say({ ok: true, state: 'approved', versions: lists(rows).map((r) => ({ id: Number(r.ver), savedAt: Number(r.ver), houses: Number(r.code), latest: r === top })) }); }

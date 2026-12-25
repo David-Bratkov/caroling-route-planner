@@ -1,6 +1,7 @@
 // "Upload image" on the plan screen: pick a screenshot or photo, read it in the browser
 // (Tesseract.js, loaded only when an image is chosen), show the addresses found, add them.
 // A whole message pasted into the address box (event carol:paste-text) uses the same sheet.
+import { PRIVATE } from './config.js';
 import { extractAddresses } from './extract.js';
 import { addHouses } from './app.js';
 import { el, openDialog, toast } from './ui.js';
@@ -20,7 +21,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** Addresses in the text: the self-hosted server asks AI, everywhere else the built-in parser. */
 async function findHouses(text) {
-  const aiUrl = /github\.io$/.test(location.hostname) ? null : new URL('../api/parse', import.meta.url);
+  const aiUrl = PRIVATE ? new URL('../api/parse', import.meta.url) : null;
   if (aiUrl && text.trim().length >= 8) {
     try {
       const r = await fetch(aiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text.slice(0, 8000) }), signal: AbortSignal.timeout(25000) });

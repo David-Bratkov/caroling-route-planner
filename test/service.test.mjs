@@ -1,0 +1,207 @@
+// The live status service (live/server.mjs) and how the pages use it, with a stand-in for n8n and the broker.
+import test, { beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtempSync, statSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { fakeN8n, KEYS } from './fake-n8n.mjs';
+import { passFor } from '../js/access.js';
+import { liveService, pages } from '../live/server.mjs';
+import { buildStatus, publishStatus, subscribe, channelFor, seal, closePublisher } from '../js/live.js';
+
+beforeEach(() => closePublisher());
+after(() => closePublisher());
+
+const LEADER = 'L'.repeat(43), OTHER = 'O'.repeat(43);
+const hash = (s) => createHash('sha256').update(s).digest('hex');
+const until = async (f, ms = 4000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 10)); } };
+const status = (label, now = Date.now()) => buildStatus({ routeName: 'T', state: 'at-stop', currentIndex: 0, stops: [{ token: 'zz', publicLabel: label, address: '1 Fake St' }], now });
+
+/** One in-memory broker for all clients. */
+function broker() {
+  const b = { kept: new Map(), clients: new Set(), up: true, connects: 0 };
+  b.push = (topic, m) => { b.kept.set(topic, m); for (const c of b.clients) if (c.topic === topic) c.h.message?.(topic, m); };
+  b.connect = () => {
+    b.connects++;
+    const c = { h: {}, connected: true, on(e, f) { c.h[e] = f; }, end() { b.clients.delete(c); }, subscribe(t, o, cb) { c.topic = t; cb(null); if (b.kept.has(t)) c.h.message(t, b.kept.get(t)); }, publish(t, m, o, cb) { b.push(t, m); cb(null); } };
+    b.clients.add(c);
+    setTimeout(() => c.h.connect?.(), 1);
+    return c;
+  };
+  return b;
+}
+
+async function setup(t, opts = {}) {
+  const n8n = await fakeN8n('k').start();
+  n8n.table.set('access', { rid: 'access', hash: hash(LEADER), state: 'locked', name: 'Sam', at: 1 });
+  const make = (more = {}) => liveService({ publicKey: KEYS.publicKey, homeUrl: n8n.url, askMs: 500, origins: new Set(['https://david-bratkov.github.io']), ...opts, ...more });
+  const s = make();
+  const port = await s.start(0);
+  const url = `http://127.0.0.1:${port}/live`;
+  t.after(async () => { await s.stop().catch(() => {}); await n8n.stop().catch(() => {}); });
+  const write = (body, headers = {}) => fetch(url + '/write', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+  const send = async (b) => { const r = await fetch(n8n.url, { method: 'POST', body: JSON.stringify(b) }); if (!r.ok) throw new Error('offline'); return r.json(); };
+  const pass = async (topic, secret = LEADER) => (await send({ a: 'pass', secret, topic })).pass || '';
+  return { n8n, s, make, port, url, write, pass, getPass: passFor(LEADER, send) };
+}
+const sealed = async (code, st) => { const c = await channelFor(code); return { topic: c.topic.split('/').pop(), message: await seal(c, JSON.stringify(st)) }; };
+
+test('only a pass signed for the approved phone works, and only for its own topic', async (t) => {
+  const { url, write, pass } = await setup(t);
+  const m = await sealed('codeA', status('One')), other = await sealed('codeZ', status('Other'));
+  const now = async () => (await (await fetch(`${url}/now/${m.topic}`)).json()).message;
+  assert.equal(await pass(m.topic, OTHER), '');
+  const good = await pass(m.topic);
+  const forged = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  const at = Date.now();
+  assert.equal((await write({ ...m, pass: `${at}.${sign('RSA-SHA256', Buffer.from(`carol-live.${at}.${m.topic}`), forged).toString('base64')}` })).status, 403);
+  assert.equal((await write({ ...m, pass: `${Number(good.split('.')[0]) + 1}.${good.split('.')[1]}` })).status, 403);
+  assert.equal((await write({ ...other, pass: good })).status, 403);
+  assert.equal(await now(), null);
+  assert.equal((await write({ ...m, pass: good })).status, 200);
+  assert.equal(await now(), m.message);
+});
+
+test('a removed leader gets no new pass and the old one ends after 2 minutes, unless the home server is down', async (t) => {
+  let clock = Date.now();
+  const { n8n, write, pass } = await setup(t, { now: () => clock });
+  const m = await sealed('codeA', status('One'));
+  const old = await pass(m.topic);
+  n8n.table.set('access', { rid: 'access', state: 'open' });
+  assert.equal(await pass(m.topic), '');
+  assert.equal((await write({ ...m, pass: old })).status, 200);
+  clock += 2 * 60e3 + 2000;
+  assert.equal((await write({ ...m, pass: old })).status, 403);
+  n8n.down = true;
+  clock += 6000;
+  assert.equal((await write({ ...m, pass: old })).status, 200, 'home server down: the run goes on');
+  n8n.down = false;
+  clock += 6000;
+  assert.equal((await write({ ...m, pass: old })).status, 403);
+  n8n.down = true;
+  clock += 3 * 3600e3;
+  assert.equal((await write({ ...m, pass: old })).status, 403, 'never after 3 hours');
+});
+
+test('everything else is refused: bad input, other sites, other paths, too much', async (t) => {
+  const { url, write, pass } = await setup(t, { maxStreams: 3 });
+  const m = await sealed('codeB', status('One'));
+  const good1 = await pass(m.topic);
+  for (const bad of ['', '{', 'null', '[]', { ...m }, { ...m, pass: 'x' }, { ...m, pass: good1, topic: '../etc' }, { ...m, pass: good1, message: '<b>readable</b>'.repeat(9) }, { ...m, pass: [good1] }]) assert.equal((await write(bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await write('x'.repeat(30000)).catch(() => ({ status: 413 }))).status, 413);
+  assert.equal((await write({ ...m, pass: good1 }, { Origin: 'https://evil.example' })).status, 403);
+  const good = await write({ ...m, pass: good1 }, { Origin: 'https://david-bratkov.github.io' });
+  assert.equal(good.headers.get('access-control-allow-origin'), 'https://david-bratkov.github.io');
+  for (const p of ['', '/', '/x', '/stream/', `/stream/${m.topic}/..`, '/..%2fdata', `/now/${m.topic}?x=1`]) assert.equal((await fetch(url + p)).status, 404, p);
+  for (const p of ['/', '/index.html', '/approve', '/data/planner.json', '/api/leader', '/server.mjs']) assert.equal((await fetch(url.replace('/live', '') + p)).status, 404, 'pages are off: ' + p);
+  const open = [];
+  for (let i = 0; i < 3; i++) open.push(await fetch(`${url}/stream/${m.topic}`));
+  assert.equal((await fetch(`${url}/stream/${m.topic}`)).status, 429);
+  await Promise.all(open.map((r) => r.body.cancel()));
+  let busy = 0;
+  for (let i = 0; i < 70; i++) if ((await write({ ...m, pass: good1.replace(/\..../, '.AAAA') }, { 'x-forwarded-for': '9.9.9.9' })).status === 429) busy++;
+  assert.ok(busy >= 10);
+  assert.equal((await write({ ...m, pass: good1 }, { 'x-forwarded-for': '8.8.8.8' })).status, 200);
+});
+
+test('the kept status is sealed, private on disk, and there after a restart', async (t) => {
+  const file = mkdtempSync(tmpdir() + '/carol-') + '/last.json';
+  const { s, write, pass, make } = await setup(t, { file });
+  const m = await sealed('codeC', status('Smith'));
+  await write({ ...m, pass: await pass(m.topic) });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.ok(!/Smith|Fake|codeC|LLLL/.test(readFileSync(file, 'utf8')));
+  await s.stop();
+  const again = make();
+  const port = await again.start(0);
+  assert.equal((await (await fetch(`http://127.0.0.1:${port}/live/now/${m.topic}`)).json()).message, m.message);
+  await again.stop();
+});
+
+test('a page follows our service and ignores the backup while ours is healthy', async (t) => {
+  const { url, getPass } = await setup(t);
+  const b = broker(), got = [], states = [];
+  const o = { service: url, mqttImpl: b, brokers: ['wss://b'], coalesceMs: 0, pollMs: 40, graceMs: 200 };
+  assert.equal((await publishStatus('codeD', status('Real one', Date.now() - 5000), { ...o, getPass })).ok, true);
+  const stop = subscribe('codeD', (s) => got.push(s.current.label), { ...o, onState: (x) => states.push(x) });
+  t.after(stop);
+  await until(() => got.length);
+  const c = await channelFor('codeD');
+  const before = b.connects;
+  b.push(c.topic, await seal(c, JSON.stringify(status('Fake house', Date.now() + 60000))));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(got, ['Real one']);
+  assert.equal(b.connects, before, 'does not even connect to the backup');
+  await publishStatus('codeD', status('Second'), { ...o, getPass });
+  await until(() => got.at(-1) === 'Second');
+  assert.equal(states.at(-1), 'polling');
+});
+
+test('our service down in the middle: the backup takes over, then ours wins again', async (t) => {
+  const { make, s, port, url, getPass } = await setup(t);
+  const b = broker(), got = [];
+  const o = { service: url, mqttImpl: b, brokers: ['wss://b'], coalesceMs: 0, pollMs: 40, graceMs: 1500 };
+  await publishStatus('codeE', status('One'), { ...o, getPass });
+  const stop = subscribe('codeE', (x) => got.push(x.current.label), o);
+  t.after(stop);
+  await until(() => got.at(-1) === 'One');
+  await s.stop();
+  const sending = publishStatus('codeE', status('Two'), { ...o, getPass });
+  assert.equal((await sending).ok, true);
+  await until(() => got.at(-1) === 'Two');
+  const c = await channelFor('codeE');
+  b.push(c.topic, await seal(c, JSON.stringify(status('Fake house', Date.now() + 60000)))); // the accepted risk on backup
+  await until(() => got.at(-1) === 'Fake house');
+  const back = make();
+  await back.start(port);
+  t.after(() => back.stop());
+  await until(() => got.at(-1) === 'Two', 12000); // the leader's phone sends again by itself
+  await until(() => b.clients.size <= 1); // only the leader's own sending connection is left
+});
+
+test('the home server down in the middle: our service still takes the leader\'s updates', async (t) => {
+  const { n8n, url, getPass } = await setup(t, { freshMs: 1 });
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  t.after(() => { delete globalThis.localStorage; });
+  const b = broker(), got = [], states = [];
+  const o = { service: url, mqttImpl: b, brokers: ['wss://b'], coalesceMs: 0, pollMs: 40 };
+  const topic = (await channelFor('codeF')).topic.split('/').pop();
+  await getPass(topic); // the pass from before
+  n8n.down = true;
+  await publishStatus('codeF', status('One'), { ...o, getPass });
+  t.after(subscribe('codeF', (x) => got.push(x.current.label), { ...o, onState: (x) => states.push(x) }));
+  await until(() => got.at(-1) === 'One' && states.at(-1) === 'polling');
+});
+
+test('a name that does not resolve: the backup is there within seconds, and no "offline" on the page', async (t) => {
+  const b = broker(), got = [], states = [];
+  const o = { service: 'http://carol-live.invalid/live', mqttImpl: b, brokers: ['wss://b'], coalesceMs: 0 };
+  const t0 = Date.now();
+  assert.equal((await publishStatus('codeG', status('One'), { ...o, getPass: async () => 'x' })).ok, true);
+  assert.ok(Date.now() - t0 < 3000);
+  const t1 = Date.now();
+  t.after(subscribe('codeG', (x) => got.push(x.current.label), { ...o, onState: (x) => states.push(x) }));
+  await until(() => got.length && states.at(-1) === 'live');
+  assert.ok(Date.now() - t1 < 3500);
+  assert.ok(!states.includes('offline'));
+});
+
+test('with the pages on: only the site files, compressed, checked on every load', async (t) => {
+  const dir = mkdtempSync(tmpdir() + '/carol-site-');
+  execFileSync(process.execPath, [fileURLToPath(new URL('../live/build.mjs', import.meta.url)), fileURLToPath(new URL('..', import.meta.url)), dir]);
+  const { url } = await setup(t, { site: pages(dir) });
+  const base = url.replace('/live', '');
+  const get = (p, h) => fetch(base + p, { headers: h });
+  for (const p of ['/', '/lead', '/lead.html', '/display.html?c=abc', '/signup.html', '/js/live.js', '/css/style.css', '/manifest.webmanifest', '/vendor/tesseract-5.1.1/eng.traineddata.gz']) assert.equal((await get(p)).status, 200, p);
+  for (const p of ['/.git/config', '/CLAUDE.md', '/TODO.md', '/serve.py', '/test/live.test.mjs', '/host/approve.html', '/approve', '/n8n/carol-leader.js', '/live', '/server.mjs', '/site.json', '/js/live.js.gzip', '/js/view-boot.js', '/js/..%2fserver.mjs', '/%2e%2e/server.mjs', '/constructor']) assert.equal((await get(p)).status, 404, p);
+  const js = await get('/js/live.js');
+  assert.equal(await js.text(), readFileSync(new URL('../js/live.js', import.meta.url), 'utf8'));
+  assert.equal(js.headers.get('content-encoding'), 'gzip');
+  assert.equal(js.headers.get('cache-control'), 'no-cache');
+  assert.equal((await get('/js/live.js', { 'If-None-Match': js.headers.get('etag') })).status, 304);
+  assert.match((await get('/')).headers.get('content-security-policy'), /script-src 'self' 'wasm-unsafe-eval' 'sha256-/);
+  assert.equal((await fetch(url + '/health')).status, 200);
+});

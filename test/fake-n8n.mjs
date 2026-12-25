@@ -1,12 +1,15 @@
 // Stands in for the n8n workflow carol_leader: same decision code, table in memory.
 import { createServer } from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 export function loadDecide(key) {
   const code = readFileSync(new URL('../n8n/carol-leader.js', import.meta.url), 'utf8').replace('__KEY_HASH__', createHash('sha256').update(key).digest('hex'));
   return new Function(code.split('// n8n part')[0] + '\nreturn { decide, sha256 };')();
 }
+
+/** A made-up key pair, only for tests. */
+export const KEYS = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
 
 const linkCode = readFileSync(new URL('../n8n/carol-link.js', import.meta.url), 'utf8');
 export const linkReply = new Function(linkCode.split('// n8n part')[0] + '\nreturn linkReply;')();
@@ -26,6 +29,7 @@ export function fakeN8n(key) {
     let body = {};
     try { body = JSON.parse(text); } catch { /* bad json */ }
     const d = decide({ owner, body, headers: req.headers, rows, now: n.now || Math.min(Date.now(), Date.parse('2026-12-27T00:00:00Z')), memory: n.memory });
+    if (d.op === 'sign') d.reply.pass = `${d.reply.given}.${sign('RSA-SHA256', Buffer.from(d.sign), KEYS.privateKey).toString('base64')}`; // the "Sign pass" step
     if (d.op === 'follow') { n.followed.push(d.url); d.reply = linkReply({ headers: { location: n.links[d.url] } }); }
     if (d.op === 'set') n.table.set(d.row.rid, d.row);
     if (d.op === 'del') n.table.delete(d.row.rid);

@@ -1,0 +1,32 @@
+name: carol-route
+services:
+  carol-route:
+    build:
+      context: .
+      args:
+        COMMIT: ${COMMIT:?put the full commit SHA in .env}
+    image: carol-route:${COMMIT}
+    container_name: carol-route
+    restart: unless-stopped
+    init: true
+    ports:
+      - "10.10.10.21:8091:8091"
+    environment:
+      # on: pages and live. off: only /live/, everything else is 404.
+      PAGES: "${PAGES:-on}"
+      # Sites whose pages may use /live/. github.io is the spare copy of the pages.
+      SITES: "https://carol.rfgce.org https://david-bratkov.github.io"
+      # David's server. Asked only whether it is up, with no key or data (see README).
+      HOME_URL: "https://n8n.bratkov.digital/webhook/carol-leader"
+    volumes:
+      - state:/state
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }
+volumes:
+  state:
