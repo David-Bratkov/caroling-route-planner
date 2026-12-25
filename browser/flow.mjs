@@ -25,6 +25,7 @@ const GROUPS = {
   plan: ['leader asks and is approved', 'adds houses', 'closes and comes back', 'reorders by dragging', 'map', 'Upload image', 'New sign-ups', 'several houses at once', 'Share and the caroling link'],
   one: ['ready with a list', 'Share and the caroling link', 'Next house then Undo', 'quick taps with the home server down', 'reload keeps the step', 'Finish then Undo'],
   gps: ['ready with a list', 'Share and the caroling link', 'arrival by GPS'],
+  go: ['ready with a list', 'an old group link'],
   steps: ['ready with a list', 'Share and the caroling link', 'a run of the version before, at each step'],
   run: ['ready with a list', 'Share and the caroling link', 'run: start', 'new version mid-run', 'church service down', 'home server down', 'quick taps on a slow signal', 'finish'],
   tabs: ['ready with a list', 'Share and the caroling link', 'tabs at every step', 'adds a house mid-run', 'carries on after Finish'],
@@ -454,6 +455,16 @@ await flow('a run of the version before, at each step, opened in this one', asyn
     await swap('OLD'); await p.evaluate(() => { location.hash = '#run'; }); await p.waitForSelector('#run-main:visible'); if (/^on the way|question/.test(step) && step !== 'on the way again' && step !== 'on the way') await next(p, false);
   }
   await finish(p); await swap('A'); await go(p, 'now'); assert.ok(await over(p)); await text(c, '#d-headline', 'done for tonight', 30000);
+}, () => p);
+await flow('an old group link (go.html)', async () => {
+  const url = await p.evaluate(async () => (await import('/js/go-page.js')).groupLinkUrl(JSON.parse(localStorage['carolroute.state.v1']).routes[0], location.origin + '/')); assert.match(url, /\/go\.html#r=/);
+  const { page: g } = await phone('group link'), from = said.length, bad = () => said.slice(from).filter((x) => /^group link.*(PAGE ERROR|Error:)/.test(x)); await g.goto(url); await text(g, '#run-main', '^Start'); assert.match(await g.textContent('#run'), /14 houses/); await fits(g, 'group link'); await shot(g, '34-go');
+  const step = async (sel) => { await sleep(1800); await g.tap(sel); await sleep(200); }, name = () => g.textContent('#run-name');
+  await step('#run-main'); if (/^Go to/.test(await g.textContent('#run-main'))) await g.tap('#run-main'); const one = await name(); assert.match(one, /Fake/);
+  if (ONE) { await step('#run-main'); const two = await name(); assert.notEqual(two, one); await step('#run-undo'); assert.equal(await name(), one); await step('#run-main'); await step('#run-here'); assert.match(await g.textContent('.run-label'), /Singing/); await g.reload(); await g.waitForSelector('#run-main:visible'); await sleep(500); assert.equal(await name(), two); assert.match(await g.textContent('.run-label'), /Singing/); await shot(g, '35-go-run');
+    for (let i = 0; i < 20 && !/Route complete/.test(await name()); i++) await step('#run-main'); assert.match(await name(), /Route complete/); }
+  assert.deepEqual(bad(), []); console.log('      opened, ran to the end, no page errors');
+  const { page: h } = await phone('group link'); await h.goto(url); await text(h, '#run-main', '^Start'); const old = await ver(h); await down(); await up('B'); const now = await live(); assert.notEqual(now, old); await renewed(h, now, 'group link, not started'); await text(h, '#run-main', '^Start'); assert.deepEqual(bad(), []);
 }, () => p);
 console.log('refused hosts', [...refused].join(' ') || 'none'); console.log('errors said by pages:'); for (const x of new Set(said)) console.log('  ', x);
 console.log(failed ? `${failed} FAILED` : 'ALL OK'); await b.close(); kids.forEach((k) => k.kill()); process.exit(failed ? 1 : 0);
