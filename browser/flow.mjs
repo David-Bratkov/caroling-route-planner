@@ -24,7 +24,7 @@ for (const k of ['A', 'B', 'C', 'D']) {
   mkdirSync(`${W}/${k}`); execSync(`node ${W}/src${k}/live/build.mjs ${W}/src${k} ${W}/${k}`); writeFileSync(`${W}/${k}/public-key.pem`, KEYS.publicKey);
 }
 const n = await fakeN8n('k').start(0), kids = [], signups = [], refused = new Set();
-let app = 0, pr = null;
+let app = 0, pr = null, jitter = false, writes = 0, dropped = 0;
 const up = async (k) => { app = await free(); pr = spawn('node', ['server.mjs'], { cwd: `${W}/${k}`, env: { PATH: process.env.PATH, PORT: String(app), PAGES: 'on', STATE_FILE: W + '/last.json', SITES: O.slice(0, -1), HOME_URL: n.url }, stdio: 'ignore' }); kids.push(pr); await until(`http://127.0.0.1:${app}/`); };
 const down = async () => { pr.kill(); await sleep(300); };
 await up('A');
@@ -38,7 +38,11 @@ const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 const pass = (q, r, port, path = q.url) => { const u = http.request({ port, host: '127.0.0.1', method: q.method, path, headers: { ...q.headers, 'x-forwarded-for': '5.5.5.5' } }, (a) => { r.writeHead(a.statusCode, a.headers); a.pipe(r); a.on('error', () => r.destroy()); }); u.on('error', () => { if (!r.headersSent) r.writeHead(502); r.end(); }); q.pipe(u); r.on('close', () => u.destroy()); };
 const web = https.createServer({ key: readFileSync(W + '/k.pem'), cert: readFileSync(W + '/c.pem') }, async (q, r) => {
   const u = new URL(q.url, 'https://' + q.headers.host), json = (o) => r.writeHead(200, { ...cors, 'content-type': 'application/json' }).end(JSON.stringify(o));
-  if (u.hostname === 'carol.rfgce.org') return pass(q, r, app);
+  if (u.hostname === 'carol.rfgce.org') {
+    // Slow phone signal: every third status takes longer than the ones after it. One the phone gave up on never arrives.
+    if (jitter && u.pathname === '/live/write') { writes++; let gone = false; r.on('close', () => { gone = true; }); await sleep(writes % 3 === 1 ? 1800 : 150); if (gone) { dropped++; return; } }
+    return pass(q, r, app);
+  }
   if (q.method === 'OPTIONS') return r.writeHead(204, cors).end();
   if (u.pathname === '/webhook/carol-signup') { let t = ''; for await (const c of q) t += c; signups.push(JSON.parse(t)); return json({ ok: true }); }
   if (u.hostname === 'n8n.bratkov.digital') return pass(q, r, new URL(n.url).port);
@@ -146,6 +150,16 @@ await flow('New sign-ups: Add, Not now, Add all, Times changed', async () => {
   n.signups.push(row(5, 131, 'Family One', '19:15', '20:45', 0)); await check(); await text(p, '#signup-box', 'Times changed'); await shot(p, '08c-times'); await card('Family One').getByText('Update', { exact: true }).tap(); await p.waitForFunction(() => /7:15 PM to 8:45 PM/.test(document.querySelector('#stop-list').textContent)); await fits(p, 'list with times');
   await sleep(3000); await p.reload(); await ready(); await sleep(1500); assert.equal((await houses(p)).length, before + 4); assert.ok(await p.isHidden('#signup-box'), 'nothing left to decide after a reload');
 }, () => p);
+await flow('several houses at once, page closed halfway', async () => {
+  const more = [151, 153, 155, 157], had = await houses(p), stored = () => p.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.length);
+  const g = await b.newPage({ viewport: { width: 390, height: 500 }, deviceScaleFactor: 3 });
+  await g.setContent('<body style="font:17px sans-serif;background:#fff;margin:12px">' + more.map((k) => `<div style="background:#e5e5ea;border-radius:18px;padding:10px 14px;margin:0 10px 10px 0">${k} Fake Street, Portland, OR 97267</div>`).join('')); await g.screenshot({ path: W + '/more.png' }); await g.close();
+  const upload = async () => { await p.setInputFiles('#image-file', W + '/more.png'); await text(p, '#found-h', 'Found|No addr|Could not', 90000); assert.match(await p.textContent('#found-h'), /Found 4/); await p.tap('#found-add'); };
+  await upload(); await p.waitForFunction((k) => JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.length >= k, had.length + 1, { polling: 20 }); const kept = await stored(); await p.close();
+  p = await L.ctx.newPage(); await p.goto(O); await ready(); const back = (await houses(p)).length; console.log('      closed with', kept - had.length, 'of 4 kept, back with', back - had.length); assert.ok(back >= kept);
+  await upload(); await p.waitForFunction((k) => document.querySelectorAll('#stop-list li.stop').length >= k, had.length + 4); await sleep(1500); const all = await houses(p); assert.equal(all.length, had.length + 4); assert.equal(new Set(all).size, all.length, 'a house twice');
+  if (await p.isVisible('#found-dlg')) await p.keyboard.press('Escape'); await text(p, '#save-status', '^Saved$');
+}, () => p);
 await flow('Share and the caroling link', async () => {
   await p.reload(); await p.waitForSelector('#share-btn:visible'); await p.tap('#share-btn'); await p.waitForSelector('#share-qr svg'); await shot(p, '09-share'); await fits(p, 'share');
   code = await p.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].channelId); assert.ok((await p.evaluate(() => document.querySelector('#share-dlg').innerHTML + [...document.querySelectorAll('#share-dlg input')].map((x) => x.value))).includes('2026#' + code)); await p.tap('#share-dlg [data-close]');
@@ -165,6 +179,19 @@ await flow('run: start, arrive, next house', async () => {
 await flow('new version mid-run', async () => { const at = await p.textContent('#run-name'); await down(); await up('B'); await p.reload(); await p.waitForSelector('#run-main:visible'); assert.equal(await p.evaluate(() => window.__ver), 'B'); assert.equal(await p.textContent('#run-name'), at); await p.close(); p = await L.ctx.newPage(); await p.goto(O); await p.waitForSelector('#run-main:visible'); assert.equal(await p.textContent('#run-name'), at); await p.tap('#run-main'); await label('singing'); }, () => p);
 await flow('church service down and back', async () => { await down(); await sleep(800); const t = Date.now(); await p.tap('#run-main'); await p.tap('#run-main'); await label('on the way'); console.log('      by the backup after', Date.now() - t, 'ms'); await up('B'); await p.reload(); await p.waitForSelector('#run-main:visible'); await sleep(9000); await p.tap('#run-main'); await label('singing'); await c.reload(); await label('singing'); }, () => p);
 await flow('home server down', async () => { n.down = true; try { await p.reload(); await p.waitForSelector('#run-main:visible'); await p.tap('#run-main'); await p.tap('#run-main'); await label('on the way'); } finally { n.down = false; } }, () => p);
+await flow('quick taps on a slow signal', async () => {
+  const same = async (what) => { // the caroler's page ends on what the leader's phone says, stays there, and so does a page opened later
+    const name = await p.textContent('#run-name'), w = /Heading/.test(await p.textContent('.run-label')) ? 'on the way' : 'singing', ok = () => c.waitForFunction(([x, y]) => !document.querySelector('#d-now').hidden && document.querySelector('#d-now-label').textContent.includes(x) && document.querySelector('#d-now-name').textContent === y, [w, name], { timeout: 30000 });
+    const t = Date.now(); await ok(); const ms = Date.now() - t; await sleep(5000); assert.equal(await c.textContent('#d-now-name'), name); assert.ok((await c.textContent('#d-now-label')).includes(w)); await c.reload(); await ok(); await sleep(1500); assert.equal(await c.textContent('#d-now-name'), name); console.log('      ' + what + ': carolers end on', w, name, 'after', ms, 'ms');
+  };
+  jitter = true; writes = dropped = 0;
+  try {
+    // Taps close together give up before sending; taps a little apart give up halfway. Both must end on the newest.
+    for (const [taps, gap, slow, what] of [[6, 40, 250, 'two houses in one go'], [4, 450, 20, 'half a second between taps'], [2, 450, 20, 'done here, next house']]) { n.delay = slow; for (let i = 0; i < taps; i++) { await p.tap('#run-main'); await sleep(gap); } await same(what); }
+    assert.ok(dropped > 0, 'no send was given up halfway: this did not test the race');
+    console.log('      statuses sent', writes, 'given up for a newer one', dropped);
+  } finally { jitter = false; n.delay = 0; }
+}, () => p);
 // Open pages find a new version by themselves: up to about a minute and a half, once, and never over someone's work.
 const ver = (x) => x.evaluate(() => document.querySelector('meta[name="carol-version"]').content), counts = new Map();
 const count = (x) => { const again = counts.has(x); counts.set(x, 0); if (!again) x.on('load', () => counts.set(x, counts.get(x) + 1)); };
@@ -186,7 +213,10 @@ await flow('hot reload mid-run', async () => {
   assert.deepEqual([await f2.inputValue('#su-address'), await f2.inputValue('#su-from')], ['104 Fa', '17:15']); assert.equal(await ver(p), old); assert.equal(await p.textContent('#run-name'), at);
   await p.tap('#run-main'); await label('singing');
 }, () => p);
-await flow('finish', async () => { for (let i = 0; i < 40 && !/Back to plan/.test(await p.textContent('#run-main')); i++) { await p.tap('#run-main'); await sleep(500); } await text(c, '#d-headline', 'done for tonight', 30000); await shot(c, '15-done'); await shot(p, '16-finished'); }, () => p);
+await flow('finish, tapped quickly', async () => {
+  jitter = true; n.delay = 250;
+  try { for (let i = 0; i < 60 && !/Back to plan/.test(await p.textContent('#run-main')); i++) { await p.tap('#run-main'); await sleep(40); } await text(c, '#d-headline', 'done for tonight', 30000); await sleep(6000); } finally { jitter = false; n.delay = 0; }
+  await text(c, '#d-headline', 'done for tonight', 500); await c.reload(); await text(c, '#d-headline', 'done for tonight'); await shot(c, '15-done'); await shot(p, '16-finished'); }, () => p);
 await flow('hot reload on the finished list', async () => {
   await p.tap('#run-main'); await p.waitForSelector('#stop-list li.stop:visible'); const was = await houses(p);
   const t2 = await L.ctx.newPage(); await t2.goto(O); await t2.waitForSelector('#stop-list li.stop:visible'); await t2.fill('#stop-address', '150 Fa');
