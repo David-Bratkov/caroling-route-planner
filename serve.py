@@ -64,7 +64,67 @@ def search_people(q, limit=6):
     return [{"name": h["name"], "people": ", ".join(h["adults"][:4]), "address": h["address"]} for _, _, h in hits[:limit]]
 
 
+KEY_FILES = [Path.home() / ".config/job-hub/env", Path.home() / "projects/job-hub/.env"]
+PARSE_PROMPT = """You pull caroling stops out of messy pasted text (text threads, notes, OCR of screenshots).
+Return JSON: {"houses":[{"address":"...","name":"...","earliest":"HH:MM","latest":"HH:MM","note":"..."}]}
+Rules: one entry per distinct street address. "address" = a complete US street address on one line
+(house number, street with direction and suffix, city, state, ZIP when known); fix obvious OCR or typing
+errors and abbreviations, but never invent a house number or street. If city/state are missing assume the
+Portland, Oregon metro area only when the street clearly fits it, otherwise leave them off.
+Include Google/Apple Maps links as their own entries with the URL as "address".
+"name" = the family or person name tied to that address if the text says it, else "".
+Times are Pacific, 24h: "after 7" -> earliest "19:00"; "before 8:30pm"/"by 8:30" -> latest "20:30";
+bare hours 1-11 mean pm. Omit unknown fields. "note" = a few words of any other instruction (gate code,
+parking), else omit. No phone numbers, no emails. If there are no addresses return {"houses":[]}."""
+
+
+def deepseek_key():
+    for f in KEY_FILES:
+        try:
+            for line in f.read_text().splitlines():
+                if line.startswith("DEEPSEEK_API_KEY="):
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
+        except OSError:
+            continue
+    return ""
+
+
+def ai_parse(text):
+    key = deepseek_key()
+    if not key:
+        raise RuntimeError("no DeepSeek key on this server")
+    body = json.dumps({
+        "model": "deepseek-chat",
+        "temperature": 0,
+        "response_format": {"type": "json_object"},
+        "messages": [{"role": "system", "content": PARSE_PROMPT}, {"role": "user", "content": text[:8000]}],
+    }).encode()
+    req = urllib.request.Request("https://api.deepseek.com/chat/completions", data=body, method="POST",
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=45) as r:
+        data = json.load(r)
+    out = json.loads(data["choices"][0]["message"]["content"]).get("houses", [])
+    clean = []
+    for h in out if isinstance(out, list) else []:
+        if not isinstance(h, dict) or not str(h.get("address", "")).strip():
+            continue
+        clean.append({k: str(h[k])[:200] for k in ("address", "name", "earliest", "latest", "note") if h.get(k)})
+    return clean[:60]
+
+
 class Handler(SimpleHTTPRequestHandler):
+    def do_POST(self):
+        if urllib.parse.urlsplit(self.path).path != "/api/parse":
+            return self._json(404, {"error": "not found"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 20000:
+                return self._json(400, {"error": "text too long or empty"})
+            text = json.loads(self.rfile.read(n)).get("text", "")
+            self._json(200, {"houses": ai_parse(str(text))})
+        except Exception as e:  # noqa: BLE001
+            self._json(502, {"error": str(e)[:200]})
+
     def do_GET(self):
         parts = urllib.parse.urlsplit(self.path)
         if parts.path == "/api/people":

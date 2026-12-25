@@ -1167,6 +1167,15 @@ function wire() {
 
   on('#open-more', 'click', () => openDialog($('#more')));
   on('#open-paste', 'click', () => openDialog($('#paste-dlg')));
+  // Pasting a whole message (several lines, or text with more than one address) into the
+  // address box opens the message reader with that text, so no separators are needed.
+  on('#stop-address', 'paste', (e) => {
+    const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+    if (!/\n/.test(text.trim()) && text.length < 120) return;
+    e.preventDefault();
+    openDialog($('#paste-dlg'));
+    document.dispatchEvent(new CustomEvent('carol:paste-text', { detail: text }));
+  });
   $$('dialog.sheet').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
   $$('[data-close]').forEach((b) => b.addEventListener('click', () => { const d = b.closest('dialog'); if (d) d.close(); }));
   on('#more', 'click', (e) => { if (e.target.closest('a[href^="#"], [data-then-close]')) $('#more').close(); });

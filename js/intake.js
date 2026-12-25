@@ -102,7 +102,31 @@ function init() {
     addBtn.textContent = n ? `Add ${n} selected` : 'Add selected';
   }
 
-  function runExtract() {
+  // Self-hosted demo: the server asks DeepSeek to read the text (better with messy chat).
+  // On github.io there is no server, so only the built-in parser runs.
+  const aiUrl = /github\.io$/.test(location.hostname) ? null : new URL('../api/parse', import.meta.url);
+  let aiSeq = 0;
+  async function runAI() {
+    const text = paste.value.trim();
+    if (!aiUrl || text.length < 8) return;
+    const seq = ++aiSeq;
+    status.textContent = (status.textContent ? status.textContent + ' ' : '') + 'Double-checking with AI…';
+    try {
+      const r = await fetch(aiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      if (!r.ok || seq !== aiSeq) { if (seq === aiSeq) runExtract(true); return; }
+      const houses = (await r.json()).houses || [];
+      if (!houses.length) { runExtract(true); return; }
+      items = houses.map((x) => {
+        const time = (x.earliest || x.latest) ? { ...(x.earliest ? { earliest: x.earliest } : {}), ...(x.latest ? { latest: x.latest } : {}) } : null;
+        const kind = /^https?:\/\//.test(x.address) ? 'link' : 'address';
+        return { text: x.address, orig: x.address, kind, time, note: x.note || '', name: x.name || '', checked: true };
+      });
+      render();
+      status.textContent = `Found ${items.length} address${items.length > 1 ? 'es' : ''} (checked by AI). Untick or fix any, then add.`;
+    } catch { if (seq === aiSeq) runExtract(true); }
+  }
+
+  function runExtract(skipAI = false) {
     const found = extractAddresses(paste.value);
     // Keep edits and unticks for items still present.
     const old = new Map(items.map((x) => [x.orig, x]));
@@ -111,11 +135,14 @@ function init() {
     status.textContent = paste.value.trim()
       ? (items.length ? `Found ${items.length} address${items.length > 1 ? 'es' : ''}. Untick or fix any, then add.` : 'No addresses found. You can type them straight into the box below.')
       : '';
+    if (!skipAI) { clearTimeout(aiTimer); aiTimer = setTimeout(runAI, 900); }
   }
 
-  let t = null;
+  let t = null, aiTimer = null;
   paste.addEventListener('input', () => { clearTimeout(t); t = setTimeout(runExtract, 350); });
-  findBtn.addEventListener('click', runExtract);
+  findBtn.addEventListener('click', () => runExtract());
+  // Let the app hand pasted text over (a paste into the main address box with several lines).
+  document.addEventListener('carol:paste-text', (e) => { paste.value = e.detail || ''; runExtract(); });
 
   // ---------------------------------------------------------------- images
   let busy = false;
@@ -163,7 +190,7 @@ function init() {
     const chosen = items.filter((x) => x.checked && x.text.trim());
     if (!chosen.length) return;
     if (bulkGo.disabled) { status.textContent = 'A lookup is already running. Try again when it finishes.'; return; }
-    const lines = chosen.map((x) => x.text.replace(/[|\n]/g, ' ').trim());
+    const lines = chosen.map((x) => { const a = x.text.replace(/[|\n]/g, ' ').trim(); const n = (x.name || '').replace(/[|\n]/g, ' ').trim(); return n ? `${a} | ${n}` : a; });
     const prior = bulkText.value.split('\n').map((l) => l.trim()).filter(Boolean);
     const stopList = document.getElementById('stop-list');
     const idsBefore = new Set(stopIds(stopList));
