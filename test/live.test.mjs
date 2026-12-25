@@ -32,22 +32,23 @@ test('ids are url-safe, right length, and unique', () => {
 
 // ---------------------------------------------------------- buildStatus
 
-test('buildStatus publishes current and next with addresses, nothing else', () => {
+test('buildStatus publishes only the current house name and address; next is token and ETA only', () => {
   const s = buildStatus({ routeName: 'Elm loop', stops, currentIndex: 1, state: 'at-stop', etaNextMs: 300000, sinceMs: NOW - 60000, now: NOW, secret: 'x' });
   assert.deepEqual(Object.keys(s).sort(), ['away', 'current', 'next', 'routeName', 'state', 'updatedAt', 'v']);
   assert.deepEqual(Object.keys(s.current).sort(), ['address', 'eta', 'label', 'lat', 'lng', 'since', 'token']);
-  assert.deepEqual(Object.keys(s.next).sort(), ['address', 'eta', 'label', 'lat', 'lng', 'token']);
+  assert.deepEqual(Object.keys(s.next).sort(), ['eta', 'token']);
   assert.equal(s.v, 1);
   assert.equal(s.updatedAt, NOW);
   assert.deepEqual(s.current, { token: 'tokBBBBBBB', label: 'The Lees', address: '2 Elm St', lat: 3, lng: 4, eta: null, since: NOW - 60000 });
-  assert.deepEqual(s.next, { token: 'tokCCCCCCC', label: 'Garcia family', address: '3 Elm St', lat: 5, lng: 6, eta: NOW + 300000 });
+  assert.deepEqual(s.next, { token: 'tokCCCCCCC', eta: NOW + 300000 });
   // Only the current and next houses appear: no other address, name or coordinate.
   const json = JSON.stringify(s);
-  assert.equal(json.match(/Elm St/g).length, 2);
+  assert.equal(json.match(/Elm St/g).length, 1);
+  assert.ok(!json.includes('Garcia') && !json.includes('3 Elm St'), 'next house name/address not published');
   for (const bad of ['1 Elm St', '4 Elm St', 'The Smiths', 'Grandma', 'secret']) assert.ok(!json.includes(bad), bad);
   assert.ok(!/"(stops|list|route|addresses)"/.test(json), 'no stop list');
   const nums = [...json.matchAll(/"(lat|lng)":(-?[\d.]+)/g)].map((m) => Number(m[2]));
-  assert.deepEqual(nums, [3, 4, 5, 6]);
+  assert.deepEqual(nums, [3, 4]);
   // away stays a plain token -> count map (no addresses or labels in it)
   assert.deepEqual(s.away, { tokBBBBBBB: 0, tokCCCCCCC: 1, tokDDDDDDD: 2 });
 });
@@ -56,17 +57,17 @@ test('buildStatus: traveling has no since, last stop has no next, finished and n
   const tr = buildStatus({ routeName: 'r', stops, currentIndex: 0, state: 'traveling', etaNextMs: 60000, sinceMs: NOW, now: NOW });
   assert.equal(tr.current.since, null);
   assert.equal(tr.current.address, '1 Elm St');
-  assert.equal(tr.next.address, '2 Elm St');
+  assert.equal(tr.next.address, undefined);
+  assert.ok(!JSON.stringify(tr).includes('2 Elm St'));
   assert.ok(!JSON.stringify(tr).includes('3 Elm St') && !JSON.stringify(tr).includes('4 Elm St'));
   const last = buildStatus({ routeName: 'r', stops, currentIndex: 3, state: 'at-stop', now: NOW });
   assert.equal(last.next, null);
   assert.equal(JSON.stringify(last).match(/Elm St/g).length, 1);
   const fin = JSON.stringify(buildStatus({ routeName: 'r', stops, currentIndex: 2, state: 'finished', now: NOW }));
   assert.ok(!fin.includes('Elm St') && !fin.includes('"lat"'));
-  // before the start only the first house (next) is shown
+  // before the start no address is shown at all
   const ns = JSON.stringify(buildStatus({ routeName: 'r', stops, currentIndex: 2, state: 'not-started', now: NOW }));
-  assert.equal(ns.match(/Elm St/g).length, 1);
-  assert.ok(ns.includes('1 Elm St'));
+  assert.ok(!ns.includes('Elm St'));
   const noAddr = buildStatus({ routeName: 'r', stops: [{ token: 't1', publicLabel: 'A' }], currentIndex: 0, state: 'at-stop', now: NOW });
   assert.equal(noAddr.current.address, '');
   assert.equal(noAddr.current.lat, null);
@@ -87,7 +88,7 @@ test('away math for every state', () => {
   assert.deepEqual(tr.away, { tokBBBBBBB: 0, tokCCCCCCC: 1, tokDDDDDDD: 2 });
   assert.equal(tr.state, 'traveling');
   assert.deepEqual(tr.current, { token: 'tokBBBBBBB', label: 'The Lees', address: '2 Elm St', lat: 3, lng: 4, eta: NOW + 60000, since: null });
-  assert.deepEqual(tr.next, { token: 'tokCCCCCCC', label: 'Garcia family', address: '3 Elm St', lat: 5, lng: 6, eta: null });
+  assert.deepEqual(tr.next, { token: 'tokCCCCCCC', eta: null });
   const at2 = buildStatus({ routeName: 'r', stops, currentIndex: 1, state: 'at-stop', etaNextMs: 60000, now: NOW });
   assert.equal(at2.current.eta, null);
   assert.equal(at2.next.eta, NOW + 60000);
@@ -416,15 +417,16 @@ test('household views for every case', () => {
   }
 });
 
-test('public view shows only current and next, with addresses', () => {
+test('public view shows only the current house, with its address', () => {
   const at = buildStatus({ routeName: 'r', stops, currentIndex: 1, state: 'at-stop', etaNextMs: 120000, now: NOW });
   const v = viewForPublic(at, { now: NOW });
   assert.equal(v.current, 'The Lees');
-  assert.equal(v.next, 'Garcia family');
-  assert.equal(v.nextEtaMinutes, 2);
+  assert.equal(v.next, null);
+  assert.equal(v.nextEtaMinutes, null);
   assert.equal(v.headline, 'Singing for The Lees');
   assert.equal(v.currentAddress, '2 Elm St');
-  assert.equal(v.nextAddress, '3 Elm St');
+  assert.equal(v.nextAddress, '');
+  assert.ok(!JSON.stringify(v).includes('Garcia'), 'next house not shown');
   assert.ok(!JSON.stringify(v).includes('1 Elm St') && !JSON.stringify(v).includes('4 Elm St'), 'other addresses not shown');
   assert.ok(!JSON.stringify(v).includes('tok'), 'no tokens on the public screen');
   assert.ok(!JSON.stringify(v).includes('Grandma'), 'later stops not shown');
@@ -433,7 +435,7 @@ test('public view shows only current and next, with addresses', () => {
   assert.equal(tr.headline, 'On the way to The Lees');
   assert.equal(tr.current, 'The Lees');
   assert.equal(tr.currentEtaMinutes, 3);
-  assert.equal(tr.next, 'Garcia family');
+  assert.equal(tr.next, null);
   assert.equal(viewForPublic(null).current, null);
   assert.equal(viewForPublic(buildStatus({ routeName: 'r', stops, state: 'finished', now: NOW })).headline, 'Caroling is done for tonight');
 });

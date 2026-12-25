@@ -45,7 +45,7 @@ function render() {
   }
 
   const cur = s && s.state !== 'finished' ? s.current : null;
-  const nxt = s && s.state !== 'finished' ? s.next : null;
+  const nxt = null; // owner: show only the current house, never the next one
   $('display').dataset.tone = !s ? 'waiting' : s.state === 'at-stop' ? 'here' : s.state === 'traveling' ? 'coming' : s.state === 'finished' ? 'done' : 'idle';
 
   // Now

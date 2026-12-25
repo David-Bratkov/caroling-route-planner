@@ -9,6 +9,7 @@ import { autocomplete, pickGooglePlace, geocode, loadGoogle, getMatrix, getRoute
 import { newChannelId, newStopToken } from './live.js';
 import * as store from './store.js';
 import './intake.js';
+import './signups.js';
 import { SAMPLE_ROUTE } from './sample.js';
 import { groupLinkUrl } from './go-page.js';
 import { mountRun, runActive, loadProgress } from './run.js';

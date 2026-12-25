@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Carolers at your home</title>
+  <meta name="description" content="Tell the carolers where you live and when to come.">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#12352b">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/signup.css">
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem("carol-theme")==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
+  <script type="module" src="js/theme.js"></script>
+  <script type="module" src="js/signup.js"></script>
+</head>
+<body data-page="signup">
+  <header class="site-header">
+    <span class="brand">
+      <img class="brand-mark" src="icons/icon.svg" alt="" width="32" height="32">
+      <span class="brand-name">Carol Route</span>
+    </span>
+    <button type="button" class="lang-link" id="lang" lang="ru">Русский</button>
+  </header>
+
+  <main id="main" class="su">
+    <form id="su-form" novalidate>
+      <h1 class="su-title" data-t="title">Carolers at your home</h1>
+
+      <div class="field su-field ac">
+        <label for="su-address" data-t="address">Your address</label>
+        <input id="su-address" name="address" type="text" class="su-input" required maxlength="200"
+          autocomplete="off" autocapitalize="words" enterkeyhint="next" data-ph="addressPh" placeholder="Start typing your street"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="su-address-list">
+        <ul class="ac-list" id="su-address-list" role="listbox" hidden></ul>
+      </div>
+
+      <div class="su-times">
+        <div class="field su-field">
+          <label for="su-from" data-t="from">Home from</label>
+          <select id="su-from" name="ready_from" class="su-input"></select>
+        </div>
+        <div class="field su-field">
+          <label for="su-to" data-t="to">Please come before</label>
+          <select id="su-to" name="no_after" class="su-input"></select>
+        </div>
+      </div>
+
+      <div class="field su-field">
+        <label for="su-name"><span data-t="name">Name</span> <span class="opt" data-t="optional">(optional)</span></label>
+        <input id="su-name" name="household" type="text" class="su-input" maxlength="80" autocomplete="family-name"
+          autocapitalize="words" enterkeyhint="send" data-ph="namePh" placeholder="The Petrov family">
+      </div>
+
+      <div class="su-hp" aria-hidden="true">
+        <label for="su-website">Website</label>
+        <input id="su-website" name="website" type="text" tabindex="-1" autocomplete="off">
+      </div>
+
+      <p class="form-error" id="su-error" role="alert"></p>
+      <button type="submit" class="btn btn-primary btn-huge su-send" id="su-send" data-t="send">Send</button>
+    </form>
+
+    <section id="su-thanks" class="su-thanks" hidden tabindex="-1" aria-live="polite">
+      <div class="su-star" aria-hidden="true">&#10022;</div>
+      <h1 class="su-title" data-t="thanks">Thank you! We'll see you soon.</h1>
+      <button type="button" class="linklike su-again" id="su-again" data-t="again">Send another</button>
+    </section>
+  </main>
+</body>
+</html>

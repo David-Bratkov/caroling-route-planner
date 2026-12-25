@@ -6,7 +6,7 @@
 // is, keyed by an opaque per-house token) as a RETAINED MQTT message on
 // `carolroute/v1/<channelId>`, over secure WebSocket to a public broker.
 // Retained means a live page that opens later gets the latest status
-// immediately. Only the current and next house carry an address; the rest of
+// immediately. Only the current house carries a name and address; the rest of
 // the route (other addresses, names, coordinates) is never published.
 //
 // Transport: mqtt.js v5, lazily imported from a CDN as an ES module. (ntfy.sh
@@ -67,7 +67,7 @@ function cleanText(s, max) {
  * etaNextMs is a duration (ms from now) until the next arrival: arrival at
  * current while traveling (current.eta), arrival at next while at a stop
  * (next.eta). Both become absolute epoch ms so stale messages stay correct.
- * Each stop may carry address, lat, lng; only current and next publish them.
+ * Each stop may carry address, lat, lng; only the current stop publishes them.
  * sinceMs (epoch ms) is when they reached current; published as current.since
  * while at a stop.
  */
@@ -100,8 +100,8 @@ export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNex
     }
     for (let i = ci + 1; i < list.length; i++) away[String(list[i].token)] = i - ci;
     if (ci + 1 < list.length) {
-      const n = pick(list[ci + 1]);
-      next = { ...n, eta: state === 'traveling' ? null : eta };
+      // Only the next house's token and ETA go out (for "You are next!"); never its name or address.
+      next = { token: String(list[ci + 1].token), eta: state === 'traveling' ? null : eta };
     }
   }
   return {
@@ -450,7 +450,7 @@ export function viewForHousehold(status, token, { now = Date.now() } = {}) {
   return { headline: 'Already visited, thank you', detail: 'We hope you enjoyed the carols!', tone: 'visited' };
 }
 
-/** The shared live page: current and next house (label and address) only. */
+/** The shared live page: the current house (label and address) only. Owner: never show the next one. */
 export function viewForPublic(status, { now = Date.now() } = {}) {
   if (!status) return { headline: 'Waiting for the carolers', current: null, next: null, currentAddress: '', nextAddress: '', currentEtaMinutes: null, nextEtaMinutes: null, state: null };
   const headline = {
@@ -462,11 +462,11 @@ export function viewForPublic(status, { now = Date.now() } = {}) {
   return {
     headline,
     current: status.current ? status.current.label : null,
-    next: status.next ? status.next.label : null,
+    next: null,
     currentAddress: (status.current && status.current.address) || '',
-    nextAddress: (status.next && status.next.address) || '',
+    nextAddress: '',
     currentEtaMinutes: status.current ? etaMinutes(status.current.eta, now) : null,
-    nextEtaMinutes: status.next ? etaMinutes(status.next.eta, now) : null,
+    nextEtaMinutes: null,
     state: status.state,
   };
 }

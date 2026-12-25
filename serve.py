@@ -4,6 +4,7 @@
 Static files from this folder, plus one helper the static site can't do itself:
 GET /api/resolve?u=<maps short link> follows the redirect of a Google Maps share
 link (maps.app.goo.gl / goo.gl only) and returns {"url": final}.
+GET /api/signups returns the church sign-up form rows from n8n (key in data/signups-key.txt).
 """
 import json, sys, urllib.parse, urllib.request
 from functools import partial
@@ -112,6 +113,21 @@ def ai_parse(text):
     return clean[:60]
 
 
+SIGNUPS_URL = "https://n8n.bratkov.digital/webhook/carol-signups"
+SIGNUPS_KEY = ROOT / "data" / "signups-key.txt"
+
+
+def fetch_signups():
+    """Rows from the n8n carol_signups table (sign-up form). Key read fresh each request."""
+    key = SIGNUPS_KEY.read_text().strip()
+    req = urllib.request.Request(SIGNUPS_URL, headers={"x-carol-key": key, "User-Agent": "carol-route/1.0"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = json.load(r)
+    rows = data.get("rows", []) if isinstance(data, dict) else []
+    keep = ("id", "household", "address", "lat", "lng", "ready_from", "no_after", "created")
+    return [{k: row.get(k) for k in keep} for row in rows if isinstance(row, dict)]
+
+
 class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if urllib.parse.urlsplit(self.path).path != "/api/parse":
@@ -127,6 +143,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parts = urllib.parse.urlsplit(self.path)
+        if parts.path == "/api/signups":
+            try:
+                return self._json(200, {"rows": fetch_signups()})
+            except Exception:  # noqa: BLE001
+                return self._json(502, {"error": "could not load sign-ups"})
         if parts.path == "/api/people":
             q = urllib.parse.parse_qs(parts.query).get("q", [""])[0][:80]
             return self._json(200, {"results": search_people(q)})

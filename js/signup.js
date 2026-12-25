@@ -1,0 +1,233 @@
+// Sign-up form for families who want the carolers to visit (signup.html).
+// Four things only: address (autofill), home-from time, please-come-before time, optional name.
+// Sends JSON to the n8n webhook, which validates it and stores a row in the carol_signups data table.
+import { autocomplete, geocode } from './geo.js';
+
+const ENDPOINT = 'https://n8n.bratkov.digital/webhook/carol-signup';
+const BIAS = { lat: 45.52, lng: -122.68 }; // Portland area
+const LANG_KEY = 'carol-lang';
+
+const T = {
+  en: {
+    title: 'Carolers at your home',
+    address: 'Your address',
+    addressPh: 'Start typing your street',
+    from: 'Home from',
+    to: 'Please come before',
+    name: 'Name',
+    optional: '(optional)',
+    namePh: 'The Petrov family',
+    send: 'Send',
+    sending: 'Sending...',
+    thanks: "Thank you! We'll see you soon.",
+    again: 'Send another',
+    errAddress: 'Please write your address.',
+    errTime: 'The second time should be later than the first.',
+    errSend: 'Could not send. Check your internet and try again.',
+    lang: 'Русский',
+    docTitle: 'Carolers at your home',
+  },
+  ru: {
+    title: 'Колядки у вашего дома',
+    address: 'Ваш адрес',
+    addressPh: 'Начните вводить улицу',
+    from: 'Мы дома с',
+    to: 'Приходите до',
+    name: 'Фамилия',
+    optional: '(необязательно)',
+    namePh: 'Семья Петровых',
+    send: 'Отправить',
+    sending: 'Отправляем...',
+    thanks: 'Спасибо! До скорой встречи.',
+    again: 'Отправить ещё',
+    errAddress: 'Пожалуйста, напишите ваш адрес.',
+    errTime: 'Второе время должно быть позже первого.',
+    errSend: 'Не удалось отправить. Проверьте интернет и попробуйте ещё раз.',
+    lang: 'English',
+    docTitle: 'Колядки у вашего дома',
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+const form = $('su-form');
+const addr = $('su-address');
+const list = $('su-address-list');
+const from = $('su-from');
+const to = $('su-to');
+const nameIn = $('su-name');
+const hp = $('su-website');
+const err = $('su-error');
+const send = $('su-send');
+const thanks = $('su-thanks');
+
+let lang = pickLang();
+let picked = null; // {label, lat, lng} from the suggestion list
+let busy = false;
+
+function pickLang() {
+  const q = new URLSearchParams(location.search).get('lang');
+  if (q === 'ru' || q === 'en') return q;
+  try { const s = localStorage.getItem(LANG_KEY); if (s === 'ru' || s === 'en') return s; } catch { /* ignore */ }
+  return /^ru\b/i.test(navigator.language || '') ? 'ru' : 'en';
+}
+
+// ---------------------------------------------------------------- times
+// Every half hour from 2:00 PM to 11:00 PM. English shows 12-hour, Russian 24-hour.
+const SLOTS = [];
+for (let m = 14 * 60; m <= 23 * 60; m += 30) SLOTS.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+const show = (hhmm) => {
+  if (lang === 'ru') return hhmm;
+  const [h, mm] = hhmm.split(':').map(Number);
+  return `${((h + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
+function fillTimes() {
+  for (const [sel, def] of [[from, '18:00'], [to, '21:00']]) {
+    const cur = sel.value || def;
+    sel.innerHTML = '';
+    for (const s of SLOTS) sel.append(new Option(show(s), s, false, s === cur));
+  }
+}
+
+// ---------------------------------------------------------------- language
+function applyLang() {
+  const t = T[lang];
+  document.documentElement.lang = lang;
+  document.title = t.docTitle;
+  for (const n of document.querySelectorAll('[data-t]')) n.textContent = t[n.dataset.t];
+  for (const n of document.querySelectorAll('[data-ph]')) n.placeholder = t[n.dataset.ph];
+  const b = $('lang');
+  b.textContent = t.lang;
+  b.lang = lang === 'en' ? 'ru' : 'en';
+  if (busy) send.textContent = t.sending;
+  if (err.dataset.key) err.textContent = t[err.dataset.key];
+  fillTimes();
+}
+$('lang').addEventListener('click', () => {
+  lang = lang === 'en' ? 'ru' : 'en';
+  try { localStorage.setItem(LANG_KEY, lang); } catch { /* ignore */ }
+  applyLang();
+});
+
+function showError(key) {
+  err.dataset.key = key || '';
+  err.textContent = key ? T[lang][key] : '';
+}
+
+// ---------------------------------------------------------------- address autofill
+let acTimer = null, acCtl = null, results = [], active = -1;
+function closeList() { list.hidden = true; list.innerHTML = ''; addr.setAttribute('aria-expanded', 'false'); addr.removeAttribute('aria-activedescendant'); active = -1; }
+function renderList() {
+  list.innerHTML = '';
+  results.forEach((r, i) => {
+    const li = document.createElement('li');
+    li.id = `su-opt-${i}`;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', String(i === active));
+    li.textContent = r.label;
+    li.addEventListener('pointerdown', (e) => { e.preventDefault(); choose(i); });
+    list.append(li);
+  });
+  list.hidden = !results.length;
+  addr.setAttribute('aria-expanded', String(!!results.length));
+  if (active >= 0) addr.setAttribute('aria-activedescendant', `su-opt-${active}`); else addr.removeAttribute('aria-activedescendant');
+}
+function choose(i) {
+  const r = results[i];
+  if (!r) return;
+  // Photon often knows the street but not the house number: keep the number they typed.
+  const num = addr.value.match(/^\s*(\d+[A-Za-z]?)\s/);
+  if (num && !/^\d/.test(r.label)) {
+    addr.value = `${num[1]} ${r.label}`;
+    picked = null; // geocode the full text on send
+  } else {
+    picked = { label: r.label, lat: r.lat, lng: r.lng };
+    addr.value = r.label;
+  }
+  closeList();
+  showError('');
+}
+addr.addEventListener('input', () => {
+  picked = null;
+  clearTimeout(acTimer);
+  const q = addr.value.trim();
+  if (q.length < 3) { closeList(); return; }
+  acTimer = setTimeout(async () => {
+    acCtl?.abort();
+    acCtl = new AbortController();
+    try {
+      results = (await autocomplete(q, { bias: BIAS, signal: acCtl.signal, limit: 5 })).filter((r) => r && r.label);
+      active = -1;
+      if (addr.value.trim() === q && document.activeElement === addr) renderList();
+    } catch { /* offline or aborted: typed text still works */ }
+  }, 250);
+});
+addr.addEventListener('keydown', (e) => {
+  if (list.hidden) return;
+  if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(results.length - 1, active + 1); renderList(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(-1, active - 1); renderList(); }
+  else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); choose(active); }
+  else if (e.key === 'Escape') closeList();
+});
+addr.addEventListener('blur', () => setTimeout(closeList, 150));
+
+// ---------------------------------------------------------------- send
+async function locate(text) {
+  if (picked && picked.label === text) return picked;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 6000);
+  try { return await geocode(text, { bias: BIAS, signal: ctl.signal }); } catch { return null; } finally { clearTimeout(timer); }
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (busy) return;
+  const address = addr.value.replace(/\s+/g, ' ').trim();
+  if (address.length < 5) { showError('errAddress'); addr.focus(); return; }
+  if (to.value <= from.value) { showError('errTime'); to.focus(); return; }
+  showError('');
+  busy = true;
+  send.disabled = true;
+  send.textContent = T[lang].sending;
+  closeList();
+  try {
+    const place = await locate(address);
+    const body = {
+      address: address.slice(0, 200),
+      household: nameIn.value.replace(/\s+/g, ' ').trim().slice(0, 80),
+      ready_from: from.value,
+      no_after: to.value,
+      lat: place && Number.isFinite(+place.lat) ? +place.lat : null,
+      lng: place && Number.isFinite(+place.lng) ? +place.lng : null,
+      website: hp.value,
+    };
+    const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || !data.ok) {
+      showError(data.error === 'address' ? 'errAddress' : data.error === 'time' ? 'errTime' : 'errSend');
+      return;
+    }
+    form.hidden = true;
+    thanks.hidden = false;
+    thanks.focus();
+    window.scrollTo(0, 0);
+  } catch {
+    showError('errSend');
+  } finally {
+    busy = false;
+    send.disabled = false;
+    send.textContent = T[lang].send;
+  }
+});
+
+$('su-again').addEventListener('click', () => {
+  form.reset();
+  picked = null;
+  from.value = '18:00';
+  to.value = '21:00';
+  showError('');
+  thanks.hidden = true;
+  form.hidden = false;
+  addr.focus();
+});
+
+applyLang();
