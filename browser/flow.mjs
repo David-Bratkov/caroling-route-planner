@@ -23,7 +23,7 @@ const GROUPS = {
   form: ['sign-up form', 'phone number on the form', 'standby page'],
   calls: ['ready with a list', 'Share and the caroling link', 'Call buttons', 'a pasted message'],
   plan: ['leader asks and is approved', 'adds houses', 'closes and comes back', 'reorders by dragging', 'map', 'Upload image', 'New sign-ups', 'several houses at once', 'Share and the caroling link'],
-  one: ['ready with a list', 'Share and the caroling link', 'Next house then Undo', 'home server down and quick taps', 'reload keeps the step', 'Finish then Undo'],
+  one: ['ready with a list', 'Share and the caroling link', 'Next house then Undo', 'quick taps with the home server down', 'reload keeps the step', 'Finish then Undo'],
   gps: ['ready with a list', 'Share and the caroling link', 'arrival by GPS'],
   steps: ['ready with a list', 'Share and the caroling link', 'a run of the version before, at each step'],
   run: ['ready with a list', 'Share and the caroling link', 'run: start', 'new version mid-run', 'church service down', 'home server down', 'quick taps', 'finish'],
@@ -38,7 +38,7 @@ const wanted = (name) => (GROUP ? GROUPS[GROUP].some((x) => name.startsWith(x)) 
 
 // ---- servers: the package in versions A to D and the version before (OLD), n8n, David's host page
 const OLD_REF = process.env.OLD_REF || 'c240e7bd0adcdee67cae9a7347ac15c4a84e7b3b';
-if (!GROUP || GROUP === 'versions') { // the release a phone may come from, or go back to
+if (!GROUP || ['versions', 'steps'].includes(GROUP)) { // the release a phone may come from, or go back to
   mkdirSync(`${W}/srcOLD`); mkdirSync(`${W}/OLD`); execSync(`git -C ${ROOT} archive ${OLD_REF} | tar -x -C ${W}/srcOLD`);
   execSync(`node ${W}/srcOLD/live/build.mjs ${W}/srcOLD ${W}/OLD`); writeFileSync(`${W}/OLD/public-key.pem`, KEYS.publicKey);
 }
@@ -385,7 +385,7 @@ await flow('Next house then Undo, on a slow signal', async () => {
     await shot(p, '30-undone');
   } finally { jitter = false; }
 }, () => p);
-await flow('home server down and quick taps', async () => {
+await flow('quick taps with the home server down', async () => {
   n.down = true; jitter = true;
   try {
     for (const [taps, gap] of [[5, 40], [4, 450], [3, 1700]]) { round = 0; for (let i = 0; i < taps; i++) { await p.tap('#run-main'); await sleep(gap); } lastTap.set(p, Date.now()); if (await asked(p)) await p.tap('#run-main'); await sleep(300); await same(`${taps} taps, ${gap} ms apart, home server down`); }
