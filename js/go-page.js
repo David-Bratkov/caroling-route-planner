@@ -160,10 +160,8 @@ async function boot() {
   try { R = await decodeRouteLink(value); } catch (e) { showError(e.message); return; }
   try { localStorage.setItem(LAST_KEY, value); } catch { /* ignore */ }
   document.title = `${R.name}: Carol Route`;
-  let asking = false; // the "Next house" question is open
-  let run = null;
-  holdReload(() => asking || runActive(R.channelId) || (run && run.unsent()));
-  run = mountRun(document.getElementById('run'), { trip: tripFromLink(R), onStep: (s) => { asking = !!s; } });
+  holdReload(() => runActive(R.channelId) || (run && run.unsent()));
+  run = mountRun(document.getElementById('run'), { trip: tripFromLink(R) });
 }
 
 if (typeof document !== 'undefined' && document.body && document.body.dataset.page === 'go') boot();

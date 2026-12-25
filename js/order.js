@@ -27,6 +27,16 @@ export function moveBy(stops, track, id, dir) {
   return fill(stops, slots, houses);
 }
 
+/** The new list with house `id` as the first one still to go, or null if it cannot move. */
+export function moveFirst(stops, track, id) {
+  const slots = movableSlots(stops, track);
+  const houses = slots.map((i) => stops[i]);
+  const from = houses.findIndex((s) => s.id === id);
+  if (from < 1) return null;
+  houses.unshift(...houses.splice(from, 1));
+  return fill(stops, slots, houses);
+}
+
 /** The new list after a drag that left the rows in the order `ids`. */
 export function moveTo(stops, track, ids, draggedId) {
   const rank = new Map(ids.map((id, i) => [id, i]));

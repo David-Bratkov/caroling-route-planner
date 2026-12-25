@@ -10,7 +10,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { fakeN8n, KEYS } from './fake-n8n.mjs';
 import { passFor } from '../js/access.js';
 import { liveService, pages } from '../live/server.mjs';
-import { buildStatus, publishStatus, subscribe, channelFor, seal, closePublisher } from '../js/live.js';
+import { buildStatus, publishStatus, subscribe, channelFor, seal, unseal, closePublisher } from '../js/live.js';
 
 beforeEach(() => closePublisher());
 after(() => closePublisher());
@@ -373,4 +373,31 @@ test('the late-status rule never holds back a real one: after an update, a chang
   n8n.now = Date.now() - 45000; // the home server's clock was corrected by 45 seconds
   clock = Date.now();
   await lands(m[6], await pass(m[0].topic, OTHER), 'a pass from a corrected clock');
+});
+
+test('Next house and Undo right after: the carolers end on the undone house, also when the first pass or send is slow', async (t) => {
+  const { url, getPass, s } = await setup(t);
+  const o = { service: url, mqttImpl: broker(), brokers: ['wss://b'], coalesceMs: 0 };
+  const topic = (await channelFor('codeU')).topic.split('/').pop();
+  const got = async () => { const m = await (await fetch(`${url}/now/${topic}`)).json(); return JSON.parse(await unseal(await channelFor('codeU'), m.message)).current.label; };
+  await publishStatus('codeU', status('House 1', Date.now() - 3000), { ...o, getPass });
+  for (const slow of [0, 300]) {
+    const next = publishStatus('codeU', status('House 2', Date.now() - 1000), { ...o, getPass: async (x) => { await new Promise((r) => setTimeout(r, slow)); return getPass(x); } });
+    const undo = publishStatus('codeU', status('House 1'), { ...o, getPass });
+    await Promise.all([next, undo]);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(await got(), 'House 1');
+  }
+  // Down for a while: only the newest is sent once it is back.
+  let up = false;
+  const seen = [], flaky = async (x) => { if (!up) throw new Error('offline'); return getPass(x); };
+  const kept = s.kept.set.bind(s.kept);
+  s.kept.set = (k, v) => { seen.push(v.message); return kept(k, v); };
+  for (const n of [5, 6, 7]) publishStatus('codeU', status('House ' + n, Date.now() + n), { ...o, getPass: flaky });
+  await new Promise((r) => setTimeout(r, 300));
+  up = true;
+  await until(() => seen.length, 12000);
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal(await got(), 'House 7');
+  assert.equal(seen.length, 1, 'the older ones are never sent');
 });

@@ -508,8 +508,16 @@ table.data td.muted { background: var(--c-surface-2); }
 .run-top { color: var(--c-text-muted); font-size: var(--fs-small); margin: 8px 2px 8px; overflow-wrap: anywhere; }
 #view-run .run-top { margin-top: 0; }
 .run-top:empty { display: none; }
-/* the next step stays in reach above the tab bar, whatever is open above it */
-#view-run .run-main { position: sticky; bottom: calc(var(--tabbar) + 8px); z-index: 5; }
+@media (max-height: 740px) { /* small phones: Call and Undo still fit without scrolling */
+  #view-run .run-card { padding-top: 10px; }
+  #view-run .run-name { font-size: 1.7rem; margin: 2px 0 4px; }
+  #view-run .run-addr { font-size: 1.05rem; margin-bottom: 4px; }
+  #view-run .run-eta { font-size: 1.05rem; margin-bottom: 8px; }
+  #view-run .run-dir { min-height: 50px; }
+  #view-run .run-call { margin-top: 8px; }
+}
+/* the next step and Undo stay in reach above the tab bar, whatever is open above them */
+#view-run .run-do { position: sticky; bottom: var(--tabbar); z-index: 5; margin: 0 -12px; padding: 2px 12px 8px; background: var(--c-bg); }
 .run-card {
   background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
   padding: 18px var(--space) 16px; margin: 0 0 12px;
@@ -538,6 +546,8 @@ table.data td.muted { background: var(--c-surface-2); }
 .run-then { text-align: center; color: var(--c-text-muted); margin: 0 0 12px; }
 .run-then:empty { display: none; }
 .run-main { min-height: 68px; font-size: 1.4rem; }
+.run-undo { display: flex; width: 100%; min-height: 52px; margin-top: 20px; background: transparent; overflow-wrap: anywhere; }
+.go-next { width: 100%; min-height: 52px; margin-top: 8px; }
 .run-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; margin: 8px 0 0; font-size: var(--fs-small); color: var(--c-text-muted); }
 .run-links .linklike { color: var(--c-text-muted); font-size: var(--fs-small); }
 .run-links:empty { display: none; }
@@ -627,11 +637,6 @@ body:not([data-view]) .toast { bottom: calc(24px + env(safe-area-inset-bottom));
 .live-next-eta { font-weight: 600; margin: 0; }
 .live-next-eta:empty { display: none; }
 .live-foot { margin-top: auto; display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; align-items: center; color: var(--c-text-muted); font-size: var(--fs-small); padding-top: 8px; }
-
-/* run screen: pick a different next house */
-.run-pick { display: grid; gap: var(--stack); margin: 0 0 12px; }
-.run-pick-item { width: 100%; justify-content: flex-start; text-align: left; }
-.run-pick-item.is-current { border-color: var(--c-accent); font-weight: 700; }
 
 .advanced-in { padding: 4px 14px 10px; display: grid; gap: 2px; }
 .advanced-in .btn { border-color: transparent; padding-left: 0; }
