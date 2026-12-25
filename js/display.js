@@ -157,6 +157,7 @@ else {
     render();
     setInterval(() => { if (!document.hidden) render(); }, 15000); // keep ETA minutes and "updated" fresh
     wake();
+    addEventListener('pointerdown', wake, { passive: true }); // iPhones allow it only after a tap
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); render(); } });
   } catch { standby(); }
 }

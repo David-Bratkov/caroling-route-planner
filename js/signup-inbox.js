@@ -200,6 +200,7 @@ export function createInbox(o) {
   addEventListener('online', onVisible);
   return {
     check, draw,
+    working: () => working,
     stop() { stopped = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); removeEventListener('online', onVisible); box.remove(); },
   };
 }

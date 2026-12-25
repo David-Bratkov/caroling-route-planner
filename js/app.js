@@ -11,6 +11,7 @@ import * as store from './store.js';
 import './intake.js';
 import { SAMPLE_ROUTE } from './sample.js';
 import { mountRun, runActive, loadProgress } from './run.js';
+import { holdReload, beforeReload } from './reload.js';
 import { createSync, packState, versionDate } from './sync.js';
 import { call, fetchSignups, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
 import { mergeSignups, sameHome } from './signups.js';
@@ -45,13 +46,15 @@ let step = null; // the "Next house" question on the run screen, if it is open
 
 const activeRoute = () => state.routes.find((r) => r.id === state.activeRouteId) || null;
 
+let notKept = false; // the last save on this phone failed
 function persist() {
   if (state.routes.length > 1) {
     const keep = store.singleRoute(state.routes, state.activeRouteId);
     state.routes = [keep];
     state.activeRouteId = keep.id;
   }
-  if (!store.save(state)) toast('Could not save on this device (storage full or private mode).');
+  notKept = !store.save(state);
+  if (notKept) toast('Could not save on this device (storage full or private mode).');
   if (sync) sync.changed();
   if (activity) activity.look();
 }
@@ -1567,7 +1570,13 @@ function wire() {
   });
 }
 
+// A new version of the site reloads this page by itself (js/reload.js), but not in the middle of these.
+const OPEN_KEY = 'carolroute.open';
+holdReload(() => notKept || (inbox && inbox.working()) || adding || bulkBusy || placing || step || isRunning(activeRoute()) || currentView() === 'compare' || !$('#bring').hidden);
+beforeReload(() => { if (expandedId) sessionStorage.setItem(OPEN_KEY, expandedId); });
+
 function init() {
+  try { expandedId = sessionStorage.getItem(OPEN_KEY); sessionStorage.removeItem(OPEN_KEY); } catch { /* closed then */ }
   state.routes.forEach(ensureIds);
   const route = theRoute();
   persist();
