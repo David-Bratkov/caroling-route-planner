@@ -2,7 +2,7 @@
 
 /** Where the pages live, with the slash at the end. A new address also has to be allowed in the
     n8n workflows carol_leader and carol sign-up before it is changed here. */
-export const SITE = 'https://david-bratkov.github.io/caroling-route-planner/';
+export const SITE = 'https://carol.rfgce.org/';
 
 /** Only David's own copy (his tailnet, or this computer) has the server features and the host pages.
     Every other address, whichever it is, is the public site. */
