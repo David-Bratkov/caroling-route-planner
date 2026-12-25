@@ -9,12 +9,14 @@ import json, os, re, subprocess, sys, threading, time, uuid, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+TMP = Path("/tmp").resolve()
 CHAT_DIR = ROOT / "data" / "chat"
 MODEL = "deepseek-v4-pro"
 FALLBACK_MODEL = "deepseek-chat"
 API = "https://api.deepseek.com/chat/completions"
 MAX_STEPS = 40
-OUT_LIMIT = 6000
+OUT_LIMIT = 4000
+RESUME_AGE = 30 * 60 * 1000  # a restart picks up runs that were active this recently
 CMD_TIMEOUT = 300
 APPROVE_WAIT = 30 * 60
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".claude"}
@@ -24,20 +26,30 @@ _key_fn = None  # set by serve.py (deepseek_key), so the key is loaded one way o
 _lock = threading.Lock()
 _runs = {}  # chat id -> {"stop": Event, "approve": {...} or None}
 _restart = {"want": False}
+_editor = {"cid": None}  # the one chat allowed to change files in this checkout right now (others use a /tmp worktree)
 
 
 def setup(key_fn):
     global _key_fn
     _key_fn = key_fn
     CHAT_DIR.mkdir(parents=True, exist_ok=True)
-    for f in CHAT_DIR.glob("*.json"):  # a restart ends any run that was going
+    now = int(time.time() * 1000)
+    for f in CHAT_DIR.glob("*.json"):  # a restart picks up a run that was going (restart_server, or a crash)
         try:
             c = json.loads(f.read_text())
             if c.get("status") in ("running", "waiting"):
-                c["status"] = "idle"
-                c["note"] = "Stopped by a server restart. Send a message to carry on."
-                _save(c)
-        except (OSError, ValueError):
+                if now - c.get("updated", 0) < RESUME_AGE:
+                    c["status"], c["note"] = "running", ""
+                    c.setdefault("run_started", now)
+                    _save(c)
+                    _runs[c["id"]] = {"stop": threading.Event(), "approve": None, "seen": {}}
+                    threading.Thread(target=_run, args=(c["id"],), daemon=True).start()
+                else:
+                    c["status"], c["note"] = "idle", "Stopped by a server restart. Send a message to carry on."
+                    _save(c)
+            if not c.get("named") and c.get("messages"):
+                threading.Thread(target=_name_chat, args=(c["id"],), daemon=True).start()
+        except (OSError, ValueError, KeyError):
             pass
 
 
@@ -65,7 +77,8 @@ def list_chats():
     for f in CHAT_DIR.glob("*.json"):
         try:
             c = json.loads(f.read_text())
-            out.append({"id": c["id"], "title": c.get("title", ""), "updated": c.get("updated", 0), "status": c.get("status", "idle")})
+            out.append({"id": c["id"], "title": c.get("title", ""), "updated": c.get("updated", 0), "status": c.get("status", "idle"),
+                        "first": next((m["content"][:80] for m in c.get("messages", []) if m["role"] == "user"), "")})
         except (OSError, ValueError, KeyError):
             pass
     return sorted(out, key=lambda c: -c["updated"])
@@ -77,9 +90,54 @@ def get_chat(cid, since=0):
     msgs = c["messages"]
     run = _runs.get(cid)
     ask = run and run.get("approve")
+    others = [{"id": k, "title": _title_of(k)} for k in list(_runs) if k != cid]
     return {"id": cid, "title": c.get("title", ""), "status": c.get("status", "idle"), "note": c.get("note", ""),
             "total": len(msgs), "messages": [{k: v for k, v in m.items() if k != "reasoning_content"} for m in msgs[since:]],
-            "approve": {"command": ask["command"]} if ask and not ask["event"].is_set() else None}
+            "approve": {"command": ask["command"]} if ask and not ask["event"].is_set() else None,
+            "run_started": c.get("run_started") if cid in _runs else None, "now": int(time.time() * 1000),
+            "others": others, "editor": _editor["cid"] if _editor["cid"] in _runs else None}
+
+
+def _title_of(cid):
+    try:
+        return _load(cid).get("title", "")
+    except (OSError, ValueError):
+        return ""
+
+
+def _short_title(text):
+    t = re.sub(r"\s+", " ", text).strip()
+    t = re.split(r"(?<=[.!?])\s", t)[0]
+    return t if len(t) <= 40 else t[:38].rsplit(" ", 1)[0] + "..."
+
+
+def _name_chat(cid):
+    """A 2 to 5 word title from the first message, like the Claude app. Falls back to its first words."""
+    try:
+        with _lock:
+            c = _load(cid)
+        first = next((m["content"] for m in c["messages"] if m["role"] == "user"), "")
+        if not first:
+            return
+        title = _short_title(first)
+        try:
+            key = _key_fn() if _key_fn else ""
+            body = json.dumps({"model": FALLBACK_MODEL, "max_tokens": 20, "temperature": 0, "messages": [
+                {"role": "system", "content": "Give a 2 to 5 word title for this chat request, plain words, no quotes, no punctuation at the end."},
+                {"role": "user", "content": first[:1500]}]}).encode()
+            req = urllib.request.Request(API, data=body, method="POST", headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                t = json.load(r)["choices"][0]["message"]["content"].strip().strip('"\'.').replace("\u2014", ",")
+            if 2 <= len(t) <= 60:
+                title = t
+        except Exception:  # noqa: BLE001
+            pass
+        with _lock:
+            c = _load(cid)
+            c["title"], c["named"] = title, True
+            _save(c)
+    except (OSError, ValueError, KeyError):
+        pass
 
 
 def new_chat():
@@ -98,11 +156,14 @@ def send(cid, text):
         if cid in _runs:
             raise ValueError("still working on the last message")
         c["messages"].append({"role": "user", "content": text, "at": int(time.time() * 1000)})
-        if c.get("title") in ("", "New chat"):
-            c["title"] = text.splitlines()[0][:60]
-        c["status"], c["note"] = "running", ""
+        first = c.get("title") in ("", "New chat")
+        if first:
+            c["title"] = _short_title(text)
+        c["status"], c["note"], c["run_started"] = "running", "", int(time.time() * 1000)
         _save(c)
-        _runs[cid] = {"stop": threading.Event(), "approve": None}
+        _runs[cid] = {"stop": threading.Event(), "approve": None, "seen": {}}
+    if first:
+        threading.Thread(target=_name_chat, args=(cid,), daemon=True).start()
     threading.Thread(target=_run, args=(cid,), daemon=True).start()
     return cid
 
@@ -138,7 +199,9 @@ def delete_chat(cid):
 
 
 # ---------------------------------------------------------------- the agent loop
-def system_prompt():
+def system_prompt(cid=None):
+    others = ", ".join(repr(_title_of(k)) for k in list(_runs) if k != cid)
+
     def read(p):
         try:
             return (ROOT / p).read_text()
@@ -147,16 +210,31 @@ def system_prompt():
     return (
         "You are the main developer of this app now (Carol Route, a caroling route planner). David (the owner) talks to you "
         "from a chat tab on his iPhone. Claude is not available, so you do the work yourself with your tools: read code, edit it, "
-        "run tests, commit. Follow CLAUDE.md below. Ignore its parts about subagents, dispatcher chats and token rules for Claude: "
-        "you have no subagents.\n"
-        "Rules: keep replies short and plain (David often listens by text to speech). Never use em dashes. Ask David before big "
-        "decisions (anything public, pushing to main or release, deleting things, changing how the app works for the carolers). "
-        "Read only the lines you need (grep first, then read_file with a line range). Run `node --test test/*.test.mjs` after "
-        "code changes. Do not switch branches in this checkout (the server serves it); use `git worktree add` under /tmp or "
-        "elsewhere for other branches. Pushing to main or release needs David's tap on Approve. After changing serve.py or "
-        "chat.py, call restart_server. data/ is private: never print names, addresses or phone numbers from it, never commit it. "
-        "Times are Pacific. Today is " + time.strftime("%Y-%m-%d") + ".\n\n"
-        "===== CLAUDE.md =====\n" + read("CLAUDE.md") + "\n\n===== data/HANDOFF.md =====\n" + read("data/HANDOFF.md")
+        "run tests, commit. Follow CLAUDE.md below. Ignore its parts about subagents, dispatcher chats, board updates and token "
+        "rules for Claude: you have no subagents.\n\n"
+        "HOW TO REPLY (David reads on a phone and often listens by text to speech):\n"
+        "- Your final reply comes after your tool steps. Start with the result in one sentence (done / not done / question). "
+        "Then at most 3 short bullets. Under 120 words unless David asks for detail. No headings, no tables, no code blocks, "
+        "no file dumps, no lists of every file you touched. Plain words, he is not technical about code.\n"
+        "- If you need a decision, end with ONE clear question he can answer in a few words.\n"
+        "- Never use em dashes. Do not narrate between tool calls; just call the tools.\n\n"
+        "HOW TO WORK:\n"
+        "- Make a short plan in your head first, then go straight at it. Aim to finish in under 25 steps.\n"
+        "- Find the spot with grep, then read_file with a narrow line range (under 80 lines). Never page through files with "
+        "sed/cat/head in run_command, never read a whole big file.\n"
+        "- If the same thing fails twice, stop and tell David what is blocking you instead of trying variations.\n"
+        "- Never repeat a tool call you already made; its result is above.\n"
+        "- Ask David before big decisions (anything public, pushing to main or release, deleting things, changing how the app "
+        "works for the carolers). Pushing to main or release needs his tap on Approve.\n"
+        "- Run `node --test test/*.test.mjs` after code changes.\n"
+        "- Do not switch branches in this checkout (the server serves it). For other branches use `git worktree add /tmp/<name> ...`; "
+        "read_file, grep, edit_file and write_file also work on paths under /tmp/.\n"
+        "- After changing serve.py or chat.py, call restart_server (the server restarts right after your reply ends).\n"
+        "- data/ is private: never print names, addresses or phone numbers from it, never commit it.\n"
+        "- Times are Pacific. Today is " + time.strftime("%Y-%m-%d") + ".\n"
+        + ("\nANOTHER CHAT IS WORKING RIGHT NOW (" + others + "). It may be changing files in this checkout. Do your edits in a "
+           "git worktree under /tmp, or tell David you will wait.\n" if others else "")
+        + "\n===== CLAUDE.md =====\n" + read("CLAUDE.md") + "\n\n===== data/HANDOFF.md =====\n" + read("data/HANDOFF.md")
     )
 
 
@@ -179,13 +257,16 @@ TOOLS = [
 ]
 
 
-def _call_api(messages):
+def _call_api(messages, tools=True):
     key = _key_fn() if _key_fn else ""
     if not key:
         raise RuntimeError("no DeepSeek key on this server")
     last = None
     for model in (MODEL, FALLBACK_MODEL):
-        body = json.dumps({"model": model, "messages": messages, "tools": TOOLS, "max_tokens": 8000}).encode()
+        req_body = {"model": model, "messages": messages, "max_tokens": 8000}
+        if tools:
+            req_body["tools"] = TOOLS
+        body = json.dumps(req_body).encode()
         req = urllib.request.Request(API, data=body, method="POST",
                                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         try:
@@ -200,7 +281,7 @@ def _call_api(messages):
     raise last
 
 
-def _api_messages(msgs):
+def _api_messages(msgs, cid=None):
     """What DeepSeek sees: every tool call answered (a restart can leave one open), reasoning only for the turn in progress."""
     out, open_calls = [], {}
     last_user = max((i for i, m in enumerate(msgs) if m["role"] == "user"), default=-1)
@@ -222,7 +303,7 @@ def _api_messages(msgs):
             open_calls.pop(m["tool_call_id"])
             out.append({"role": "tool", "tool_call_id": m["tool_call_id"], "content": m["content"]})
     out += [{"role": "tool", "tool_call_id": t, "content": "(interrupted)"} for t in open_calls]
-    return [{"role": "system", "content": system_prompt()}] + out
+    return [{"role": "system", "content": system_prompt(cid)}] + out
 
 
 def _append(cid, msg, **state):
@@ -235,8 +316,19 @@ def _append(cid, msg, **state):
         _save(c)
 
 
+def _final(cid, why):
+    """Out of steps: one last call without tools, so the turn always ends with a plain reply."""
+    with _lock:
+        msgs = _load(cid)["messages"]
+    ask = _api_messages(msgs, cid) + [{"role": "user", "content": why + " Reply to David now, no tools: in under 80 words say "
+                                       "what is done, what is left, and what he should say to continue."}]
+    m = _call_api(ask, tools=False)
+    _append(cid, {"role": "assistant", "content": m.get("content") or "I ran out of steps. Send 'go on' to continue."})
+
+
 def _run(cid):
     run = _runs[cid]
+    seen = run.setdefault("seen", {})
     try:
         for step in range(MAX_STEPS):
             if run["stop"].is_set():
@@ -244,7 +336,7 @@ def _run(cid):
                 break
             with _lock:
                 msgs = _load(cid)["messages"]
-            m = _call_api(_api_messages(msgs))
+            m = _call_api(_api_messages(msgs, cid))
             if run["stop"].is_set():
                 _append(cid, None, note="Stopped.")
                 break
@@ -259,9 +351,13 @@ def _run(cid):
             if not calls:
                 break
             for t in calls:
+                key = t["function"]["name"] + t["function"]["arguments"]
                 if run["stop"].is_set():
                     out = "(stopped by David)"
+                elif seen.get(key, 0) >= 1 and t["function"]["name"] in ("read_file", "grep", "list_files"):
+                    out = "You already did exactly this; the result is above. Do something different or reply to David."
                 else:
+                    seen[key] = seen.get(key, 0) + 1
                     try:
                         args = json.loads(t["function"]["arguments"] or "{}")
                         out = run_tool(cid, t["function"]["name"], args if isinstance(args, dict) else {})
@@ -269,12 +365,15 @@ def _run(cid):
                         out = f"error: {e}"
                 _append(cid, {"role": "tool", "tool_call_id": t["id"], "name": t["function"]["name"], "content": _cut(_scrub(str(out)))})
         else:
-            _append(cid, None, note=f"Stopped after {MAX_STEPS} steps. Send 'go on' to continue.")
+            _final(cid, f"You used all {MAX_STEPS} steps for this message.")
+            _append(cid, None, note="Paused after many steps. Say 'go on' to continue.")
     except Exception as e:  # noqa: BLE001
         _append(cid, None, note=_scrub(f"Error: {e}")[:400])
     finally:
         with _lock:
             _runs.pop(cid, None)
+            if _editor["cid"] == cid:
+                _editor["cid"] = None
             try:
                 c = _load(cid)
                 c["status"] = "idle"
@@ -282,6 +381,15 @@ def _run(cid):
             except (OSError, ValueError):
                 pass
         _maybe_restart()
+
+
+def _claim_checkout(cid):
+    """One chat at a time may change files in this checkout; the other is told to use a worktree."""
+    with _lock:
+        if _editor["cid"] in _runs and _editor["cid"] != cid:
+            raise ValueError(f"another chat ({_title_of(_editor['cid'])!r}) is changing files in this checkout right now. "
+                             "Work in a git worktree under /tmp instead, or tell David you are waiting for it.")
+        _editor["cid"] = cid
 
 
 # ---------------------------------------------------------------- restart
@@ -308,7 +416,7 @@ def request_restart():
 
 # ---------------------------------------------------------------- tools
 def _cut(s, n=OUT_LIMIT):
-    return s if len(s) <= n else s[: n // 2] + f"\n... ({len(s) - n} characters cut) ...\n" + s[-n // 2:]
+    return s if len(s) <= n else s[: n // 2] + f"\n... ({len(s) - n} characters cut; use grep or a narrower range) ...\n" + s[-n // 2:]
 
 
 def _scrub(s):
@@ -333,8 +441,12 @@ def _data_ok(rel):
 def _safe(path, write=False):
     path = str(path or ".").strip() or "."
     real = (ROOT / path).resolve()
+    if real.is_relative_to(TMP) and not real.is_relative_to(ROOT):
+        if SECRET_NAME.search(real.name):
+            raise ValueError("secret file, not allowed")
+        return real, real  # worktrees under /tmp
     if not real.is_relative_to(ROOT):
-        raise ValueError("outside the repo")
+        raise ValueError("outside the repo (only the repo and /tmp/)")
     rel = real.relative_to(ROOT)
     if not _data_ok(rel):
         raise ValueError("private (data/ allows only HANDOFF.md, TODO notes and data/chat)")
@@ -355,8 +467,9 @@ def t_list_files(path=".", deep=False, **_):
         raise ValueError("not a folder")
     out = []
     it = real.rglob("*") if deep else real.iterdir()
+    base = ROOT if real.is_relative_to(ROOT) else TMP
     for f in sorted(it):
-        r = f.relative_to(ROOT)
+        r = f.relative_to(base)
         if not _visible(r):
             continue
         out.append(str(r) + ("/" if f.is_dir() else f"  ({f.stat().st_size} B)"))
@@ -382,8 +495,9 @@ def t_grep(pattern, path=".", glob=None, **_):
     real, rel = _safe(path)
     files = [real] if real.is_file() else (f for f in real.rglob("*") if f.is_file())
     out = []
+    base = ROOT if real.is_relative_to(ROOT) else TMP
     for f in files:
-        r = f.relative_to(ROOT)
+        r = f.relative_to(base)
         if not _visible(r) or (glob and not fnmatch.fnmatch(f.name, glob)) or f.stat().st_size > 2_000_000:
             continue
         if r.parts[:1] == ("vendor",) and not str(path).startswith("vendor"):
@@ -399,15 +513,19 @@ def t_grep(pattern, path=".", glob=None, **_):
     return "\n".join(out) or "(no matches)"
 
 
-def t_write_file(path, content, **_):
+def t_write_file(cid, path, content, **_):
     real, rel = _safe(path, write=True)
+    if real.is_relative_to(ROOT):
+        _claim_checkout(cid)
     real.parent.mkdir(parents=True, exist_ok=True)
     real.write_text(content)
     return f"wrote {rel} ({len(content)} characters)"
 
 
-def t_edit_file(path, old, new, all=False, **_):
+def t_edit_file(cid, path, old, new, all=False, **_):
     real, rel = _safe(path, write=True)
+    if real.is_relative_to(ROOT):
+        _claim_checkout(cid)
     text = real.read_text()
     n = text.count(old)
     if n == 0:
@@ -438,7 +556,7 @@ NEEDS_OK = [
     (r"\bgit\s+(reset\s+--hard|clean\b|branch\s+-D)", lambda c: True),
     (r"\bgh\s+(pr\s+merge|release|repo\s+(delete|edit)|api\b.*-X\s*(POST|PATCH|PUT|DELETE)|workflow\s+run)", lambda c: True),
 ]
-DELETERS = r"\b(rm|rmdir|mv|shred|truncate|unlink)\b|-delete\b|--delete\b|>\s*/"
+DELETERS = r"\b(rm|rmdir|mv|shred|truncate|unlink)\b|-delete\b|--delete\b|(?<![0-9&])>\s*/(?!dev/null|tmp/)"
 
 
 def check_command(cmd):
@@ -471,6 +589,8 @@ def t_run_command(cid, command, **_):
     verdict, why = check_command(command)
     if verdict == "blocked":
         return f"BLOCKED: {why}. Ask David to do it himself if it is really needed."
+    if re.search(r"\bgit\s+(add|commit|merge|cherry-pick|revert|restore)\b", command) and not re.match(r"\s*cd\s+/tmp/", command):
+        _claim_checkout(cid)
     if verdict == "ask":
         run = _runs.get(cid)
         if not run:
@@ -502,8 +622,9 @@ def run_tool(cid, name, args):
         return t_run_command(cid, **args)
     if name == "restart_server":
         return request_restart()
-    fn = {"list_files": t_list_files, "read_file": t_read_file, "grep": t_grep,
-          "write_file": t_write_file, "edit_file": t_edit_file}.get(name)
+    if name in ("write_file", "edit_file"):
+        return (t_write_file if name == "write_file" else t_edit_file)(cid, **args)
+    fn = {"list_files": t_list_files, "read_file": t_read_file, "grep": t_grep}.get(name)
     if not fn:
         return f"unknown tool {name}"
     return fn(**args)

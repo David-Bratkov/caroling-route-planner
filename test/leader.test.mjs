@@ -21,6 +21,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 before(async () => {
   await n8n.start();
   cpSync(new URL('../serve.py', import.meta.url), join(dir, 'serve.py'));
+  cpSync(new URL('../chat.py', import.meta.url), join(dir, 'chat.py'));
   cpSync(new URL('../host', import.meta.url), join(dir, 'host'), { recursive: true });
   cpSync(new URL('../index.html', import.meta.url), join(dir, 'index.html'));
   mkdirSync(join(dir, 'data'));

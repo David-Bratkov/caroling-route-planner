@@ -34,11 +34,13 @@
 </section>
 <section id="p-all" role="tabpanel" aria-labelledby="tab-all" hidden><p class="view-line">What everyone sees with the caroling link</p><div id="all-share" hidden><code class="share-url" id="all-link"></code><button type="button" class="btn btn-big" id="all-copy">Copy caroling link</button><button type="button" class="btn btn-big" id="all-send" hidden>Send link</button><div class="share-qr" id="all-qr"></div></div><p class="hint" id="all-none">There is no route yet.</p></section>
 <section id="p-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
-  <div class="chat-bar"><select id="chat-pick" aria-label="Past chats"></select><button type="button" class="btn" id="chat-new">New chat</button></div>
+  <div class="chat-head"><button type="button" class="chat-icon" id="chat-back" aria-label="Back to tabs">&#8249;</button><button type="button" class="chat-title" id="chat-title" aria-haspopup="true" aria-expanded="false"><span id="chat-name">Chat</span><span class="chat-caret" aria-hidden="true">&#9662;</span></button><button type="button" class="chat-icon" id="chat-new" aria-label="New chat">+</button></div>
+  <div id="chat-list" hidden></div>
+  <p id="chat-warn" hidden></p>
   <div id="chat-log" aria-live="polite"></div>
-  <p class="hint" id="chat-state" role="status"></p>
-  <div id="chat-ask" hidden><p>Run this command?</p><code id="chat-cmd"></code><div class="chat-ask-btns"><button type="button" class="btn btn-primary" id="chat-yes">Approve</button><button type="button" class="btn" id="chat-no">Deny</button></div></div>
-  <form id="chat-form"><label class="sr-only" for="chat-text">Message</label><textarea id="chat-text" rows="2" placeholder="Tell DeepSeek what to build or fix"></textarea><div class="chat-send-row"><button type="submit" class="btn btn-primary" id="chat-send">Send</button><button type="button" class="btn" id="chat-stop" hidden>Stop</button></div></form>
+  <button type="button" id="chat-jump" hidden aria-label="Go to newest message">&#8595; Newest</button>
+  <div id="chat-ask" hidden><p>DeepSeek wants to run this. OK?</p><code id="chat-cmd"></code><div class="chat-ask-btns"><button type="button" class="btn btn-primary" id="chat-yes">Approve</button><button type="button" class="btn" id="chat-no">Deny</button></div></div>
+  <form id="chat-form"><label class="sr-only" for="chat-text">Message</label><div class="chat-compose"><textarea id="chat-text" rows="1" placeholder="Message DeepSeek"></textarea><button type="submit" class="chat-send" id="chat-send" aria-label="Send">&#8593;</button><button type="button" class="chat-send chat-stop" id="chat-stop" aria-label="Stop" hidden>&#9632;</button></div></form>
 </section>
 <section id="p-more">
 <div id="old"></div>
