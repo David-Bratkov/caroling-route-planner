@@ -114,13 +114,18 @@ function take(d) {
 }
 function view() {
   const frame = $('view'), box = $('p-view'), any = list && list.state.routes[0].stops.length;
-  const mode = { my: 'schedule', map: 'map', his: 'his' }[tab];
+  const mode = { my: 'schedule', map: 'map', his: replay.on ? 'replay' : 'his' }[tab];
+  $('his-pick').hidden = tab !== 'his';
+  $('player').hidden = $('rp-more').hidden = mode !== 'replay';
+  if (mode !== 'replay') { replay.pause(); plainFrame(); }
+  $('log-switch').hidden = !now;
+  if (now) { $('log-switch').textContent = now.log ? 'Log is on. Tap to turn it off' : 'Log is off. Tap to turn it on'; $('log-switch').setAttribute('aria-checked', String(now.log)); }
   $('p-my').hidden = $('p-more').hidden = tab !== 'my';
   $('p-all').hidden = tab !== 'all';
   box.hidden = tab === 'all' || (tab === 'my' && !any);
-  $('phone').hidden = !any;
+  $('phone').hidden = mode === 'replay' ? !replay.data : !any;
   const line = $('view-line');
-  line.hidden = tab === 'my' || (tab === 'map' && !!any);
+  line.hidden = tab === 'my' || mode === 'replay' || (tab === 'map' && !!any);
   const seen = now && now.seen;
   if (!any) line.textContent = 'The leader has no houses yet.';
   else if (!seen) line.textContent = now && now.leader ? now.leader.name + ' has not opened the planner yet.' : 'Nobody is leading yet.';
@@ -132,6 +137,7 @@ function view() {
     $('p-all').append(f);
   }
   $('all-none').hidden = !!any;
+  if (mode === 'replay') { box.dataset.mode = mode; sent = ''; return; }
   if (!ready || !any || !mode) return;
   box.dataset.mode = mode;
   const track = now.track && now.track.channelId === channel ? now.track.track : null;
@@ -143,6 +149,7 @@ function view() {
 }
 function size() {
   const frame = $('view');
+  if (tab === 'his' && replay.on) return;
   if (tab !== 'my') { frame.style.height = ''; return; }
   const main = frame.contentDocument && frame.contentDocument.querySelector('main');
   if (main) frame.style.height = Math.ceil(main.getBoundingClientRect().height + 4) + 'px';
@@ -163,6 +170,114 @@ for (const t of ['my', 'map', 'his', 'all']) {
     view();
   };
 }
+
+// ---------------------------------------------------------------- replay of the activity log
+function plainFrame() {
+  const f = $('view');
+  if (!f.style.transform) return;
+  f.style.cssText = '';
+  $('phone').style.cssText = '';
+  $('taps').replaceChildren();
+}
+const replay = {
+  on: false, data: null, i: 0, clock: 0, speed: 1, timer: null, shown: '', state: null,
+  async open() {
+    const none = $('rp-none');
+    none.textContent = 'Loading...';
+    try {
+      const d = await (await fetch('api/leader/log', { cache: 'no-store' })).json();
+      const pick = $('rp-pick'), was = pick.value;
+      pick.replaceChildren(...d.sessions.map((s) => { const o = el('option', '', day(s.from) + ' to ' + when(s.to) + ', ' + s.events + ' steps' + (s.errors ? ', ' + s.errors + ' problems' : '')); o.value = s.sid; return o; }));
+      if (d.sessions.some((s) => s.sid === was)) pick.value = was;
+      none.textContent = d.sessions.length ? '' : now && now.log === false ? 'The log is off.' : 'Nothing recorded yet.';
+      $('rp-on').hidden = !d.sessions.length;
+      if (d.sessions.length) await this.load(pick.value); else { this.data = null; view(); }
+    } catch { none.textContent = 'Could not load the log. Try again.'; }
+  },
+  async load(sid) {
+    this.pause();
+    const r = await fetch('api/leader/log?sid=' + encodeURIComponent(sid), { cache: 'no-store' });
+    if (!r.ok) throw new Error('gone');
+    this.data = await r.json();
+    $('rp-text').href = 'api/leader/log?text=1&sid=' + encodeURIComponent(sid);
+    $('rp-seek').max = this.data.events.length - 1;
+    view();
+    this.seek(0);
+  },
+  /** Everything known after event i. */
+  fold(i) {
+    const s = { w: this.data.w, h: this.data.h, ids: [], run: null, screen: { screen: 'list', sheet: '', step: null }, y: 0, online: true, away: false };
+    for (const [, k, d] of this.data.events.slice(0, i + 1)) this.step(s, k, d);
+    return s;
+  },
+  step(s, k, d) {
+    if (k === 'size') { s.w = d.w; s.h = d.h; } else if (k === 'list') s.ids = d.ids;
+    else if (k === 'run') s.run = d.phase === 'none' ? null : { status: {}, history: [], ...d };
+    else if (k === 'screen') { if (d.screen !== s.screen.screen) s.y = 0; if (d.screen !== 'away') s.screen = d; } else if (k === 'scroll') s.y = d.y;
+    else if (k === 'saved') s.v = d.v; else if (k === 'net') s.online = d.on; else if (k === 'visible') s.away = !d.on;
+  },
+  seek(i) {
+    this.i = Math.max(0, Math.min(i, this.data.events.length - 1));
+    this.state = this.fold(this.i);
+    this.clock = this.data.events[this.i][0];
+    this.draw();
+  },
+  draw() {
+    const [t, k, d] = this.data.events[this.i], s = this.state, frame = $('view'), route = this.data.route;
+    $('rp-seek').value = this.i;
+    const name = (x) => { const h = this.data.houses[x] || Object.values(this.data.houses).find((v) => v.token === x); return h ? h.publicName || h.label.split(',')[0] : x; };
+    const say = { tap: () => 'Tapped ' + String(d.c).replace(/@(.+)$/, (m, x) => ' on ' + name(x)), list: () => ({ open: 'Opened with ', add: 'Added a house, ', delete: 'Deleted a house, ', reorder: 'New order, ' }[d.op] || '') + count(d.ids.length), edit: () => 'Edited ' + name(d.id), saved: () => 'Saved', scroll: () => 'Scrolled', size: () => 'Screen ' + d.w + ' by ' + d.h, screen: () => d.screen === 'away' ? 'Left the page' : 'On the ' + (SCREENS[d.screen] || d.screen) + (d.sheet ? ', ' + (SHEETS[d.sheet] || d.sheet) + ' open' : ''), run: () => ({ traveling: 'Heading to ' + name(d.cur), 'at-stop': 'Singing at ' + name(d.cur), finished: 'Finished the route' }[d.phase] || 'No run'), error: () => 'Error: ' + d.m + (d.at ? ' (' + d.at + ')' : ''), request: () => 'Request to ' + d.host + ': ' + d.r + ' after ' + Math.round(d.ms / 100) / 10 + ' s', net: () => d.on ? 'Back online' : 'Went offline', visible: () => d.on ? 'Came back to the page' : 'Left the page', lost: () => 'Some steps were lost while offline' }[k];
+    $('rp-line').textContent = new Date(t).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles' }) + '. ' + (say ? say() : k) + (s.online ? '' : '. Offline') + (s.away && k !== 'visible' ? '. Not on the page' : '');
+    const stops = s.ids.map((id) => (this.data.lists[s.v] || {})[id] || this.data.houses[id]).filter(Boolean);
+    const scale = Math.min(1, ($('p-view').clientWidth - 4) / s.w);
+    Object.assign($('phone').style, { width: s.w * scale + 'px', height: s.h * scale + 'px', maxWidth: 'none' });
+    Object.assign(frame.style, { width: s.w + 'px', height: s.h + 'px', transform: 'scale(' + scale + ')' });
+    if (ready && route) {
+      const v = { mode: 'replay', list: { version: 2, routes: [{ ...route, stops }], seenStarters: [] }, track: s.run, ...s.screen, offset: t - Date.now() };
+      const key = JSON.stringify([s.ids, s.run, s.screen, s.v]);
+      if (key !== this.shown || k === 'run') { this.shown = key; frame.contentWindow.CAROL_VIEW.show(v); }
+      frame.contentWindow.scrollTo(0, s.y);
+    }
+    if (k === 'tap') { const m = el('i'); m.style.left = d.x * scale + 'px'; m.style.top = d.y * scale + 'px'; $('taps').append(m); setTimeout(() => m.remove(), 1200); }
+  },
+  tick() {
+    const e = this.data.events;
+    let next = e[this.i + 1];
+    if (!next) { this.pause(); return; }
+    this.clock += 100 * this.speed;
+    if (next[0] - this.clock > 3000) this.clock = next[0] - 1000; // skip the waiting
+    let left = 20;
+    while (next && next[0] <= this.clock && left--) { this.i++; this.step(this.state, next[1], next[2]); this.draw(); next = e[this.i + 1]; }
+  },
+  play() {
+    if (!this.data) return;
+    if (this.i >= this.data.events.length - 1) this.seek(0);
+    clearInterval(this.timer);
+    this.timer = setInterval(() => this.tick(), 100);
+    $('rp-play').textContent = 'Pause';
+    $('rp-line').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  },
+  pause() { clearInterval(this.timer); this.timer = null; $('rp-play').textContent = 'Play'; },
+};
+$('his-now').onclick = $('his-replay').onclick = (e) => {
+  replay.on = e.target.id === 'his-replay';
+  $('his-now').setAttribute('aria-pressed', String(!replay.on));
+  $('his-replay').setAttribute('aria-pressed', String(replay.on));
+  replay.shown = '';
+  view();
+  if (replay.on) replay.open();
+};
+$('rp-pick').onchange = () => { replay.shown = ''; replay.load($('rp-pick').value).catch(() => { $('rp-none').textContent = 'Could not load it. Try again.'; }); };
+$('rp-seek').oninput = () => { replay.pause(); replay.seek(Number($('rp-seek').value)); };
+$('rp-play').onclick = () => (replay.timer ? replay.pause() : replay.play());
+$('rp-speed').onclick = () => { replay.speed = { 1: 2, 2: 5, 5: 1 }[replay.speed]; $('rp-speed').textContent = replay.speed + 'x'; };
+$('rp-err').onclick = () => {
+  const bad = (x) => x[1] === 'error' || (x[1] === 'request' && x[2].r !== '200');
+  const i = replay.data.events.findIndex((x, k) => k > replay.i && bad(x));
+  replay.pause();
+  if (i >= 0) replay.seek(i); else $('rp-line').textContent = 'No more problems after this.';
+};
+$('log-switch').onclick = () => { if (now) send({ do: now.log ? 'log-off' : 'log-on' }); };
 
 async function load() {
   if (busy) return;

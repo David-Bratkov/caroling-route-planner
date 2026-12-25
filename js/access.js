@@ -48,7 +48,7 @@ export const passFor = (secret, send = call) => async (topic) => {
 };
 
 /** The line between js/sync.js and the server. onEnded(state) when the server says access is over. */
-export function leaderTransport(secret, onEnded, send = call, screen = () => null) {
+export function leaderTransport(secret, onEnded, send = call, screen = () => null, onReply = () => {}) {
   return async (path, body, opts) => {
     const [what, query] = path.split('?');
     const a = { planner: body ? 'save' : 'get', 'planner/progress': 'progress', 'planner/history': 'history', 'planner/version': 'version' }[what];
@@ -56,6 +56,7 @@ export function leaderTransport(secret, onEnded, send = call, screen = () => nul
     const d = await send({ ...body, ...id, a, secret, ...(a === 'get' ? { seen: screen() } : {}) }, opts);
     if (d.ok && ENDED[d.state]) onEnded(d.state);
     if (!d.ok || d.state !== 'approved') throw new Error(d.error || d.state || 'refused');
+    onReply(d);
     return d;
   };
 }

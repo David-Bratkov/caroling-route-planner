@@ -240,6 +240,8 @@ export function createSync(o) {
     /** The page is going away: send what is left right now. */
     flush() { if (supported && (dirty() || orphan || progressRaw())) sync({ keepalive: true }); },
     supported: () => supported === true,
+    /** Id of the saved list this phone holds. */
+    version: () => meta.base,
     /** Is everything on this phone in the server's history? */
     clean: () => meta.base != null && !dirty() && !orphan,
     stop() { clearTimeout(timer); stopped = true; },

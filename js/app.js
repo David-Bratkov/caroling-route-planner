@@ -36,6 +36,7 @@ let googleReady = null;
 let sync = null; // the leader's copy on the server (js/sync.js); null when this phone is not the leader's
 
 const VIEW = window.CAROL_VIEW || null; // David's host page is only looking (js/view-boot.js)
+let activity = null; // debugging log (js/activity.js), leader's phone only, switched by David
 let step = null; // the "Next house" question on the run screen, if it is open
 
 const activeRoute = () => state.routes.find((r) => r.id === state.activeRouteId) || null;
@@ -48,6 +49,7 @@ function persist() {
   }
   if (!store.save(state)) toast('Could not save on this device (storage full or private mode).');
   if (sync) sync.changed();
+  if (activity) activity.look();
 }
 
 function ensureIds(route) {
@@ -215,7 +217,7 @@ function buildTrip(route) {
 function ensureRun(route) {
   const root = $('#run');
   if (!root) return null;
-  if (!run) run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, onStep: noteStep, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); }, onReorder: reorderFromRun });
+  if (!run) run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, onStep: noteStep, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); if (activity) activity.look(); }, onReorder: reorderFromRun });
   return run;
 }
 
@@ -1195,6 +1197,7 @@ function accessEnded(why) {
   const saved = sync.clean();
   sync.stop();
   sync = null;
+  if (activity) { activity.stop(); activity = null; }
   const a = readAccess();
   if (a) saveAccess({ ...a, state: 'new', said: why });
   if (run) { run.destroy(); run = null; const root = $('#run'); if (root) root.innerHTML = ''; }
@@ -1334,14 +1337,34 @@ function tellSeen(ms = 1200) {
     call({ a: 'seen', secret: readAccess().secret, seen }, { keepalive: true }).catch(() => { lastSeen = ''; });
   }, ms);
 }
+/** David switches the debugging log on his host page. If it cannot load or run, nothing else notices. */
+async function logSwitch(on, secret) {
+  try {
+    if (activity && !activity.stopped()) { activity.allow(on); return; }
+    if (!on || (activity && activity.loading)) return;
+    activity = { look() {}, stop() {}, stopped: () => true, loading: true };
+    const m = await import('./activity.js');
+    if (!sync) return;
+    activity = m.startActivity({
+      send: (log, opts) => call({ a: 'log', secret, log }, { signal: AbortSignal.timeout(15000), ...opts }),
+      now: whereNow,
+      list: () => (activeRoute() || { stops: [] }).stops,
+      track: () => { const r = activeRoute(); const p = r && loadProgress(r.channelId); return p && p.leader ? p.track : null; },
+      version: () => (sync ? sync.version() : null),
+    });
+    activity.allow(true);
+  } catch { activity = null; }
+}
 function noteStep(now) {
   if (JSON.stringify(now) === JSON.stringify(step)) return;
   step = now;
   tellSeen();
+  if (activity) activity.look();
 }
 
-/** Host page: show this list, run and screen. v: { list, track, screen, step, sheet, mode } */
+/** Host page: show this list, run and screen. v: { list, track, screen, step, sheet, mode, offset } */
 function showFrom(v) {
+  VIEW.offset = v.offset || 0;
   const cur = activeRoute();
   const next = store.importJSON(JSON.stringify(v.list));
   next.routes.forEach(ensureIds);
@@ -1372,7 +1395,7 @@ function startSync() {
   const a = readAccess();
   if (VIEW || !PUBLIC || !a || a.state !== 'approved') return;
   sync = createSync({
-    transport: leaderTransport(a.secret, accessEnded, call, whereNow),
+    transport: leaderTransport(a.secret, accessEnded, call, whereNow, (d) => { if (typeof d.log === 'boolean') logSwitch(d.log, a.secret); }),
     getState: () => state,
     running: () => isRunning(activeRoute()),
     busy: midEdit,

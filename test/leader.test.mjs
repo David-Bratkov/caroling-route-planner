@@ -249,3 +249,36 @@ test('short map links: approved phone only, only Google\'s two hosts, one hop at
   for (let i = 0; i < 25; i++) if ((await link('https://maps.app.goo.gl/AbC123xyz')).error === 'busy') busy++;
   assert.ok(busy >= 5);
 });
+
+test('debugging log: approved phone only, known fields only, moved to this server, off means off', async () => {
+  const a = await ask('A');
+  const t = Date.now();
+  const log = (n, ev) => ({ sid: '0123456789', n, t0: t - 1000, now: t, app: 1, w: 390, h: 664, ev });
+  const send = (n, ev) => pub({ a: 'log', secret: a.s, log: log(n, ev) });
+  const ev = [[0, 'tap', { x: 10, y: 20, c: 'start-btn', typed: 'EVIL' }], [5, 'list', { op: 'open', ids: ['s1', '<b>'] }], [9, 'evil', { x: 1 }], [10, 'error', { m: 'Boom', at: 'app.js:1:2' }]];
+  assert.equal((await send(0, ev)).log, undefined);
+  assert.equal([...n8n.table.keys()].some((k) => k.startsWith('log')), false, 'not before approval');
+  await hand([1, 2]);
+  await act('approve', (await view()).requests[0].id);
+  assert.equal((await get(a.s)).log, true);
+  assert.equal((await send(0, ev)).log, true);
+  assert.equal((await send(0, ev)).log, true, 'the same batch again');
+  for (const bad of [log(-1, ev), log(1, []), { ...log(1, ev), sid: '../x' }, log(1, Array(401).fill(ev[0])), null]) assert.equal((await pub({ a: 'log', secret: a.s, log: bad })).ok, false);
+  const read = async (q = '') => (await fetch(base + '/api/leader/log' + q));
+  await new Promise((r) => setTimeout(r, 0));
+  const s = (await (await read()).json()).sessions;
+  assert.deepEqual(s.map((x) => [x.events, x.errors]), [[3, 1]]);
+  assert.equal([...n8n.table.keys()].some((k) => k.startsWith('log:')), false, 'moved out of n8n');
+  const one = await (await read('?sid=0123456789')).json();
+  assert.equal(one.events.length, 3);
+  assert.ok(!/EVIL|<b>/.test(JSON.stringify(one)));
+  const text = await (await read('?text=1')).text();
+  assert.match(text, /tap x=10 y=20 c=start-btn/);
+  assert.ok(!text.includes('Fake St'));
+  assert.equal((await fetch(base + '/api/leader/log', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  assert.equal(await act('log-off'), 200);
+  assert.equal((await get(a.s)).log, false);
+  assert.equal((await send(1, ev)).log, false);
+  assert.equal([...n8n.table.keys()].some((k) => k.startsWith('log:')), false);
+  assert.equal((await view()).log, false);
+});

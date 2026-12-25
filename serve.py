@@ -10,9 +10,11 @@ he already has (see Leader). Tailnet only. The leader plans on the public site; 
 saves is also copied to data/planner/ (see PlannerStore).
 """
 import hashlib, json, os, re, sys, threading, time, urllib.parse, urllib.request
+from datetime import datetime
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent
 ALLOWED = {"maps.app.goo.gl", "goo.gl"}
@@ -308,11 +310,20 @@ class Leader:
         """Background: copy the leader's versions to this server."""
         while True:
             try:
+                activity.expire()
                 if self.ready():
-                    self.copy_all(self._rows())
+                    rows = self._rows()
+                    self.copy_all(rows)  # the lists first: the log must never hold them up
+                    self.copy_log(rows)
             except Exception:  # noqa: BLE001
                 pass  # n8n is away: next round
-            time.sleep(60)
+            time.sleep(30)
+
+    def copy_log(self, rows):
+        """Move the debugging log out of n8n: written here first, then deleted there."""
+        for k in sorted(k for k in rows if k.startswith("log:")):
+            activity.add(json.loads(rows[k]["body"]))
+            self._call("del", row={"rid": k})
 
     def copy_all(self, rows):
         have = planner.ids()
@@ -333,6 +344,7 @@ class Leader:
         out = {"ok": True, "locked": a["state"] == "locked", "leader": None, "list": None, "versions": [{"at": r["ver"], "houses": int(r["code"])} for r in vs],
                "requests": sorted(({"id": k, "name": r["name"], "code": r["code"], "at": r["at"]} for k, r in rows.items()
                                    if k.startswith("r:") and r["state"] == "waiting" and a["state"] != "locked"), key=lambda r: r["at"])}
+        out["log"] = rows.get("log", {}).get("state") != "off"
         out["track"] = json.loads(rows["lead"]["body"]) if rows.get("lead") else None
         if a["hash"]:
             seen = rows.get("seen")
@@ -396,6 +408,8 @@ class Leader:
                     for k, r in rows.items():
                         if k.startswith("r:") and r["hash"] != a["hash"] and r["state"] != "removed":
                             self._call("del", row={"rid": k})
+            elif do in ("log-on", "log-off"):
+                self._set("log", state=do[4:], at=now_ms())
             else:
                 raise BadInput("bad action")
 
@@ -407,11 +421,102 @@ class Leader:
 leader = Leader(ROOT / "data" / "leader-key.txt", os.environ.get("CAROL_LEADER_URL", "http://127.0.0.1:5678/webhook/carol-leader-owner"))
 
 
-
 VIEWER_POLICY = "; ".join((
     "default-src 'self'", "script-src 'self' 'unsafe-inline' https://unpkg.com/leaflet@1.9.4/", "img-src 'self' data: https:",
     "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com", "font-src https://fonts.gstatic.com",
     "connect-src https://router.project-osrm.org https://valhalla1.openstreetmap.de", "form-action 'none'", "frame-ancestors 'self'"))
+
+
+class Activity:
+    """The leader's debugging log: taps, screens and errors, houses by id only. data/activity/ is
+    private, and everything in it is deleted a week after the event (2026-12-25)."""
+
+    END = 1798790400  # 2027-01-01 00:00 Pacific
+    MAX_BYTES = 20_000_000
+
+    def __init__(self, folder):
+        self.file = folder / "events.jsonl"
+        self.lock = threading.RLock()
+
+    def expire(self):
+        if time.time() > self.END:
+            with self.lock:
+                self.file.unlink(missing_ok=True)
+
+    def batches(self):
+        with self.lock:
+            try:
+                lines = self.file.read_text().splitlines()
+            except FileNotFoundError:
+                return []
+        out = {}
+        for line in lines:
+            try:
+                b = json.loads(line)
+                out.setdefault((b["sid"], b["n"]), b)
+            except (ValueError, KeyError):
+                continue  # half a line after a crash
+        return sorted(out.values(), key=lambda b: (b["t0"], b["n"]))
+
+    def add(self, batch):
+        if time.time() > self.END:
+            return
+        with self.lock:
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            if self.file.exists() and self.file.stat().st_size > self.MAX_BYTES:
+                return
+            with open(self.file, "a", opener=lambda p, f: os.open(p, f, 0o600)) as f:
+                f.write("\n" + json.dumps(batch, separators=(",", ":")) + "\n")
+
+    def sessions(self):
+        out = {}
+        for b in self.batches():
+            s = out.setdefault(b["sid"], {"sid": b["sid"], "from": b["t0"], "to": 0, "events": 0, "errors": 0})
+            s["to"] = max(s["to"], b["t0"] + b["ev"][-1][0] if b["ev"] else 0)
+            s["events"] += len(b["ev"])
+            s["errors"] += sum(e[1] == "error" or (e[1] == "request" and e[2].get("r") != "200") for e in b["ev"])
+        return sorted(out.values(), key=lambda s: -s["from"])
+
+    def session(self, sid):
+        """One session's events with the houses they mention, taken from the saved lists."""
+        bs = [b for b in self.batches() if b["sid"] == sid]
+        if not bs:
+            return None
+        used = {e[2].get("v") for b in bs for e in b["ev"] if e[1] == "saved"}
+        houses, lists, route = {}, {}, None
+        for i in sorted(planner.ids()):
+            state = planner._read(i)["state"]
+            route = {**state["routes"][0], "stops": []}
+            stops = {h["id"]: h for h in state["routes"][0]["stops"]}
+            houses.update(stops)
+            if i in used:
+                lists[i] = stops
+        return {"ok": True, "app": bs[-1]["app"], "w": bs[0]["w"], "h": bs[0]["h"], "route": route, "houses": houses, "lists": lists,
+                "events": [[b["t0"] + e[0], e[1], self._shift(e, b)] for b in bs for e in b["ev"]]}
+
+    @staticmethod
+    def _shift(e, b):
+        if e[1] == "run" and e[2].get("since"):
+            return {**e[2], "since": e[2]["since"] + b.get("shift", 0)}
+        return e[2]
+
+    def text(self, sid):
+        """The same as plain text, one line per event, for reading or giving to Claude."""
+        tz = ZoneInfo("America/Los_Angeles")
+        out = []
+        for b in self.batches():
+            if sid and b["sid"] != sid:
+                continue
+            if b["n"] == 0:
+                app = datetime.fromtimestamp(b["app"] / 1000, tz).strftime("%m-%d %H:%M")
+                out.append(f"--- session {b['sid']} {datetime.fromtimestamp(b['t0'] / 1000, tz):%Y-%m-%d} screen {b['w']}x{b['h']} app {app}")
+            for t, kind, d in b["ev"]:
+                at = datetime.fromtimestamp((b["t0"] + t) / 1000, tz).strftime("%H:%M:%S.%f")[:-5]
+                out.append(f"{at} {kind} " + " ".join(f"{k}={json.dumps(v, separators=(',', ':')) if isinstance(v, (dict, list)) else v}" for k, v in d.items() if v not in (None, "", {})))
+        return "\n".join(out) + "\n"
+
+
+activity = Activity(ROOT / "data" / "activity")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -430,7 +535,7 @@ class Handler(SimpleHTTPRequestHandler):
         return site in ((None, "same-origin") if post else (None, "same-origin", "none"))
 
     def _leader_get(self, path, query=""):
-        if not self._same_site(False) and path == "/api/leader":
+        if not self._same_site(False) and path.startswith("/api/leader"):
             return self._json(403, {"error": "not allowed"})
         if not leader.ready():
             return self._json(404, {"error": "not set up"})
@@ -441,6 +546,27 @@ class Handler(SimpleHTTPRequestHandler):
             # this policy keeps the browser from reaching the live channel, n8n or this server's API.
             boot = b'<head>\n  <script src="js/view-boot.js"></script>\n  <link rel="stylesheet" href="css/view.css">'
             return self._page((ROOT / "index.html").read_bytes().replace(b"<head>", boot, 1), VIEWER_POLICY)
+        if path == "/api/leader/log":
+            q = urllib.parse.parse_qs(query)
+            sid = q.get("sid", [""])[0]
+            try:
+                rows = leader._rows()
+                leader.copy_log(rows)
+                if sid:
+                    leader.copy_all(rows)  # the houses the events are about
+            except Exception:  # noqa: BLE001
+                pass  # n8n is away: show what is here
+            if q.get("text"):
+                body = activity.text(sid).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                return self.wfile.write(body)
+            if sid:
+                one = activity.session(sid)
+                return self._json(200 if one else 404, one or {"error": "not found"})
+            return self._json(200, {"ok": True, "sessions": activity.sessions()})
         try:
             have = urllib.parse.parse_qs(query).get("have", [""])[0]
             return self._json(200, leader.view(have))
@@ -520,7 +646,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parts = urllib.parse.urlsplit(self.path)
-        if parts.path in ("/approve", "/viewer", "/api/leader"):
+        if parts.path in ("/approve", "/viewer", "/api/leader", "/api/leader/log"):
             return self._leader_get(parts.path, parts.query)
         if parts.path.startswith("/api/") and not self._same_site(False):
             return self._json(403, {"error": "not allowed"})

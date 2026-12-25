@@ -5,6 +5,8 @@
 //   v:<slot>  one saved list: ver = its id (save time), at = when it was changed, code = houses,
 //             state latest|old. The current list is the newest "latest". Old slots are reused.
 //   lead      the leader's run progress
+//   log       debugging log on or off (David's switch); log:<session>-<n> one batch of events, moved to
+//             David's server by serve.py within seconds
 //   seen      when his phone last asked, and the screen he was on
 // Only ONE hash fits in the access row, so two phones can never both be let in.
 // Public calls can only ask, and once approved read and save the list. Everything else needs the owner key and must come
@@ -106,6 +108,36 @@ function followLink(url, now, memory) {
 /** A pass to write to the live service (live/server.mjs) for one topic; the "Sign pass" step signs it. */
 const livePass = (topic, now) => (text(topic, 43) && /^[A-Za-z0-9_-]{43}$/.test(topic) ? { ...say({ ok: true, state: 'approved', given: now }, 'sign'), sign: `carol-live.${now}.${topic}` } : no('bad request'));
 
+// The debugging log: known kinds and fields only. n number, i id, w short word, b yes/no.
+const EVENTS = {
+  tap: { x: 'n', y: 'n', c: 'w' }, scroll: { y: 'n' }, size: { w: 'n', h: 'n' }, screen: { screen: 'w', sheet: 'w', step: 'step' },
+  list: { op: 'w', ids: 'ids' }, edit: { id: 'i' }, saved: { v: 'n' }, visible: { on: 'b' }, net: { on: 'b' }, lost: { n: 'n' },
+  run: { phase: 'w', cur: 'i', from: 'i', since: 'n', status: 'status' },
+  error: { m: 'm', at: 'w' }, request: { host: 'w', r: 'w', ms: 'n' },
+};
+const FIELD = {
+  n: (v) => num(v), i: (v) => (tok(v) ? v : null), b: (v) => v === true, w: (v) => (text(v, 80) ? v.replace(/[^\w@#.:-]/g, '') : ''), m: (v) => (text(v, 160) ? v.replace(/[^\w .:()'-]/g, '') : ''),
+  ids: (v) => (Array.isArray(v) ? v.filter(tok).slice(0, 300) : []), step: (v) => (v && typeof v === 'object' ? { tok: tok(v.tok) ? v.tok : null, picking: v.picking === true } : null),
+  status: (v) => { const o = {}; for (const k of Object.keys(v && typeof v === 'object' ? v : {}).slice(0, 300)) if (tok(k) && (v[k] === 'visited' || v[k] === 'skipped')) o[k] = v[k]; return o; },
+};
+function saveLog(rows, l, now, hash) {
+  if (rows.some((r) => r.rid === 'log' && r.state === 'off')) return say({ ok: true, state: 'approved', log: false });
+  if (!l || typeof l !== 'object' || !/^[0-9a-f]{10}$/.test(l.sid) || !Number.isInteger(l.n) || l.n < 0 || l.n > 99999 || num(l.t0) === null || num(l.now) === null || !Array.isArray(l.ev) || !l.ev.length || l.ev.length > 400) return no('bad request');
+  const old = rows.filter((r) => typeof r.rid === 'string' && r.rid.startsWith('log:'));
+  if (old.length >= 80 || old.filter((r) => now - r.at < 60000).length >= 30) return no('busy');
+  const ev = [];
+  for (const e of l.ev) {
+    const f = Array.isArray(e) && num(e[0]) !== null && Object.prototype.hasOwnProperty.call(EVENTS, e[1]) && EVENTS[e[1]];
+    if (!f) continue;
+    const d = {};
+    for (const k of Object.keys(f)) if (e[2] && e[2][k] !== undefined) d[k] = FIELD[f[k]](e[2][k]);
+    ev.push([Math.round(e[0]), e[1], d]);
+  }
+  // t0 on the server's clock, however wrong the phone's is.
+  const body = JSON.stringify({ sid: l.sid, n: l.n, t0: now - (l.now - l.t0), shift: now - l.now, app: num(l.app) || 0, w: num(l.w), h: num(l.h), ev });
+  return say({ ok: true, state: 'approved', log: true }, 'set', row(`log:${l.sid}-${l.n}`, { hash, at: now, body }));
+}
+
 const lists = (rows) => rows.filter((r) => r && typeof r.rid === 'string' && r.rid.startsWith('v:')).sort((a, b) => b.ver - a.ver);
 const current = (rows) => lists(rows).find((r) => r.state === 'latest') || null;
 const opened = (r) => (r ? { id: Number(r.ver), savedAt: Number(r.ver), changedAt: Number(r.at), houses: Number(r.code), state: JSON.parse(r.body) } : null);
@@ -152,7 +184,8 @@ function decide({ owner, body, headers, rows, now, memory = {} }) {
     if (b.a === 'pass') return livePass(b.topic, now);
     if (b.a === 'link') return followLink(b.url, now, memory);
     if (b.a === 'read') return at[rid] ? say({ ok: true, row: row(rid, at[rid]) }) : no('not found');
-    if (typeof rid !== 'string' || !/^(access|r:[0-9a-f]{64})$/.test(rid)) return no('bad row');
+    if (b.a === 'del' && /^log:[0-9a-f]{10}-\d{1,5}$/.test(rid)) return say({ ok: true }, 'del', row(rid));
+    if (typeof rid !== 'string' || !/^(access|log|r:[0-9a-f]{64})$/.test(rid)) return no('bad row');
     if (b.a === 'set') return say({ ok: true }, 'set', row(rid, b.row));
     if (b.a === 'del') return say({ ok: true }, 'del', row(rid));
     return no('not found');
@@ -171,10 +204,11 @@ function decide({ owner, body, headers, rows, now, memory = {} }) {
     if (b.a === 'ask' || b.a === 'status') return say({ ok: true, state: 'approved' });
     if (b.a === 'get') {
       const lead = at.lead && at.lead.body ? JSON.parse(at.lead.body) : null;
-      return say({ ok: true, state: 'approved', now, latest: opened(current(rows)), progress: lead ? { [lead.channelId]: { at: Number(at.lead.at), track: lead.track } } : {} }, ...sawHim(b, now, hash));
+      return say({ ok: true, state: 'approved', now, log: !at.log || at.log.state !== 'off', latest: opened(current(rows)), progress: lead ? { [lead.channelId]: { at: Number(at.lead.at), track: lead.track } } : {} }, ...sawHim(b, now, hash));
     }
     if (b.a === 'pass') return livePass(b.topic, now);
     if (b.a === 'link') return followLink(b.url, now, memory);
+    if (b.a === 'log') return saveLog(rows, b.log, now, hash);
     if (b.a === 'seen') return say({ ok: true, state: 'approved' }, ...sawHim(b, now, hash));
     if (b.a === 'history') { const top = current(rows); return say({ ok: true, state: 'approved', versions: lists(rows).map((r) => ({ id: Number(r.ver), savedAt: Number(r.ver), houses: Number(r.code), latest: r === top })) }); }
     if (b.a === 'version') {

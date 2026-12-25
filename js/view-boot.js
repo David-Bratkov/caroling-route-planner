@@ -12,6 +12,8 @@
   if (localStorage.length !== 1) throw new Error('This browser cannot open the view safely.');
   window.WebSocket = class { constructor() { throw new Error('view only'); } };
   try { Object.defineProperty(navigator, 'geolocation', { value: undefined }); } catch { /* the run screen never asks for it here */ }
+  const real = Date.now.bind(Date);
+  Date.now = () => real() + (window.CAROL_VIEW.offset || 0); // replays run on the time they happened
   window.CAROL_VIEW = {}; // js/app.js puts show() here
   const free = (e) => e.target.closest && e.target.closest('.leaflet-container, #map-all') && !e.target.closest('a[href^="http"]');
   for (const type of ['click', 'submit', 'pointerdown', 'mousedown', 'touchstart', 'keydown', 'input', 'change', 'paste', 'drop', 'dragover']) {
