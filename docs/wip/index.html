@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Carol Route: build board</title>
-<meta name="claude:search" content="A mobile build board for the Carol Route caroling route planner. It lists what is done, what is being worked on and what is planned, and lets the owner approve or deny each planned item with a note. Looks like a simple green and white task tracker with status filters.">
+<meta name="claude:search" content="A mobile build board for the Carol Route caroling route planner. It lists what is done, what is being worked on and what is planned, and lets the owner send a note to any task or a new idea, which Claude picks up and answers under the task. Looks like a simple green and white task tracker with status filters.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -45,6 +45,16 @@ main{max-width:720px;margin:0 auto;padding:0 12px 40px}
 textarea{width:100%;margin-top:8px;font:16px "Space Grotesk",sans-serif;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:44px;resize:vertical}
 .saved{font-size:12px;color:var(--acc-t);height:16px;margin-top:4px}
 button:focus-visible,a:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.send{display:flex;gap:8px;margin-top:10px;align-items:flex-end}
+.send textarea{margin:0;flex:1}
+.send button,.newidea button{flex:none;min-height:48px;padding:0 16px;border-radius:10px;border:0;background:var(--acc);color:#fff;font:600 16px "Space Grotesk",sans-serif;cursor:pointer}
+.send button:disabled{opacity:.5}
+.thread{margin-top:10px;display:grid;gap:6px}
+.note{font-size:14px;padding:8px 10px;border-radius:10px;background:var(--soft)}
+.note .st{display:block;font-size:12px;color:var(--mute);margin-top:2px}
+.note.reply{background:transparent;border:1px solid var(--line)}
+.newidea{background:var(--card);border:1px dashed var(--acc);border-radius:14px;padding:12px 14px;margin:0 0 14px}
+.newidea h2{margin:0 0 6px;font-size:15px}
 .empty{color:var(--mute);text-align:center;padding:30px 0}
 footer{color:var(--mute);font-size:13px;text-align:center;margin-top:20px}
 </style>
@@ -62,14 +72,17 @@ footer{color:var(--mute);font-size:13px;text-align:center;margin-top:20px}
 <button data-f="done" aria-pressed="false"><b id="c-done">0</b><span>Done</span></button>
 <button data-f="all" aria-pressed="false"><b id="c-all">0</b><span>All</span></button>
 </div>
+<div class="newidea"><h2>Send Claude a new idea or change</h2><div class="send"><textarea id="idea" placeholder="Anything: a new feature, a fix, a question" aria-label="New idea for Claude"></textarea><button id="idea-send">Send</button></div><div class="saved" id="idea-saved"></div></div>
 <div class="now" id="now" hidden><h2>Working on right now</h2><p id="now-text"></p></div>
 <div id="list" aria-live="polite"><p class="empty">Loading…</p></div>
-<footer id="foot">Tap Approve or Deny on planned items. Claude reads your choices and notes before building them.</footer>
+<footer id="foot">Type a note on any task and tap Send. Claude checks every few minutes, starts a helper for that task and replies under it.</footer>
 </main>
 <script>
 {
 const $=id=>document.getElementById(id);
-let items=[],meta={},filter='decide',db=null;
+let items=[],notes=[],meta={},filter='decide',db=null;
+const stLabel={sent:'Sent, waiting for Claude',working:'Claude is working on it',done:'Done'};
+const ago=t=>{const m=Math.round((Date.now()-t)/60000);return m<1?'just now':m<60?m+' min ago':Math.round(m/60)+' h ago'};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const label={planned:'Planned','in-progress':'Working',done:'Done',blocked:'Needs you'};
 const needsDecision=i=>i.status==='planned'||i.status==='blocked';
@@ -88,10 +101,11 @@ function draw(){
     if(i.section!==sec){sec=i.section;html+=`<div class="sec">${esc(sec)}</div>`}
     const d=i.decision||'pending';
     html+=`<article class="item" data-id="${esc(i.id)}"><div class="top"><h3>${esc(i.title)}</h3><span class="pill ${esc(i.status)}">${esc(label[i.status]||i.status)}</span></div><p>${esc(i.detail)}</p>`+
-    (needsDecision(i)||i.decision&&i.decision!=='pending'?`<div class="dec"><button class="yes" aria-pressed="${d==='approved'}" data-d="approved">Approve</button><button class="no" aria-pressed="${d==='denied'}" data-d="denied">Deny</button></div><textarea placeholder="Optional note for Claude" aria-label="Note on ${esc(i.title)}">${esc(i.note||'')}</textarea><div class="saved"></div>`:'')+`</article>`;
+    `<div class="thread">${notes.filter(n=>n.itemId===i.id).sort((a,b)=>a.createdAt-b.createdAt).map(n=>`<div class="note">${esc(n.text)}<span class="st">${esc(stLabel[n.state]||n.state)} · ${ago(n.createdAt)}</span></div>`+(n.reply?`<div class="note reply">${esc(n.reply)}<span class="st">Claude</span></div>`:'')).join('')}</div>`+
+    `<div class="send"><textarea placeholder="${needsDecision(i)?'Go ahead, skip it, or change it…':'Note for Claude on this task'}" aria-label="Note on ${esc(i.title)}"></textarea><button data-send>Send</button></div><div class="saved"></div></article>`;
   }
-  const focused=document.activeElement&&document.activeElement.tagName==='TEXTAREA';
-  if(!focused)$('list').innerHTML=html;
+  const typing=[...document.querySelectorAll('#list textarea')].some(t=>t.value||t===document.activeElement);
+  if(!typing)$('list').innerHTML=html;
 }
 async function save(id,patch,el){
   if(!db){if(el)el.textContent='Sign in to claude.ai to save';return}
@@ -99,15 +113,23 @@ async function save(id,patch,el){
   catch(e){if(el)el.textContent='Could not save, try again'}
 }
 document.querySelector('.counts').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filter=b.dataset.f;document.querySelectorAll('.counts button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()});
-$('list').addEventListener('click',e=>{const b=e.target.closest('.dec button');if(!b)return;const art=b.closest('.item'),id=art.dataset.id,cur=items.find(i=>i.id===id);const d=cur.decision===b.dataset.d?'pending':b.dataset.d;cur.decision=d;art.querySelectorAll('.dec button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.d===d));save(id,{decision:d},art.querySelector('.saved'))});
-const timers={};
-$('list').addEventListener('input',e=>{if(e.target.tagName!=='TEXTAREA')return;const art=e.target.closest('.item'),id=art.dataset.id,v=e.target.value;const cur=items.find(i=>i.id===id);if(cur)cur.note=v;clearTimeout(timers[id]);timers[id]=setTimeout(()=>save(id,{note:v},art.querySelector('.saved')),700)});
-$('list').addEventListener('focusout',()=>setTimeout(draw,50));
+async function sendNote(itemId,text,btn,out){
+  text=text.trim();if(!text)return false;
+  if(!db){out.textContent='Sign in to claude.ai to send';return false}
+  btn.disabled=true;out.textContent='Sending…';
+  const id='n'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  try{await db.doc('notes/'+id).set({itemId,text,state:'sent',createdAt:Date.now()});out.textContent='Sent. Claude checks every few minutes.';btn.disabled=false;return true}
+  catch(e){out.textContent='Could not send, try again';btn.disabled=false;return false}
+}
+$('list').addEventListener('click',async e=>{const b=e.target.closest('[data-send]');if(!b)return;const art=b.closest('.item'),ta=art.querySelector('.send textarea');if(await sendNote(art.dataset.id,ta.value,b,art.querySelector('.saved')))ta.value=''});
+$('idea-send').addEventListener('click',async()=>{const ta=$('idea');if(await sendNote('new-idea',ta.value,$('idea-send'),$('idea-saved')))ta.value=''});
+$('list').addEventListener('focusout',()=>setTimeout(()=>{if(![...document.querySelectorAll('#list textarea')].some(t=>t.value))draw()},50));
 (async()=>{
   const t=setTimeout(()=>{if(!items.length)$('list').innerHTML='<p class="empty">Still loading. Make sure you are signed in to claude.ai.</p>'},10000);
   db=await window.claude?.use?.('db');
   if(!db){clearTimeout(t);$('list').innerHTML='<p class="empty">Sign in to claude.ai to see and approve items.</p>';return}
   db.collection('items').onSnapshot(s=>{clearTimeout(t);items=s.docs.map(d=>({id:d.id,...d.data()}));draw()},()=>{$('list').innerHTML='<p class="empty">Could not load items.</p>'});
+  db.collection('notes').onSnapshot(s=>{notes=s.docs.map(d=>({id:d.id,...d.data()}));draw()});
   db.doc('meta/status').onSnapshot(s=>{meta=s.exists?s.data():{};draw()});
 })();
 }

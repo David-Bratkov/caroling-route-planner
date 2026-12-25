@@ -320,20 +320,68 @@ export function loadGoogle(key) {
 
 // ---------- matrix ----------
 
-async function osrmMatrix(pts, { signal }) {
-  const url = `${OSRM_URL}/table/v1/driving/${coordString(pts)}?annotations=duration,distance`;
+// Public servers allow ~1 request/sec; chunked matrices wait this long between requests.
+export const CHUNK_SPACING_MS = 1100;
+const OSRM_MAX_POINTS = 100; // demo server table limit (coordinates per request)
+const VALHALLA_MAX_CELLS = 100; // public server: "Exceeded max locations: 100"
+
+function sleep(ms, signal) {
+  if (!ms) { throwIfAborted(signal); return Promise.resolve(); }
+  return new Promise((resolve, reject) => {
+    throwIfAborted(signal);
+    const t = setTimeout(() => { signal && signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+    function onAbort() { clearTimeout(t); reject(signal.reason instanceof Error ? signal.reason : abortError()); }
+    signal && signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// Run fetchBlock(srcRange, dstRange) for every block and write results into
+// full n x n matrices. Blocks run sequentially with `spacing` ms between them.
+async function assembleBlocks(n, blockSize, spacing, signal, fetchBlock) {
+  const durations = emptyMatrix(n), distances = emptyMatrix(n);
+  let first = true;
+  for (const [sa, sb] of chunks(n, blockSize)) for (const [ta, tb] of chunks(n, blockSize)) {
+    if (!first) await sleep(spacing, signal);
+    first = false;
+    const m = await fetchBlock([sa, sb], [ta, tb]);
+    for (let i = sa; i < sb; i++) for (let j = ta; j < tb; j++) {
+      durations[i][j] = m.durations?.[i - sa]?.[j - ta] ?? null;
+      distances[i][j] = m.distances?.[i - sa]?.[j - ta] ?? null;
+    }
+  }
+  return { durations, distances };
+}
+
+async function osrmTable(coords, query, signal) {
+  const url = `${OSRM_URL}/table/v1/driving/${coordString(coords)}?${query}annotations=duration,distance`;
   const data = await fetchJson(url, { label: 'OSRM', signal });
   if (data.code !== 'Ok') throw new Error(`OSRM: ${data.code} ${data.message || ''}`.trim());
   return { durations: data.durations, distances: data.distances };
 }
 
-export function parseValhallaMatrix(data, n) {
-  const durations = emptyMatrix(n), distances = emptyMatrix(n);
+async function osrmMatrix(pts, { signal, spacing = CHUNK_SPACING_MS }) {
+  if (pts.length <= OSRM_MAX_POINTS) return osrmTable(pts, '', signal);
+  // Blocks of 50 sources x 50 destinations: each request sends <= 100 coordinates.
+  const half = OSRM_MAX_POINTS / 2;
+  return assembleBlocks(pts.length, half, spacing, signal, ([sa, sb], [ta, tb]) => {
+    const src = pts.slice(sa, sb), dst = pts.slice(ta, tb);
+    const idx = (a, b) => Array.from({ length: b - a }, (_, k) => a + k).join(';');
+    const q = `sources=${idx(0, src.length)}&destinations=${idx(src.length, src.length + dst.length)}&`;
+    return osrmTable([...src, ...dst], q, signal);
+  });
+}
+
+// Parse a Valhalla sources_to_targets response into rows x cols matrices
+// (rows = sources, cols = targets; cols defaults to rows).
+export function parseValhallaMatrix(data, rows, cols = rows) {
+  const durations = Array.from({ length: rows }, () => Array(cols).fill(null));
+  const distances = Array.from({ length: rows }, () => Array(cols).fill(null));
+  const n = cols;
   const toMeters = data.units === 'miles' ? 1609.344 : 1000;
   const stt = data.sources_to_targets;
   if (stt && !Array.isArray(stt) && stt.durations) {
     // newer compact (verbose=false) format: {durations:[[s]], distances:[[km]]}
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
       const t = stt.durations?.[i]?.[j], d = stt.distances?.[i]?.[j];
       durations[i][j] = t == null ? null : t;
       distances[i][j] = d == null ? null : d * toMeters;
@@ -351,13 +399,19 @@ export function parseValhallaMatrix(data, n) {
   return { durations, distances };
 }
 
-async function valhallaMatrix(pts, { signal }) {
+async function valhallaMatrix(pts, { signal, spacing = CHUNK_SPACING_MS }) {
   const locs = pts.map((p) => ({ lat: p.lat, lon: p.lng }));
-  const body = JSON.stringify({ sources: locs, targets: locs, costing: 'auto', units: 'kilometers' });
-  const data = await fetchJson(`${VALHALLA_URL}/sources_to_targets`, {
-    label: 'Valhalla', signal, method: 'POST', body, headers: { 'Content-Type': 'application/json' },
+  // sources x targets must stay <= 100 cells per request, so use 10x10 blocks.
+  const block = Math.floor(Math.sqrt(VALHALLA_MAX_CELLS));
+  return assembleBlocks(pts.length, block, spacing, signal, async ([sa, sb], [ta, tb]) => {
+    const body = JSON.stringify({
+      sources: locs.slice(sa, sb), targets: locs.slice(ta, tb), costing: 'auto', units: 'kilometers',
+    });
+    const data = await fetchJson(`${VALHALLA_URL}/sources_to_targets`, {
+      label: 'Valhalla', signal, method: 'POST', body, headers: { 'Content-Type': 'application/json' },
+    });
+    return parseValhallaMatrix(data, sb - sa, tb - ta);
   });
-  return parseValhallaMatrix(data, pts.length);
 }
 
 export function straightMatrix(pts) {
@@ -433,15 +487,16 @@ async function googleMatrix(pts, { departureTime, signal }) {
   return { durations, distances };
 }
 
-export async function getMatrix(points, { provider = 'osrm', departureTime, signal } = {}) {
+// chunkSpacingMs: delay between chunked requests (default 1100; tests pass 0).
+export async function getMatrix(points, { provider = 'osrm', departureTime, signal, chunkSpacingMs = CHUNK_SPACING_MS } = {}) {
   const pts = normalizePoints(points);
   const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
   let m;
   if (pts.length === 0) m = { durations: [], distances: [] };
   else if (provider === 'straight') m = straightMatrix(pts);
   else if (pts.length === 1) m = { durations: [[0]], distances: [[0]] };
-  else if (provider === 'osrm') m = await osrmMatrix(pts, { signal });
-  else if (provider === 'valhalla') m = await valhallaMatrix(pts, { signal });
+  else if (provider === 'osrm') m = await osrmMatrix(pts, { signal, spacing: chunkSpacingMs });
+  else if (provider === 'valhalla') m = await valhallaMatrix(pts, { signal, spacing: chunkSpacingMs });
   else if (provider === 'google') m = await googleMatrix(pts, { departureTime, signal });
   else throw new Error(`Unknown matrix provider: ${provider}`);
   const ms = Math.round((typeof performance !== 'undefined' ? performance : Date).now() - t0);

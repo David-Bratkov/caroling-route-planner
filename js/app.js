@@ -431,6 +431,52 @@ function pushStop(route, place, publicName = '') {
   return s;
 }
 
+
+// ------------------------------------------------------------------ maps links
+// A pasted Google Maps / Apple Maps link becomes an address or coordinates.
+// Short links (maps.app.goo.gl) need the small server helper at ../api/resolve,
+// which exists on the self-hosted demo; on a static host we ask for the address.
+const MAPS_LINK = /^https?:\/\/(?:[a-z0-9-]+\.)*(?:google\.[a-z.]+|goo\.gl|maps\.app\.goo\.gl|apple\.com)\//i;
+const SHORT_LINK = /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl)\//i;
+
+export function parseMapsUrl(url) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  const at = u.pathname.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+  for (const k of ['q', 'query', 'daddr', 'destination', 'address']) {
+    const v = u.searchParams.get(k);
+    if (!v) continue;
+    const ll = v.match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/);
+    if (ll) return { lat: +ll[1], lng: +ll[2] };
+    return { text: v.replace(/\+/g, ' ') };
+  }
+  const ll = u.searchParams.get('ll');
+  if (ll) { const m = ll.split(',').map(Number); if (m.length === 2 && m.every(Number.isFinite)) return { lat: m[0], lng: m[1] }; }
+  const place = u.pathname.match(/\/place\/([^/]+)/);
+  if (place) return { text: decodeURIComponent(place[1]).replace(/\+/g, ' ') };
+  if (at) return { lat: +at[1], lng: +at[2] };
+  return null;
+}
+
+async function placeFromMapsLink(text, bias) {
+  let url = text.trim();
+  if (SHORT_LINK.test(url)) {
+    const r = await fetch(new URL('../api/resolve?u=' + encodeURIComponent(url), import.meta.url)).catch(() => null);
+    if (!r || !r.ok) throw new Error('Short map links only work on the hosted demo. Open the link and paste the address text instead.');
+    url = (await r.json()).url;
+  }
+  const hit = parseMapsUrl(url);
+  if (!hit) throw new Error('Could not read an address from that map link. Paste the address text instead.');
+  if (hit.text) return geocode(hit.text, { provider: 'photon', bias });
+  return { label: `Pin at ${hit.lat.toFixed(5)}, ${hit.lng.toFixed(5)}`, lat: hit.lat, lng: hit.lng, source: 'link' };
+}
+
+/** Address text or a maps link -> place (or null). */
+async function lookupAny(text, bias) {
+  if (MAPS_LINK.test(text.trim())) return placeFromMapsLink(text, bias);
+  return geocode(text, { provider: 'photon', bias });
+}
+
 let stopAc = null;
 let adding = false;
 
@@ -453,16 +499,18 @@ async function onAddSubmit(e) {
   err.textContent = '';
   const text = $('#stop-address').value.trim();
   if (!text) { err.textContent = 'Type an address first.'; $('#stop-address').focus(); return; }
-  // Enter with suggestions showing: take the top one.
-  if (!$('#stop-address-list').hidden && await stopAc.pickFirst()) return;
+  // Enter with suggestions showing: take the top one (not for pasted map links).
+  const isLink = MAPS_LINK.test(text);
+  if (!isLink && !$('#stop-address-list').hidden && await stopAc.pickFirst()) return;
   adding = true;
   $('#add-stop-btn').disabled = true;
   stopAc.cancel();
   let place = null;
-  try { place = await geocode(text, { provider: 'photon', bias: route.start }); } catch { place = null; }
+  let why = '';
+  try { place = await lookupAny(text, route.start); } catch (ex) { place = null; why = isLink ? ex.message : ''; }
   adding = false;
   $('#add-stop-btn').disabled = false;
-  if (!place) { err.textContent = 'Could not find that address. Try adding the city, or pick a suggestion.'; return; }
+  if (!place) { err.textContent = why || 'Could not find that address. Try adding the city, or pick a suggestion.'; return; }
   await addStopFromPlace(place);
 }
 
@@ -480,7 +528,7 @@ async function bulkAdd() {
     status.textContent = `Looking up ${i + 1} of ${lines.length}: ${addr}`;
     const t0 = Date.now();
     try {
-      const place = await geocode(addr, { provider: 'photon', bias: route.start });
+      const place = await lookupAny(addr, route.start);
       if (place) { pushStop(route, place, name || ''); added++; renderStops(); renderMap(route); } else failed.push(lines[i]);
     } catch { failed.push(lines[i]); }
     const wait = 1000 - (Date.now() - t0);
@@ -1453,12 +1501,34 @@ function wire() {
   });
 }
 
+// Self-hosted demo only: data/starter.json (git-ignored, never on the public site)
+// adds the organizer's own routes once, so they show up on every device.
+async function loadStarter() {
+  try {
+    const r = await fetch(new URL('../data/starter.json', import.meta.url), { cache: 'no-store' });
+    if (!r.ok) return;
+    const data = await r.json();
+    let added = 0;
+    for (const raw of data.routes || []) {
+      if (state.routes.some((x) => x.id === raw.id)) continue;
+      const route = store.newRoute({ ...raw, stops: (raw.stops || []).map((st) => store.newStop(st)) });
+      state.routes.push(ensureIds(route));
+      added++;
+    }
+    if (!added) return;
+    if (!state.activeRouteId) state.activeRouteId = state.routes[0].id;
+    persist();
+    showView();
+  } catch { /* no starter file: normal on the public site */ }
+}
+
 function init() {
   state.routes.forEach(ensureIds);
   if (!state.activeRouteId && state.routes[0]) state.activeRouteId = state.routes[0].id;
   wire();
   if (!location.hash) history.replaceState(null, '', '#admin');
   showView();
+  loadStarter();
 }
 
 init();

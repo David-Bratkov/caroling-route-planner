@@ -1,37 +1,49 @@
-// Real round trip against ntfy.sh: publish one status to a random test topic,
-// then read it back with ?poll=1&since=latest. Two or three HTTP requests total.
-// Run: node test/live-e2e.mjs
+// Real round trip through a public MQTT broker: publish one retained status to
+// a random test channel, then open a fresh subscriber and receive it, then
+// clear the retained message.
+// Needs mqtt.js (not a project dependency). Run with:
+//   MQTT_MODULE=/path/to/node_modules/mqtt/build/index.js node test/live-e2e.mjs
+// Optional: BROKER=wss://broker.emqx.io:8084/mqtt
 import assert from 'node:assert/strict';
-import { newChannelId, buildStatus, publishStatus, topicFor } from '../js/live.js';
+import { pathToFileURL } from 'node:url';
+import { newChannelId, buildStatus, publishStatus, subscribe, closePublisher, topicFor, DEFAULT_BROKERS } from '../js/live.js';
 
-const base = process.env.NTFY_BASE || 'https://ntfy.sh';
+const modPath = process.env.MQTT_MODULE || 'mqtt';
+const mod = await import(modPath.startsWith('/') ? pathToFileURL(modPath).href : modPath);
+const mqttImpl = typeof mod.connect === 'function' ? mod : mod.default;
+const brokers = process.env.BROKER ? [process.env.BROKER] : DEFAULT_BROKERS;
+
 const channelId = 'e2etest' + newChannelId();
 const stops = [
   { token: 'aaaaaaaaaa', publicLabel: 'The Smiths', address: 'SHOULD NOT LEAK' },
   { token: 'bbbbbbbbbb', publicLabel: 'The Lees', address: 'SHOULD NOT LEAK' },
 ];
-const status = buildStatus({ routeName: 'E2E test', stops, currentIndex: 0, state: 'at-stop', etaNextMs: 180000 });
+const status = buildStatus({ routeName: 'E2E test', stops, currentIndex: 0, state: 'traveling', etaNextMs: 180000 });
 
-const res = await publishStatus(channelId, status, { base, retries: 1 });
+const t0 = Date.now();
+const res = await publishStatus(channelId, status, { mqttImpl, brokers, retries: 1 });
 assert.equal(res.ok, true, 'publish failed: ' + JSON.stringify(res));
-console.log('published', topicFor(channelId), 'id', res.id);
+console.log(`published retained to ${topicFor(channelId)} via ${brokers[0]} in ${Date.now() - t0}ms`);
 
-// ntfy.sh batches cache writes, so a read right after publish can come back
-// empty. Wait a moment, and allow one retry (3 requests max in total).
-let lines = [];
-for (let i = 0; i < 2 && lines.length === 0; i++) {
-  await new Promise((r) => setTimeout(r, 2500 * (i + 1)));
-  const r = await fetch(`${base}/${topicFor(channelId)}/json?poll=1&since=latest`);
-  assert.equal(r.status, 200);
-  lines = (await r.text()).split('\n').filter(Boolean).map((l) => JSON.parse(l));
-}
-assert.equal(lines.length, 1, 'expected exactly the latest message');
-const msg = lines[0];
-assert.equal(msg.event, 'message');
-assert.equal(msg.id, res.id);
-assert.ok(!msg.attachment, 'message must not be turned into an attachment');
-const back = JSON.parse(msg.message);
-assert.deepEqual(back, status);
-assert.ok(!msg.message.includes('SHOULD NOT LEAK'));
-console.log('read back OK; expires', msg.expires ? new Date(msg.expires * 1000).toISOString() : 'n/a',
-  `(${msg.expires ? ((msg.expires - msg.time) / 3600).toFixed(1) + 'h cache' : ''})`);
+// A brand new subscriber (separate connection) must get it from the retained store.
+const t1 = Date.now();
+const states = [];
+const got = await new Promise((resolve, reject) => {
+  const timer = setTimeout(() => { unsub(); reject(new Error('no retained message within 15s; states ' + states)); }, 15000);
+  const unsub = subscribe(channelId, (s) => { clearTimeout(timer); unsub(); resolve(s); }, { mqttImpl, brokers, onState: (s) => states.push(s) });
+});
+assert.deepEqual(got, status);
+assert.ok(!JSON.stringify(got).includes('SHOULD NOT LEAK'));
+console.log(`fresh subscriber received retained status in ${Date.now() - t1}ms; states ${states.join(' > ')}`);
+
+// Clean up: an empty retained payload deletes the retained message.
+const c = mqttImpl.connect(brokers[0], { reconnectPeriod: 0, connectTimeout: 8000 });
+await new Promise((resolve) => {
+  c.on('connect', () => c.publish(topicFor(channelId), '', { qos: 1, retain: true }, () => resolve()));
+  c.on('error', () => resolve());
+  setTimeout(resolve, 8000);
+});
+c.end(true);
+closePublisher();
+console.log('OK');
+process.exit(0);

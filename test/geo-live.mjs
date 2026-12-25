@@ -42,6 +42,24 @@ for (const provider of ['osrm', 'valhalla']) {
 }
 mats.straight = await getMatrix(LANDMARKS, { provider: 'straight' });
 
+// 12 points = 144 cells, over the public Valhalla 100-cell limit: must chunk (4 requests).
+const TWELVE = Array.from({ length: 12 }, (_, i) => ({
+  lat: 45.62 + 0.004 * (i % 4) + 0.006 * Math.floor(i / 4),
+  lng: -122.68 + 0.012 * (i % 4),
+}));
+await step('valhalla 12-point chunked', async () => {
+  const v = await getMatrix(TWELVE, { provider: 'valhalla' });
+  const o = await getMatrix(TWELVE, { provider: 'osrm' });
+  let nulls = 0, maxDiff = 0;
+  for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) {
+    if (v.durations[i][j] == null) { nulls++; continue; }
+    maxDiff = Math.max(maxDiff, Math.abs(v.durations[i][j] - o.durations[i][j]));
+  }
+  if (v.durations.length !== 12 || v.durations.some((r) => r.length !== 12)) throw new Error('bad shape');
+  if (nulls) throw new Error(`${nulls} null cells`);
+  console.log(`Valhalla 12x12 chunked OK (${v.ms} ms, 4 requests), max diff vs OSRM ${(maxDiff / 60).toFixed(1)} min`);
+});
+
 await step('osrm route', async () => {
   const line = await getRouteLine(LANDMARKS, { provider: 'osrm' });
   if (line.length <= LANDMARKS.length) throw new Error('got straight fallback, not road geometry');

@@ -252,3 +252,82 @@ test('PROVIDERS metadata is well formed', () => {
   assert.ok(PROVIDERS.some((p) => p.kind === 'matrix' && p.id === 'osrm'));
   assert.ok(PROVIDERS.some((p) => p.kind === 'autocomplete' && p.id === 'photon'));
 });
+
+// ---------- chunked matrices ----------
+
+// Point i sits at lat 45 + i/1000, so a mock can recover the global index.
+const grid = (n) => Array.from({ length: n }, (_, i) => ({ lat: 45 + i / 1000, lng: -122.6 }));
+const idxOfLat = (lat) => Math.round((lat - 45) * 1000);
+
+test('getMatrix(valhalla) chunks into <=100-cell blocks and assembles the full matrix', async () => {
+  const n = 23;
+  mockFetch((url, opts) => {
+    const { sources, targets } = JSON.parse(opts.body);
+    assert.ok(sources.length * targets.length <= 100, `block too big: ${sources.length}x${targets.length}`);
+    const stt = sources.map((s, si) => targets.map((t, ti) => {
+      const i = idxOfLat(s.lat), j = idxOfLat(t.lat);
+      return { from_index: si, to_index: ti, time: i === 5 && j === 7 ? null : i * 100 + j, distance: (i * 100 + j) / 1000 };
+    }));
+    return { body: { units: 'kilometers', sources_to_targets: stt } };
+  });
+  const m = await getMatrix(grid(n), { provider: 'valhalla', chunkSpacingMs: 0 });
+  assert.equal(calls.length, 9); // ceil(23/10)^2
+  assert.equal(m.durations.length, n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    if (i === 5 && j === 7) { assert.equal(m.durations[i][j], null); continue; }
+    assert.equal(m.durations[i][j], i * 100 + j, `duration ${i},${j}`);
+    assert.ok(Math.abs(m.distances[i][j] - (i * 100 + j)) < 1e-9, `distance ${i},${j}`);
+  }
+});
+
+test('getMatrix(valhalla) with <=10 points sends one request', async () => {
+  mockFetch((url, opts) => {
+    const { sources, targets } = JSON.parse(opts.body);
+    return { body: { sources_to_targets: sources.map((s, i) => targets.map((t, j) => ({ from_index: i, to_index: j, time: 1, distance: 1 }))) } };
+  });
+  await getMatrix(grid(10), { provider: 'valhalla', chunkSpacingMs: 0 });
+  assert.equal(calls.length, 1);
+});
+
+test('chunked requests are spaced out and abortable during the wait', async () => {
+  mockFetch((url, opts) => {
+    const { sources, targets } = JSON.parse(opts.body);
+    return { body: { sources_to_targets: sources.map((s, i) => targets.map((t, j) => ({ from_index: i, to_index: j, time: 1, distance: 1 }))) } };
+  });
+  const t0 = Date.now();
+  await getMatrix(grid(11), { provider: 'valhalla', chunkSpacingMs: 50 }); // 4 blocks, 3 waits
+  assert.ok(Date.now() - t0 >= 140, `elapsed ${Date.now() - t0}`);
+  const ac = new AbortController();
+  const p = getMatrix(grid(11), { provider: 'valhalla', chunkSpacingMs: 10000, signal: ac.signal });
+  setTimeout(() => ac.abort(), 20);
+  await assert.rejects(p, { name: 'AbortError' });
+});
+
+test('getMatrix(osrm) chunks over 100 points using sources/destinations', async () => {
+  const n = 130;
+  const pts = grid(n);
+  mockFetch((url) => {
+    const u = new URL(url);
+    const coords = u.pathname.split('/').pop().split(';').map((c) => +c.split(',')[1]);
+    assert.ok(coords.length <= 100, `too many coords: ${coords.length}`);
+    const src = u.searchParams.get('sources').split(';').map(Number);
+    const dst = u.searchParams.get('destinations').split(';').map(Number);
+    const cell = (si, di) => idxOfLat(coords[si]) * 1000 + idxOfLat(coords[di]);
+    return { body: { code: 'Ok',
+      durations: src.map((s) => dst.map((d) => cell(s, d))),
+      distances: src.map((s) => dst.map((d) => cell(s, d) * 2)) } };
+  });
+  const m = await getMatrix(pts, { provider: 'osrm', chunkSpacingMs: 0 });
+  assert.equal(calls.length, 9); // ceil(130/50)^2
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    assert.equal(m.durations[i][j], i * 1000 + j);
+    assert.equal(m.distances[i][j], (i * 1000 + j) * 2);
+  }
+});
+
+test('getMatrix(osrm) with 100 points sends one plain request', async () => {
+  mockFetch(() => ({ body: { code: 'Ok', durations: [], distances: [] } }));
+  await getMatrix(grid(100), { provider: 'osrm' });
+  assert.equal(calls.length, 1);
+  assert.ok(!calls[0].url.includes('sources='));
+});

@@ -2,19 +2,32 @@
 //
 // The leader's phone keeps the full route private. It publishes only a minimal
 // status (route name, state, current and next public labels, and how many stops
-// away each remaining house is, keyed by an opaque per-house token) to a public
-// ntfy.sh topic named `carol-<channelId>`. Household pages subscribe and render
-// only what concerns them. Addresses and coordinates are never published.
+// away each remaining house is, keyed by an opaque per-house token) as a
+// RETAINED MQTT message on `carolroute/v1/<channelId>`, over secure WebSocket
+// to a public broker. Retained means a household page that opens later gets the
+// latest status immediately. Addresses and coordinates are never published.
 //
-// Plain ES module, no dependencies. Works in browsers; in Node pass fetchImpl /
-// EventSourceImpl through options.
+// Transport: mqtt.js v5, lazily imported from a CDN as an ES module. (ntfy.sh
+// was dropped: it rejects publishes that carry an Origin header, so browsers
+// cannot publish.) Tests and Node inject a client library via opts.mqttImpl.
+//
+// Plain ES module, no build step, no npm deps.
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const STATES = new Set(['not-started', 'at-stop', 'traveling', 'finished']);
 const MAX_LABEL = 40;
 const MAX_ROUTE_NAME = 60;
-export const MAX_MESSAGE_BYTES = 4096; // ntfy turns bigger bodies into attachments
-export const DEFAULT_BASE = 'https://ntfy.sh';
+export const MAX_MESSAGE_BYTES = 16384; // our status is tiny; guard against runaway input
+export const MQTT_CDN = 'https://unpkg.com/mqtt@5.10.1/dist/mqtt.esm.js';
+// Tried in order; we rotate to the next one after repeated connect failures.
+// Checked 2026-12-25: HiveMQ keeps retained messages. test.mosquitto.org was
+// refusing connections that day. EMQX's public broker connects but did NOT
+// deliver retained messages, so it is a live-updates-only last resort.
+export const DEFAULT_BROKERS = [
+  'wss://broker.hivemq.com:8884/mqtt',
+  'wss://test.mosquitto.org:8081',
+  'wss://broker.emqx.io:8084/mqtt',
+];
 
 function randomId(len) {
   // 64-symbol alphabet and 256 values per byte: byte & 63 is unbiased.
@@ -32,10 +45,10 @@ export function newChannelId() { return randomId(20); }
 export function newStopToken() { return randomId(10); }
 
 export function topicFor(channelId) {
-  if (typeof channelId !== 'string' || !/^[A-Za-z0-9_-]{1,58}$/.test(channelId)) {
+  if (typeof channelId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(channelId)) {
     throw new Error('invalid channelId');
   }
-  return 'carol-' + channelId;
+  return 'carolroute/v1/' + channelId;
 }
 
 function cleanText(s, max) {
@@ -88,41 +101,176 @@ export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNex
   };
 }
 
+// -------------------------------------------------------------- transport
+
+let mqttLibPromise = null;
+async function loadMqtt(opts) {
+  if (opts.mqttImpl) return opts.mqttImpl;
+  if (!mqttLibPromise) {
+    mqttLibPromise = import(/* @vite-ignore */ opts.mqttUrl || MQTT_CDN)
+      .then((m) => {
+        const lib = m && typeof m.connect === 'function' ? m : m.default;
+        if (!lib || typeof lib.connect !== 'function') throw new Error('mqtt library has no connect()');
+        return lib;
+      })
+      .catch((e) => { mqttLibPromise = null; throw e; });
+  }
+  return mqttLibPromise;
+}
+
+const toText = (payload) => {
+  if (typeof payload === 'string') return payload;
+  try { return new TextDecoder().decode(payload); } catch { return String(payload ?? ''); }
+};
+
+/**
+ * One MQTT connection with broker failover. mqtt.js auto-reconnects to the
+ * same broker; after `failoverAfter` consecutive failed attempts we close it
+ * and move on to the next broker in the list (cycling).
+ * hooks: onConnect(client), onDown(failCount), onMessage(topic, text)
+ */
+function openConnection(lib, brokers, hooks, { reconnectMs = 3000, connectTimeoutMs = 8000, failoverAfter = 3 } = {}) {
+  let idx = 0;
+  let client = null;
+  let fails = 0;
+  let closed = false;
+  let connected = false;
+
+  const start = () => {
+    if (closed) return;
+    const url = brokers[idx % brokers.length];
+    fails = 0;
+    const c = lib.connect(url, {
+      clientId: 'carol_' + randomId(12),
+      clean: true,
+      keepalive: 30,
+      reconnectPeriod: reconnectMs,
+      connectTimeout: connectTimeoutMs,
+      protocolVersion: 4,
+    });
+    client = c;
+    c.on('connect', () => {
+      if (closed || c !== client) return;
+      fails = 0;
+      connected = true;
+      hooks.onConnect?.(c, url);
+    });
+    c.on('message', (topic, payload) => {
+      if (!closed && c === client) hooks.onMessage?.(topic, toText(payload));
+    });
+    const down = () => {
+      if (closed || c !== client) return;
+      if (connected) { connected = false; fails = 0; }
+      fails++;
+      hooks.onDown?.(fails);
+      if (fails >= failoverAfter && brokers.length > 1) {
+        client = null;
+        try { c.end(true); } catch { /* ignore */ }
+        idx++;
+        start();
+      }
+    };
+    c.on('close', down);
+    c.on('error', () => {}); // 'close' follows; keep errors from throwing
+  };
+
+  start();
+  return {
+    get client() { return client; },
+    get connected() { return connected && !!client && client.connected !== false; },
+    end() {
+      closed = true;
+      if (client) { try { client.end(true); } catch { /* ignore */ } }
+      client = null;
+    },
+  };
+}
+
 // ---------------------------------------------------------------- publish
 
-const publishers = new Map(); // key base|topic -> coalescing state
+const publishers = new Map(); // key topic -> coalescing state
+const connections = new Map(); // key broker list -> shared publisher connection
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function publisherConnection(opts) {
+  const brokers = opts.brokers || DEFAULT_BROKERS;
+  const key = brokers.join('|') + (opts.mqttImpl ? '|injected' : '');
+  let entry = connections.get(key);
+  if (!entry) {
+    const lib = await loadMqtt(opts);
+    entry = connections.get(key);
+    if (!entry) {
+      const waiters = new Set();
+      const conn = openConnection(lib, brokers, {
+        onConnect: () => { for (const w of waiters) w(); waiters.clear(); },
+      }, opts);
+      entry = { lib, conn, waiters };
+      connections.set(key, entry);
+    }
+  }
+  return entry;
+}
+
+function waitConnected(entry, timeoutMs) {
+  if (entry.conn.connected) return Promise.resolve(entry.conn.client);
+  return new Promise((resolve, reject) => {
+    const done = () => { clearTimeout(t); resolve(entry.conn.client); };
+    const t = setTimeout(() => { entry.waiters.delete(done); reject(new Error('not connected to broker')); }, timeoutMs);
+    entry.waiters.add(done);
+  });
+}
+
+/** Close the shared publisher connection(s). Mostly for tests and page unload. */
+export function closePublisher() {
+  for (const e of connections.values()) e.conn.end();
+  connections.clear();
+  for (const p of publishers.values()) if (p.timer) clearTimeout(p.timer);
+  publishers.clear();
+}
+
 /**
- * POST the status JSON as the plain-text message body to base/carol-<id>.
- * Calls within `coalesceMs` (2s) of the previous send are merged: only the
- * latest status is sent, and every merged caller gets that send's result.
- * Failed sends retry with exponential backoff unless a newer status supersedes.
- * Resolves {ok:true, id, attempts} or {ok:false, error, attempts}; never rejects
- * for network errors (throws synchronously-ish only for invalid input).
+ * Publish the status JSON as a retained, QoS 1 message on
+ * carolroute/v1/<channelId>. Calls within `coalesceMs` (2s) of the previous
+ * send are merged: only the latest status is sent, and every merged caller
+ * gets that send's result. Failed sends retry with exponential backoff unless
+ * a newer status supersedes. Resolves {ok:true, attempts} or
+ * {ok:false, error, attempts}; rejects only for invalid input.
  */
 export function publishStatus(channelId, status, opts = {}) {
   const {
-    base = DEFAULT_BASE,
-    fetchImpl = globalThis.fetch,
     coalesceMs = 2000,
     retries = 4,
     retryBaseMs = 1000,
+    sendTimeoutMs = 10000,
   } = opts;
-  const url = base.replace(/\/+$/, '') + '/' + topicFor(channelId);
+  let topic;
+  try { topic = topicFor(channelId); } catch (e) { return Promise.reject(e); }
   const body = JSON.stringify(status);
   if (new TextEncoder().encode(body).length > MAX_MESSAGE_BYTES) {
-    return Promise.reject(new Error('status exceeds ntfy message size limit'));
+    return Promise.reject(new Error('status too large'));
   }
 
-  let p = publishers.get(url);
+  let p = publishers.get(topic);
   if (!p) {
-    p = { lastSentAt: -Infinity, timer: null, pending: null, waiters: [], inFlight: false };
-    publishers.set(url, p);
+    p = { lastSentAt: -Infinity, timer: null, pending: null, waiters: [], inFlight: false, opts };
+    publishers.set(topic, p);
   }
   p.pending = body;
+  p.opts = opts;
   const result = new Promise((resolve) => p.waiters.push(resolve));
+
+  const sendOnce = async (payload) => {
+    const entry = await publisherConnection(p.opts);
+    const client = await waitConnected(entry, sendTimeoutMs);
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('publish timed out')), sendTimeoutMs);
+      client.publish(topic, payload, { qos: 1, retain: true }, (err) => {
+        clearTimeout(t);
+        if (err) reject(err); else resolve();
+      });
+    });
+  };
 
   const flush = async () => {
     p.timer = null;
@@ -136,28 +284,17 @@ export function publishStatus(channelId, status, opts = {}) {
     let res;
     for (let attempt = 1; ; attempt++) {
       try {
-        const r = await fetchImpl(url, {
-          method: 'POST',
-          // text/plain keeps it a CORS "simple request" (no preflight).
-          headers: { 'Content-Type': 'text/plain' },
-          body: sendBody,
-        });
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        let id = null;
-        try { id = (await r.json())?.id ?? null; } catch { /* body optional */ }
-        res = { ok: true, id, attempts: attempt };
+        await sendOnce(sendBody);
+        res = { ok: true, attempts: attempt };
         break;
       } catch (err) {
+        const msg = String(err?.message || err);
         if (attempt > retries || p.pending != null) {
-          // Out of retries, or a newer status will be sent instead.
-          res = { ok: false, error: String(err?.message || err), attempts: attempt, superseded: p.pending != null };
+          res = { ok: false, error: msg, attempts: attempt, superseded: p.pending != null };
           break;
         }
         await sleep(retryBaseMs * 2 ** (attempt - 1));
-        if (p.pending != null) {
-          res = { ok: false, error: String(err?.message || err), attempts: attempt, superseded: true };
-          break;
-        }
+        if (p.pending != null) { res = { ok: false, error: msg, attempts: attempt, superseded: true }; break; }
       }
     }
     p.inFlight = false;
@@ -180,129 +317,64 @@ export function publishStatus(channelId, status, opts = {}) {
 
 // -------------------------------------------------------------- subscribe
 
-function parseStatus(raw) {
-  // raw is an ntfy message object; our payload is JSON in raw.message.
-  if (!raw || raw.event !== 'message' || typeof raw.message !== 'string') return null;
+export function parseStatus(text) {
+  if (typeof text !== 'string' || !text) return null; // empty = retained message cleared
   let s;
-  try { s = JSON.parse(raw.message); } catch { return null; }
+  try { s = JSON.parse(text); } catch { return null; }
   if (!s || s.v !== 1 || typeof s.updatedAt !== 'number' || !STATES.has(s.state)) return null;
   if (typeof s.away !== 'object' || s.away === null) return null;
   return s;
 }
 
 /**
- * Subscribe to a channel. Fetches the latest cached message first
- * (?poll=1&since=latest), then streams via EventSource on /sse. After
- * `maxSseErrors` consecutive errors it polls every `pollMs` (10s), retrying
- * SSE every `sseRetryMs`. Returns an unsubscribe function.
+ * Subscribe to a channel. The broker delivers the retained (latest) status
+ * right after subscribing, then live updates. Older or duplicate updatedAt
+ * values are ignored. onState gets 'connecting' | 'live' | 'offline'; the
+ * connection auto-reconnects and fails over between brokers. Throws
+ * synchronously for an invalid channelId. Returns unsubscribe().
  */
 export function subscribe(channelId, onStatus, opts = {}) {
-  const {
-    base = DEFAULT_BASE,
-    onState = () => {},
-    fetchImpl = globalThis.fetch,
-    EventSourceImpl = globalThis.EventSource,
-    pollMs = 10000,
-    maxSseErrors = 3,
-    sseRetryMs = 120000,
-  } = opts;
-  const root = base.replace(/\/+$/, '') + '/' + topicFor(channelId);
+  const { onState = () => {}, brokers = DEFAULT_BROKERS, offlineAfter = 2 } = opts;
+  const topic = topicFor(channelId);
   let closed = false;
+  let conn = null;
   let lastUpdatedAt = -Infinity;
-  let lastId = null;
-  let es = null;
-  let sseErrors = 0;
-  let pollTimer = null;
-  let polling = false;
-  let pollingSince = 0;
   let state = null;
-
   const setState = (s) => { if (s !== state && !closed) { state = s; onState(s); } };
 
-  const handle = (raw) => {
-    if (closed || !raw) return;
-    if (raw.id) lastId = raw.id;
-    const s = parseStatus(raw);
-    if (!s || s.updatedAt <= lastUpdatedAt) return;
-    lastUpdatedAt = s.updatedAt;
-    onStatus(s);
-  };
-
-  const pollOnce = async () => {
-    const since = lastId ? encodeURIComponent(lastId) : 'latest';
-    const r = await fetchImpl(`${root}/json?poll=1&since=${since}`, { cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const text = await r.text();
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue;
-      try { handle(JSON.parse(line)); } catch { /* skip bad line */ }
-    }
-  };
-
-  const openSse = () => {
+  let retryTimer = null;
+  const start = () => loadMqtt(opts).then((lib) => {
     if (closed) return;
-    if (typeof EventSourceImpl !== 'function') { startPolling(); return; }
-    setState('connecting');
-    sseErrors = 0;
-    es = new EventSourceImpl(`${root}/sse`);
-    es.onopen = () => { sseErrors = 0; stopPolling(); setState('live'); };
-    es.onmessage = (ev) => {
-      sseErrors = 0;
-      if (state !== 'live') { stopPolling(); setState('live'); }
-      try { handle(JSON.parse(ev.data)); } catch { /* ignore */ }
-    };
-    es.onerror = () => {
-      if (closed) return;
-      sseErrors++;
-      if (sseErrors >= maxSseErrors) {
-        try { es.close(); } catch { /* ignore */ }
-        es = null;
-        startPolling();
-      } else {
-        setState('connecting');
-      }
-    };
-  };
-
-  const pollTick = async () => {
-    pollTimer = null;
-    if (closed || !polling) return;
-    try {
-      await pollOnce();
-      setState('polling');
-    } catch {
-      setState('offline');
-    }
-    if (closed || !polling) return;
-    if (typeof EventSourceImpl === 'function' && Date.now() - pollingSince >= sseRetryMs) {
-      stopPolling();
-      openSse();
-      return;
-    }
-    pollTimer = setTimeout(pollTick, pollMs);
-  };
-
-  function startPolling() {
-    if (polling || closed) return;
-    polling = true;
-    pollingSince = Date.now();
-    setState('polling');
-    pollTimer = setTimeout(pollTick, 0);
-  }
-  function stopPolling() {
-    polling = false;
-    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
-  }
+    conn = openConnection(lib, brokers, {
+      onConnect: (client) => {
+        client.subscribe(topic, { qos: 1 }, (err) => {
+          if (closed) return;
+          if (err) setState('offline'); else setState('live');
+        });
+      },
+      onDown: (fails) => setState(fails >= offlineAfter ? 'offline' : 'connecting'),
+      onMessage: (t, text) => {
+        if (t !== topic) return;
+        const s = parseStatus(text);
+        if (!s || s.updatedAt <= lastUpdatedAt) return;
+        lastUpdatedAt = s.updatedAt;
+        onStatus(s);
+      },
+    }, opts);
+  }).catch(() => {
+    // Library failed to load (offline phone, CDN hiccup): retry.
+    setState('offline');
+    if (!closed) retryTimer = setTimeout(start, opts.loadRetryMs ?? 10000);
+  });
 
   setState('connecting');
-  pollOnce()
-    .catch(() => setState('offline'))
-    .finally(() => openSse());
+  start();
 
   return function unsubscribe() {
     closed = true;
-    stopPolling();
-    if (es) { try { es.close(); } catch { /* ignore */ } es = null; }
+    if (retryTimer) clearTimeout(retryTimer);
+    if (conn) conn.end();
+    conn = null;
   };
 }
 
