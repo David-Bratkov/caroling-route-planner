@@ -37,7 +37,7 @@ sleep 3
 # A version that is fine on its own and fails where the real one runs (only there HOME_URL is set).
 BAD=$(git -C "$H/repo.git" -c user.name=ci -c user.email=ci@example.org commit-tree -p "$SHA" -m bad "$SHA^{tree}")
 git -C "$H/repo.git" update-ref refs/heads/release "$BAD"
-printf 'FROM carol-route:%s\nCMD ["sh", "-c", "[ -z \\"$HOME_URL\\" ] && exec node server.mjs; sleep 1000"]\n' "$SHA" | docker build -t "carol-route:$BAD" -
+printf 'FROM carol-route:%s\nUSER root\nRUN echo %s > commit\nUSER node\nCMD ["sh", "-c", "[ -z \\"$HOME_URL\\" ] && exec node server.mjs; sleep 1000"]\n' "$SHA" "$BAD" | docker build -t "carol-route:$BAD" -
 if ./update.sh; then exit 1; fi
 cat update/log
 grep -q "after the swap" update/log
