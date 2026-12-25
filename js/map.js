@@ -31,7 +31,7 @@ const CHECK = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true
 const SAY = { done: 'sung', skipped: 'skipped', now: 'current house' };
 
 /**
- * box: the element that becomes the map. onPick(id) when a pin is tapped, onNote(text) for problems.
+ * box: the element that becomes the map. onPick(id) when a pin is tapped (null: the map beside the pins), onNote(text) for problems.
  * render({ start, stops: [{ id, n, lat, lng, name, state: 'todo'|'now'|'done'|'skipped', late }],
  *          line: [{ lat, lng }] in driving order, provider, picked: id|null })
  */
@@ -103,6 +103,7 @@ export function createRouteMap(box, { onPick = () => {}, onNote = () => {} } = {
       .on('tileerror', () => { if (!tilesBad) { tilesBad = true; onNote('Streets are not loading. The pins and the list still work.'); } })
       .on('tileload', () => { if (tilesBad) { tilesBad = false; onNote(''); } })
       .addTo(map);
+    map.on('click', () => onPick(null));
     road = window.L.layerGroup().addTo(map);
     pins = window.L.layerGroup().addTo(map);
     onNote('');
@@ -119,7 +120,7 @@ export function createRouteMap(box, { onPick = () => {}, onNote = () => {} } = {
     /** Bring a house into view without zooming. */
     show(id) {
       const s = model && model.stops.find((x) => x.id === id);
-      if (map && s) map.panInside([s.lat, s.lng], { padding: [40, 40] });
+      if (map && s) map.panInside([s.lat, s.lng], { paddingTopLeft: [40, 80], paddingBottomRight: [40, 190] });
     },
   };
 }

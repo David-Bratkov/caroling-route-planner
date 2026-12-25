@@ -2,7 +2,7 @@
 html { scroll-padding: 0; }
 .skip-link, #toast, .run-chan, #save-status, #open-versions, .theme-toggle, .map-pick :is(button) { display: none !important; }
 [data-mode="schedule"] body, [data-mode="map"] body { min-height: 0; background: transparent; }
-:is([data-mode="schedule"], [data-mode="map"]) :is(.site-header, .page-role, .tabs, .add-bar, .upload-btn, .plan-bar, .best-line, .run-offer, .handle) { display: none !important; }
-:is([data-mode="schedule"], [data-mode="map"]) body[data-view="admin"] main { padding: 0 2px 8px; max-width: none; margin: 0; }
-[data-mode="map"] .map-wrap { position: static; }
+:is([data-mode="schedule"], [data-mode="map"]) :is(.site-header, .page-role, .tabbar, .notices, .add-bar, .upload-btn, .best-line, .run-offer, .handle) { display: none !important; }
+:is([data-mode="schedule"], [data-mode="map"]) body[data-view] main { padding: 0 2px 8px; max-width: none; margin: 0; }
+[data-mode="map"] body[data-tab="map"] .map-wrap { top: 0; bottom: 0; height: auto; }
 :is([data-mode="schedule"], [data-mode="map"]) .stop-time { padding-right: 12px; }

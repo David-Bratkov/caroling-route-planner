@@ -10,7 +10,7 @@ import { newChannelId, newStopToken } from './live.js';
 import * as store from './store.js';
 import './intake.js';
 import { SAMPLE_ROUTE } from './sample.js';
-import { mountRun, runActive, loadProgress } from './run.js';
+import { mountRun, runActive, loadProgress, canCarryOn } from './run.js';
 import { holdReload } from './reload.js';
 import { createSync, packState, versionDate } from './sync.js';
 import { call, fetchSignups, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
@@ -246,16 +246,11 @@ function syncRun(route) {
   if (run && route) run.update(buildTrip(route));
 }
 
-function startRun() {
-  const route = activeRoute();
-  if (!route) return;
-  if (isRunning(route)) { location.hash = '#run'; return; }
-  if (!validStops(route).length) { toast('Add a house first.'); const f = $('#stop-address'); if (f) f.focus(); return; }
-  const r = ensureRun(route);
-  if (!r) return;
-  r.update(buildTrip(route));
-  r.start();
-  location.hash = '#run';
+/** The Now tab: the run as it is, or Start. Better drive times are filled in when they arrive. */
+function showNow(route) {
+  if (run) syncRun(route); else ensureRun(route);
+  if (VIEW || !validStops(route).length || matrixIndex(route) || bulkBusy) return;
+  ensureMatrix(route).then(() => { if (route === activeRoute()) syncRun(route); }).catch(() => {});
 }
 
 // ================================================================== autocomplete
@@ -490,8 +485,8 @@ function autoPlace(route, stop) {
   if (ni < 1 || stops.length < 2) return null;
   const order = pl.problem.serviceSec.map((_, i) => i).filter((i) => i !== ni);
   let after;
-  if (isRunning(route) && run) {
-    const t = run.progress().track;
+  const t = runTrack(route);
+  if (t) {
     const ci = order.findIndex((i) => i > 0 && stops[i - 1].token === t.cur);
     if (ci >= 0) after = ci;
   }
@@ -636,10 +631,8 @@ function renderAdmin() {
     sel.innerHTML = '';
     for (const p of availableProviders()) sel.append(el('option', { value: p, selected: p === route.provider }, SOURCE_NAMES[p]));
   }
-  const running = isRunning(route);
-  setText('#start-btn', running ? 'Back to run' : 'Start');
   const endRun = $('#end-run');
-  if (endRun) endRun.hidden = !running;
+  if (endRun) endRun.hidden = !runTrack(route);
   renderWho();
   renderStops();
   if (inbox) inbox.draw();
@@ -656,19 +649,18 @@ function renderStops() {
   const list = $('#stop-list');
   if (!route || !list) return;
   list.innerHTML = '';
-  const onMap = mapTab();
   const track = runTrack(route);
   const free = new Set(movableSlots(route.stops, track));
   const empty = $('#houses-empty');
   if (empty) empty.hidden = !!route.stops.length;
   route.stops.forEach((s, i) => {
-    const open = expandedId === s.id && !onMap;
+    const open = expandedId === s.id;
     const nm = stopName(s);
     const handle = el('button', { type: 'button', class: 'handle', 'aria-label': `Reorder ${nm}. Drag, or use the up and down arrow keys.`, dataset: { act: 'handle' } });
     handle.innerHTML = GRIP;
     list.append(el('li', { class: `stop${open ? ' open' : ''}`, dataset: { id: s.id } },
       el('div', { class: 'stop-row' },
-        el('button', { type: 'button', class: 'stop-main', ...(onMap ? { 'aria-pressed': 'false' } : { 'aria-expanded': String(open), 'aria-controls': `sp-${s.id}` }), dataset: { act: 'toggle' } },
+        el('button', { type: 'button', class: 'stop-main', 'aria-expanded': String(open), 'aria-controls': `sp-${s.id}`, dataset: { act: 'toggle' } },
           el('span', { class: 'stop-n' }, `${i + 1}`),
           el('span', { class: 'stop-text' },
             el('span', { class: 'stop-name' }, nm),
@@ -720,11 +712,13 @@ function refreshPlan() {
   $$('#stop-list li.stop').forEach((li) => {
     const i = pl ? pl.problem.stops.findIndex((s) => s.id === li.dataset.id) : -1;
     const s = route.stops.find((x) => x.id === li.dataset.id);
-    const t = ahead ? (s && ahead.get(s.token)) || null : i >= 0 ? arrivalOf(pl, i) : null;
+    const t = track && !ahead ? null : ahead ? (s && ahead.get(s.token)) || null : i >= 0 ? arrivalOf(pl, i) : null;
     const tm = $('.stop-time', li);
     const st = track && s ? (track.status[s.token] || (track.cur === s.token && track.phase !== 'finished' ? 'now' : '')) : '';
     li.classList.toggle('late', !!(t && t.late) && !st);
     li.classList.toggle('done', st === 'visited' || st === 'skipped');
+    li.classList.toggle('sung', st === 'visited');
+    li.classList.toggle('now', st === 'now');
     if (!tm) return;
     if (st) tm.textContent = { visited: 'Sung', skipped: 'Skipped', now: 'Now' }[st];
     else if (t) { tm.textContent = `${fmtTime(t.arrive)}${t.late ? ' late' : ''}`; tm.dateTime = new Date(t.arrive).toISOString(); }
@@ -736,18 +730,19 @@ function refreshPlan() {
   if (!sum) return;
   sum.hidden = !route.stops.length;
   if (!route.stops.length) return;
-  if (track && track.phase !== 'finished') { sum.textContent = 'The route is underway. New houses go after the current one.'; return; }
+  if (track) {
+    const sung = `${route.stops.filter((x) => track.status[x.token] === 'visited').length} of ${route.stops.length} sung`;
+    const end = ahead && run.schedule().pop();
+    sum.replaceChildren(el('span', {}, sung), end ? el('span', {}, `Done about ${fmtTime(end.depart)}`) : '');
+    return;
+  }
   if (!pl) { sum.textContent = 'Getting drive times...'; return; }
   const p = pl.plan;
   const late = lateCount(p);
   const n = pl.problem.stops.length;
-  const lines = [
-    `If you leave now, you'll finish around ${fmtTime(p.finishTime)}.`,
-    `That's ${longTime((p.finishTime - pl.problem.startTime) / 1000)} for ${n === 1 ? '1 house' : `all ${n} houses`}, with driving.`,
-  ];
-  if (late) lines.push(`${late === 1 ? '1 house' : `${late} houses`} will be late.`);
-  if (pl.used === 'straight') lines.push('Times are rough right now.');
-  sum.replaceChildren(...lines.map((x) => el('span', x.endsWith('be late.') ? { class: 'late' } : {}, x)));
+  const lines = [`${housesText(n)}, ${longTime((p.finishTime - pl.problem.startTime) / 1000)}`];
+  if (late) lines.push(`${housesText(late)} will be late`);
+  sum.replaceChildren(...lines.map((x) => el('span', x.endsWith('be late') ? { class: 'late' } : {}, x)));
   if (!bestBtn || pl.problem.stops.length < 2) return;
   const b = bestFor(pl);
   const saves = (p.finishTime - b.best.finishTime) / 1000;
@@ -774,8 +769,8 @@ function applyBest() {
 function afterChange(route) {
   planMemo = null;
   persist();
+  syncRun(route); // first: the list shows the run's times
   renderAdmin();
-  syncRun(route);
 }
 
 function announce(text) {
@@ -805,8 +800,7 @@ function onStopListEvent(e) {
   const btn = e.target.closest('button[data-act]');
   if (e.type === 'click' && btn) {
     const act = btn.dataset.act;
-    if (act === 'toggle' && mapTab()) pickHouse(li.dataset.id, 'list');
-    else if (act === 'toggle') {
+    if (act === 'toggle') {
       expandedId = expandedId === li.dataset.id ? null : li.dataset.id;
       $$('li.stop', li.parentNode).forEach((x) => {
         const o = x.dataset.id === expandedId;
@@ -870,9 +864,8 @@ function setupDrag() {
     if (!d) return;
     const bar = $('#add-stop');
     const hdr = $('.site-header');
-    const wrap = $('#map-wrap');
-    const foot = $('#plan-bar');
-    const topEdge = Math.max(0, bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().bottom : 0, hdr ? hdr.getBoundingClientRect().bottom : 0, wrap && getComputedStyle(wrap).position === 'sticky' ? wrap.getBoundingClientRect().bottom : 0);
+    const foot = $('#tabbar');
+    const topEdge = Math.max(0, bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().bottom : 0, hdr ? hdr.getBoundingClientRect().bottom : 0);
     const bottomEdge = foot ? foot.getBoundingClientRect().top : innerHeight;
     const zone = 56;
     let v = 0;
@@ -897,7 +890,6 @@ function setupDrag() {
     const route = activeRoute();
     if (!route) return;
     if (!commit || after.join() === before.join()) { renderStops(); refreshPlan(); return; }
-    if (mapTab()) pickedId = li.dataset.id;
     // Redraw either way: during a run a row can only land among the houses still to go.
     if (!reorder(route, moveTo(route.stops, runTrack(route), after, li.dataset.id), li.dataset.id)) renderAdmin();
   };
@@ -943,17 +935,17 @@ function setupDrag() {
 }
 
 // ------------------------------------------------------------------ map tab (js/map.js draws it)
-// #map is the plan screen with the map on top of the same house list. Picking a house (pin or row)
-// shows it in the bar under the map, where Earlier and Later move it.
+// #map is the plan screen with only the map. Tapping a pin shows that house in a card over the map,
+// where Visit earlier and Visit later move it.
 
 let routeMap = null;
 let pickedId = null;
 const mapTab = () => location.hash === '#map' && !!$('#map-wrap');
 
-/** The run underway on this phone, or null. */
+/** The run underway on this phone, or finished with houses added since (it can carry on), or null. */
 function runTrack(route) {
-  if (!isRunning(route)) return null;
-  return run ? run.progress().track : loadProgress(route.channelId).track;
+  const p = run ? run.progress() : route && route.channelId ? loadProgress(route.channelId) : null;
+  return p && p.leader && p.track && (isRunning(route) || canCarryOn(p.track, validStops(route))) ? p.track : null;
 }
 
 function renderMap(route) {
@@ -962,18 +954,18 @@ function renderMap(route) {
   const fold = box.closest('details'); // the older variants keep the map in a fold
   if ($('#map-wrap') ? !mapTab() : fold && !fold.open) return;
   try {
-    if (!routeMap) routeMap = createRouteMap(box, { onPick: (id) => pickHouse(id, 'map'), onNote: (t) => setText('#map-note', t) });
+    if (!routeMap) routeMap = createRouteMap(box, { onPick: pickHouse, onNote: (t) => setText('#map-note', t) });
     const track = runTrack(route);
     const pl = track ? null : planFor(route);
     const stops = validStops(route);
     const byTok = new Map(stops.map((s) => [s.token, s]));
     // Driving order: everything from the start, or from the last house on during a run.
-    const line = track ? [byTok.get(track.from) || startOf(route), byTok.get(track.cur), ...movableSlots(stops, track).map((i) => stops[i])].filter(Boolean) : [startOf(route), ...stops];
+    const line = track ? [byTok.get(track.from) || startOf(route), track.phase === 'finished' ? null : byTok.get(track.cur), ...movableSlots(stops, track).map((i) => stops[i])].filter(Boolean) : [startOf(route), ...stops];
     routeMap.render({
       start: startOf(route),
       stops: stops.map((s, i) => ({
         id: s.id, n: route.stops.indexOf(s) + 1, lat: s.lat, lng: s.lng, name: stopName(s), late: !!(pl && arrivalOf(pl, i) && arrivalOf(pl, i).late),
-        state: !track ? 'todo' : track.cur === s.token ? 'now' : { visited: 'done', skipped: 'skipped' }[track.status[s.token]] || 'todo',
+        state: !track ? 'todo' : track.cur === s.token && track.phase !== 'finished' ? 'now' : { visited: 'done', skipped: 'skipped' }[track.status[s.token]] || 'todo',
       })),
       line: line.map((p) => ({ lat: p.lat, lng: p.lng })),
       provider: route.provider,
@@ -982,23 +974,19 @@ function renderMap(route) {
   } catch (e) { console.warn('Map:', e); }
 }
 
-/** The bar under the map: the picked house and its Earlier and Later buttons. */
+/** The card over the map: the picked house and the buttons that move it. */
 function renderPicked() {
   const route = activeRoute();
   if (!route || !$('#map-pick')) return;
   const i = route.stops.findIndex((s) => s.id === pickedId);
   const s = route.stops[i];
   if (!s) pickedId = null;
-  $$('#stop-list li.stop').forEach((li) => {
-    const on = !!s && mapTab() && li.dataset.id === s.id;
-    li.classList.toggle('picked', on);
-    if (mapTab()) $('.stop-main', li).setAttribute('aria-pressed', String(on));
-  });
+  $('#map-pick').hidden = !s;
   const track = runTrack(route);
   const slots = movableSlots(route.stops, track);
   const at = slots.indexOf(i);
   const time = s && $(`#stop-list li[data-id="${CSS.escape(s.id)}"] .stop-time`);
-  setText('#map-pick-name', s ? `${i + 1}. ${stopName(s)}` : VIEW ? 'Tap a pin to see the house' : 'Tap a house to move it');
+  setText('#map-pick-name', s ? `${i + 1}. ${stopName(s)}` : '');
   setText('#map-pick-time', s ? (at < 0 ? { visited: 'Already sung', skipped: 'Skipped' }[track.status[s.token]] || 'Current house' : time ? time.textContent : '') : '');
   for (const [sel, off] of [['#map-earlier', at <= 0], ['#map-later', at < 0 || at === slots.length - 1]]) {
     const b = $(sel);
@@ -1007,28 +995,18 @@ function renderPicked() {
   }
 }
 
-function pickHouse(id, from) {
-  pickedId = pickedId === id && from === 'list' ? null : id;
+function pickHouse(id) {
+  if (id === pickedId) return;
+  pickedId = id;
   renderPicked();
   renderMap(activeRoute());
-  if (from === 'list' && routeMap) routeMap.show(id); else showPickedRow();
-}
-
-function showPickedRow() {
-  const li = pickedId && $(`#stop-list li[data-id="${CSS.escape(pickedId)}"]`);
-  if (!li) return;
-  const wrap = $('#map-wrap'), bar = $('#plan-bar');
-  const top = getComputedStyle(wrap).position === 'sticky' ? wrap.getBoundingClientRect().bottom : 0;
-  const bottom = bar ? bar.getBoundingClientRect().top : innerHeight;
-  const r = li.getBoundingClientRect();
-  if (r.top < top + 6) scrollBy(0, r.top - top - 6);
-  else if (r.bottom > bottom - 6) scrollBy(0, r.bottom - bottom + 6);
+  if (id && routeMap) routeMap.show(id);
 }
 
 function movePicked(dir) {
   const route = activeRoute();
   if (!route || !pickedId) return;
-  if (reorder(route, moveBy(route.stops, runTrack(route), pickedId, dir), pickedId)) showPickedRow();
+  reorder(route, moveBy(route.stops, runTrack(route), pickedId, dir), pickedId);
 }
 
 /** Use a new order from js/map.js (null: not allowed). */
@@ -1136,21 +1114,27 @@ function currentView() {
   return VIEWS.includes(v) ? v : 'admin';
 }
 
+const setHdr = () => document.documentElement.style.setProperty('--hdr', `${$('.site-header').offsetHeight}px`);
+
 function showView() {
   let v = currentView();
   const route = activeRoute();
-  if (v === 'run' && (!route || !$('#run') || (!isRunning(route) && !(run && run.progress().track && run.progress().track.phase === 'finished')))) {
-    if (route && $('#run') && validStops(route).length && run) { /* finished run stays visible */ } else { v = 'admin'; if (location.hash !== '#admin') history.replaceState(null, '', '#admin'); }
-  }
+  renderWho();
+  // A phone with nothing on it that is not the leader's only gets the way in.
+  if (v === 'run' && (!route || document.body.dataset.who === 'nobody')) { v = 'admin'; history.replaceState(null, '', '#admin'); }
   for (const name of VIEWS) { const n = $(`#view-${name}`); if (n) n.hidden = name !== v; }
   if (document.body.dataset.view && document.body.dataset.view !== v) { const t = $('#toast'); if (t) t.classList.remove('show'); }
   document.body.dataset.view = v;
-  document.body.dataset.tab = mapTab() ? 'map' : 'list';
-  $$('.tabs a').forEach((a) => { if ((a.hash === '#map') === mapTab()) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  document.body.dataset.tab = mapTab() ? 'map' : v === 'run' ? 'now' : 'list';
+  const tab = v === 'compare' ? '' : mapTab() ? '#map' : `#${v}`;
+  $$('#tabbar a').forEach((a) => { if (a.hash === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  setHdr();
   if (v === 'admin') renderAdmin();
-  if (v === 'run' && route) { ensureRun(route); syncRun(route); }
+  if (v === 'run') showNow(route);
   if (v === 'compare') renderCompareHead();
   window.scrollTo(0, 0);
+  const now = v === 'admin' && !mapTab() && !VIEW && $('#stop-list li.now');
+  if (now && now.getBoundingClientRect().bottom > innerHeight * 0.7) now.scrollIntoView({ block: 'center' }); // past the sung houses
 }
 
 // ================================================================== sample, clear, end run (Undo instead of confirm)
@@ -1215,7 +1199,7 @@ function renderWho() {
   const n = route ? route.stops.length : 0;
   const leads = sync || VIEW;
   document.body.dataset.who = leads ? 'leader' : n ? 'here' : 'nobody';
-  setText('#page-role', leads ? 'Leader: plan the route' : n ? 'Houses on this phone' : 'Host');
+  setText('#page-role', leads ? 'Leader' : 'Host');
   const gate = $('#gate'), only = $('#only-here');
   if (!gate || !only) return;
   gate.hidden = !!leads || n > 0;
@@ -1272,7 +1256,7 @@ function offerBring(before) {
 }
 
 /** Someone is in the middle of something: do not swap the list under them. */
-const midEdit = () => !!(adding || bulkBusy || placing || currentView() === 'run' || document.querySelector('dialog[open]')
+const midEdit = () => !!(adding || bulkBusy || placing || (step && run) || (currentView() === 'run' && isRunning(activeRoute())) || document.querySelector('dialog[open]')
   || document.documentElement.classList.contains('is-sorting') || (document.activeElement && document.activeElement.matches('#stop-list input')));
 
 /** Show a list that came from the server. Drive time source stays this phone's own choice. */
@@ -1470,7 +1454,6 @@ function wire() {
   on('#load-sample', 'click', loadSample);
   on('#clear-houses', 'click', clearHouses);
   on('#end-run', 'click', endRun);
-  on('#start-btn', 'click', startRun);
   on('#share-btn', 'click', openShare);
   on('#best-order', 'click', applyBest);
 
@@ -1499,6 +1482,7 @@ function wire() {
 
   on('#map-earlier', 'click', () => movePicked(-1));
   on('#map-later', 'click', () => movePicked(1));
+  on('#map-close', 'click', () => pickHouse(null));
   on('#map-all', 'click', () => { if (routeMap) routeMap.showAll(); });
   on('#open-more', 'click', () => openDialog($('#more')));
   // Pasting a whole message (several lines, or text with more than one address) into the
@@ -1516,9 +1500,6 @@ function wire() {
     if (!$('#map-box').open) return;
     renderMap(activeRoute());
   });
-  const hdr = $('.site-header');
-  const setHdr = () => { if (hdr) document.documentElement.style.setProperty('--hdr', `${hdr.offsetHeight}px`); };
-  setHdr();
   addEventListener('resize', setHdr);
 
   document.addEventListener('click', async (e) => {
@@ -1582,7 +1563,7 @@ function init() {
   wire();
   startSync();
   if (VIEW) { VIEW.show = showFrom; dispatchEvent(new Event('carol:view-ready')); if (parent !== window) parent.postMessage('carol:view-ready', location.origin); return; }
-  if (!location.hash) history.replaceState(null, '', isRunning(route) ? '#run' : '#admin');
+  if (!location.hash) history.replaceState(null, '', isRunning(route) || validStops(route).length ? '#run' : '#admin');
   if (isRunning(route)) ensureRun(route);
   showView();
   if (sync) sync.sync().then(() => { if (inbox) inbox.check(); });
