@@ -224,3 +224,34 @@ test('an address that a chat bubble wrapped anywhere is found whole', () => {
   assert.deepEqual(one('see you at 7\n123 Oak St\n45 Elm St, Portland, OR\n97266 SE Pine St'), ['123 Oak St', '45 Elm St, Portland, OR', '97266 SE Pine St']);
   assert.deepEqual(one('12 Oak St, Portland\nOr come after 7'), ['12 Oak St, Portland']);
 });
+
+// Made-up names and addresses, in the shape of a real pasted message.
+const LIST = 'Caroling\n\nZimin Family 1234 SE 91st Ave Testville OR 97000\n\nPetrov- 20345 SE SAMPLE CT, TESTVILLE OR 97001\n\nMarina’s Neighbors- 14567 SE 82nd Dr\nFakeville OR 97002\n\nOrlova- 6789 SE Example Street Rd Testville OR 97003\n';
+const NAMES = ['Zimin Family', 'Petrov', 'Marina’s Neighbors', 'Orlova'];
+const ZIPS = ['97000', '97001', '97002', '97003'];
+
+test('a pasted list: every address, with the name before it', () => {
+  const r = extractAddresses(LIST);
+  assert.deepEqual(r.map((x) => x.name), NAMES);
+  assert.deepEqual(r.map((x) => x.text.slice(-5)), ZIPS);
+  assert.equal(r[2].text, '14567 SE 82nd Dr, Fakeville, OR 97002');
+});
+
+test('the same list with its line breaks lost, as spaces or glued', () => {
+  for (const gap of [' ', '']) {
+    const r = extractAddresses(LIST.trim().replace(/\n+/g, gap));
+    assert.deepEqual(r.map((x) => x.name), NAMES, `gap "${gap}"`);
+    assert.deepEqual(r.map((x) => x.text.slice(-5)), ZIPS);
+    assert.equal(r[2].text, '14567 SE 82nd Dr, Fakeville, OR 97002');
+  }
+  assert.deepEqual(texts('12 Fake St, Testville OR 9700034 Sample Ave, Testville OR 97001'), ['12 Fake St, Testville, OR 97000', '34 Sample Ave, Testville, OR 97001']);
+});
+
+test('names: above the address, numbered, or no name at all', () => {
+  const name = (s) => one(s).name;
+  assert.equal(name('Zimin\n12 Fake St, Testville OR 97000'), 'Zimin');
+  assert.equal(name('2. Zimin: 12 Fake St, Testville OR 97000'), 'Zimin');
+  assert.equal(name('Zimin-12 Fake St, Testville OR 97000'), 'Zimin');
+  assert.equal(name('The Zimins, 12 Fake St'), 'The Zimins');
+  for (const s of ['Caroling\n12 Fake St, Testville OR 97000', 'Caroling 12 Fake St', "hey we're at 12 Fake St", 'My address is 12 Fake St', '7:15 PM\n12 Fake St', '12 Fake St, Testville OR 97000']) assert.equal(name(s), undefined, s);
+});

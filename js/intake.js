@@ -1,9 +1,9 @@
 // "Upload image" on the plan screen: pick a screenshot or photo, read it in the browser
 // (Tesseract.js, loaded only when an image is chosen), show the addresses found, add them.
-// A whole message pasted into the address box (event carol:paste-text) uses the same sheet.
+// Several addresses in the address box (event carol:paste-text) use the same sheet.
 import { PRIVATE } from './config.js';
 import { extractAddresses } from './extract.js';
-import { addHouses } from './app.js';
+import { addHouses, setAddressBox } from './app.js';
 import { el, openDialog, toast } from './ui.js';
 
 const TESSERACT = new URL('../vendor/tesseract-5.1.1', import.meta.url).href; // our own copy: nothing about a picture leaves the phone
@@ -29,7 +29,7 @@ async function findHouses(text) {
       if (houses.length) return houses.map((x) => ({ address: x.address, name: x.name || '', earliest: x.earliest || '', latest: x.latest || '' }));
     } catch { /* fall back to the built-in parser */ }
   }
-  return extractAddresses(text).map((f) => ({ address: f.text, name: '', earliest: f.time?.earliest || '', latest: f.time?.latest || '' }));
+  return extractAddresses(text).map((f) => ({ address: f.text, name: f.name || '', earliest: f.time?.earliest || '', latest: f.time?.latest || '' }));
 }
 
 function init() {
@@ -38,6 +38,7 @@ function init() {
   let items = [];
   let job = 0; // a newer job, or closing the sheet, drops an older one
   let adding = false;
+  let fromBox = false; // the text is still in the address box, until its houses are added
 
   function busy(text, pct) {
     title.textContent = text;
@@ -83,6 +84,7 @@ function init() {
     const imgs = [...files].filter((f) => f.type.startsWith('image/'));
     if (!imgs.length || adding) return;
     const my = ++job;
+    fromBox = false;
     const label = imgs.length > 1 ? 'Reading images' : 'Reading image';
     busy(label, 0);
     try {
@@ -106,7 +108,7 @@ function init() {
   retry.addEventListener('click', pick);
   file.addEventListener('change', () => { const fs = [...file.files]; file.value = ''; readImages(fs); });
   dlg.addEventListener('close', () => { if (!adding) job++; });
-  document.addEventListener('carol:paste-text', (e) => { if (adding) return; const my = ++job; busy('Finding addresses'); readText(e.detail || '', my); });
+  document.addEventListener('carol:paste-text', (e) => { if (adding) return; const my = ++job; fromBox = true; busy('Finding addresses'); readText(e.detail || '', my); });
   // An image can also be pasted or dropped anywhere on the plan screen (computers).
   const onPlan = () => document.body.dataset.view === 'admin';
   document.addEventListener('paste', (e) => {
@@ -128,10 +130,17 @@ function init() {
     } catch (e) { console.warn('Adding houses failed', e); res = { added: [], failed: chosen, already: [] }; }
     adding = false;
     items = res.failed;
+    if (fromBox && !res.busy) setAddressBox(items.map((x) => [x.name, x.address].filter(Boolean).join(' ')).join('\n'));
     const n = (res.already || []).length;
     const had = n ? `${n === 1 ? res.already[0].name || res.already[0].address : plural(n, 'house')} ${n === 1 ? 'is' : 'are'} already on the list. ` : '';
     if (res.busy) { show('Still adding other houses, try again'); return; }
-    if (items.length) { show(`${had}${items.every((x) => x.maybe) ? 'This may be a house already on the list. Check the address.' : 'Not on the map. Check the number and street.'}`); return; }
+    const done = res.added.length ? `Added ${plural(res.added.length, 'house')}. ` : '';
+    const names = (list) => list.map((x) => x.name || x.address).join(', ');
+    if (items.length) {
+      const maybe = items.filter((x) => x.maybe), lost = items.filter((x) => !x.maybe);
+      show([done + had, lost.length && `Not found: ${names(lost)}. Check the number and street. `, maybe.length && `Maybe already on the list: ${names(maybe)}. Check the address.`].filter(Boolean).join('').trim());
+      return;
+    }
     dlg.close();
     toast(had + (res.added.length ? `Added ${plural(res.added.length, 'house')}` : ''), had ? { ms: 7000 } : {});
   });
