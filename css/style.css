@@ -379,6 +379,7 @@ dialog.sheet {
 .sheet .share-url { margin: 8px 0; }
 .sheet .hint + .btn-big, .sheet code + .btn-big { margin-top: 10px; }
 .sheet .btn-big + .sub { margin-top: 26px; }
+#share-lead .btn-big { margin-top: 10px; }
 .share-url.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* map pins (Leaflet divIcons) */

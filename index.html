@@ -126,6 +126,7 @@
       <div class="more-links">
         <button type="button" class="btn btn-ghost btn-left" id="end-run" data-then-close hidden>End the current run</button>
         <button type="button" class="btn btn-ghost btn-left" id="open-versions" data-then-close hidden>Earlier versions</button>
+        <a class="btn btn-ghost btn-left" id="open-leader" href="approve" hidden>Leader access</a>
         <button type="button" class="btn btn-danger-ghost btn-left" id="clear-houses" data-then-close>Remove all houses</button>
       </div>
       <details class="map-box advanced">
@@ -155,9 +156,17 @@
       <code class="share-url clamp" id="share-general"></code>
       <button type="button" class="btn btn-primary btn-big" data-copy-target="share-general">Copy live page link</button>
       <h3 class="sub">For the person leading the route</h3>
-      <p class="hint">Opens the whole route, with every address, on their phone.</p>
-      <code id="share-group" hidden></code>
-      <button type="button" class="btn btn-big" id="copy-group-link">Send route to leader</button>
+      <div id="share-old">
+        <p class="hint">Opens the whole route, with every address, on their phone.</p>
+        <code id="share-group" hidden></code>
+        <button type="button" class="btn btn-big" id="copy-group-link">Send route to leader</button>
+      </div>
+      <div id="share-lead" hidden>
+        <p class="hint">He asks to join with his name, you approve him, then the route opens. Houses you add later reach him by themselves.</p>
+        <code class="share-url" id="share-lead-link">https://david-bratkov.github.io/caroling-route-planner/lead</code>
+        <button type="button" class="btn btn-big" data-copy-target="share-lead-link">Copy leader link</button>
+        <a class="btn btn-big" href="approve">Approve the leader</a>
+      </div>
     </div>
   </dialog>
 

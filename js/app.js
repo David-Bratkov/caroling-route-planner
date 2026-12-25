@@ -1272,7 +1272,17 @@ function startSync() {
   addEventListener('pagehide', () => sync.flush());
   document.addEventListener('visibilitychange', () => { if (document.hidden) sync.flush(); else sync.sync(); });
   setInterval(() => sync.poke(), 15000);
+  showLeaderAccess();
   return sync.sync();
+}
+
+/** The leader asks to join (lead.html) and David approves (/approve). Until serve.py has it, the old button stays. */
+async function showLeaderAccess() {
+  try {
+    const r = await fetch(new URL('../api/leader', import.meta.url), { cache: 'no-store' });
+    if (!r.ok) return;
+    for (const [id, off] of [['#share-old', true], ['#share-lead', false], ['#open-leader', false]]) { const n = $(id); if (n) n.hidden = off; }
+  } catch { /* the old button stays */ }
 }
 
 // ================================================================== wiring

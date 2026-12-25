@@ -5,6 +5,7 @@ Static files from this folder, plus one helper the static site can't do itself:
 GET /api/resolve?u=<maps short link> follows the redirect of a Google Maps share
 link (maps.app.goo.gl / goo.gl only) and returns {"url": final}.
 GET /api/signups returns the church sign-up form rows from n8n (key in data/signups-key.txt).
+/approve and /api/leader: David lets one leader's phone in (see Leader). Tailnet only.
 /api/planner* keeps the planner's list and every earlier version in data/planner/ (see PlannerStore).
 """
 import hashlib, json, os, re, sys, threading, time, urllib.parse, urllib.request
@@ -310,6 +311,195 @@ class PlannerStore:
 planner = PlannerStore(PLANNER_DIR)
 
 
+# ---------------------------------------------------------------- the leader's access
+
+class Refused(Exception):
+    pass
+
+
+class Leader:
+    """The leader is not on the tailnet, so his phone talks to the n8n workflow carol_leader
+    (n8n/carol-leader.js). Only this class can let someone in: it holds the owner key, and the
+    workflow refuses owner calls that come from the internet. The access row has room for one phone."""
+
+    def __init__(self, key_file, url):
+        self.key_file, self.url = key_file, url
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+
+    def ready(self):
+        return self.key_file.exists()
+
+    def _call(self, a, **more):
+        req = urllib.request.Request(self.url, data=json.dumps({"a": a, **more}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "x-carol-key": self.key_file.read_text().strip()})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.load(r)
+        if not data.get("ok"):
+            raise RuntimeError("n8n refused")
+        return data
+
+    def _rows(self):
+        rows = {r["rid"]: r for r in self._call("all")["rows"]}
+        rows.setdefault("access", {"rid": "access", "hash": "", "state": "open", "name": "", "at": 0})
+        return rows
+
+    def _set(self, key, **row):
+        self._call("set", row={**row, "rid": key})
+
+    def _push_list(self, rows):
+        cur = planner.latest()
+        if not cur or rows.get("list", {}).get("ver") == cur["id"]:
+            return
+        r = cur["state"]["routes"][0]
+        keep = ("token", "label", "publicName", "lat", "lng", "minutes", "latest")
+        body = {"name": r.get("name"), "channelId": r["channelId"], "start": r.get("start"), "minutesPerHouse": r.get("minutesPerHouse"),
+                "stops": [{k: s.get(k) for k in keep} for s in r["stops"] if s.get("lat") is not None and s.get("token")]}
+        self._set("list", ver=cur["id"], at=now_ms(), body=json.dumps(body))
+
+    def keep_fresh(self):
+        """Background: send houses David adds later, only while someone has access."""
+        while True:
+            self.wake.wait(60)
+            self.wake.clear()
+            if not self.ready():
+                continue
+            try:
+                with self.lock:
+                    rows = self._rows()
+                    if rows["access"]["hash"]:
+                        self._push_list(rows)
+            except Exception:  # noqa: BLE001
+                time.sleep(5)
+                self.wake.set()
+
+    def view(self):
+        rows = self._rows()
+        a = rows["access"]
+        out = {"ok": True, "locked": a["state"] == "locked", "leader": None,
+               "requests": sorted(({"id": k, "name": r["name"], "code": r["code"], "at": r["at"]} for k, r in rows.items()
+                                   if k.startswith("r:") and r["state"] == "waiting" and a["state"] != "locked"), key=lambda r: r["at"])}
+        if a["hash"]:
+            out["leader"] = {"name": a["name"], "code": a["code"], "at": a["at"], "progress": self._progress(rows)}
+        return out
+
+    @staticmethod
+    def _progress(rows):
+        lead = rows.get("lead")
+        if not lead or lead["hash"] != rows["access"]["hash"]:
+            return None
+        d = json.loads(lead["body"])
+        t = d.get("track") or {"phase": "not-started", "status": {}}
+        return {"at": lead["at"], "phase": t["phase"], "sung": sum(v == "visited" for v in t["status"].values()), "houses": len(d["order"])}
+
+    def act(self, do, rid):
+        with self.lock:  # one at a time: a second Approve sees the lock the first one left
+            rows = self._rows()
+            a = rows["access"]
+            keep = {k: a.get(k, "") for k in ("hash", "name", "code", "at")}
+            if do in ("approve", "decline"):
+                req = rows.get(rid) if isinstance(rid, str) and rid.startswith("r:") else None
+                if not req or req["state"] != "waiting":
+                    raise Refused("That request is gone.")
+                if do == "decline":
+                    return self._set(rid, **{**req, "state": "declined"})
+                if a["state"] == "locked":
+                    raise Refused("Someone already has access.")
+                self._push_list(rows)
+                # This one write lets the new phone in, locks, and shuts out any earlier phone.
+                self._set("access", hash=req["hash"], name=req["name"], code=req["code"], at=now_ms(), state="locked")
+                self._set(rid, **{**req, "state": "approved"})
+                self._removed(rows, a["hash"])
+            elif do == "remove":
+                self._set("access", hash="", state="locked", at=now_ms())
+                self._removed(rows, a["hash"])
+                self._call("del", row={"rid": "list"})
+            elif do in ("reopen", "lock"):
+                self._set("access", **keep, state="open" if do == "reopen" else "locked")
+                if do == "reopen":  # start with an empty waiting list
+                    for k, r in rows.items():
+                        if k.startswith("r:") and r["hash"] != a["hash"] and r["state"] != "removed":
+                            self._call("del", row={"rid": k})
+            else:
+                raise BadInput("bad action")
+
+    def _removed(self, rows, old):
+        if old and "r:" + old in rows:
+            self._set("r:" + old, **{**rows["r:" + old], "state": "removed"})
+
+
+leader = Leader(ROOT / "data" / "leader-key.txt", os.environ.get("CAROL_LEADER_URL", "http://127.0.0.1:5678/webhook/carol-leader-owner"))
+
+APPROVE_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Leader access: Carol Route</title><meta name="robots" content="noindex"><link rel="icon" href="icons/icon.svg">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("carol-theme")==="light"?"light":"dark"}catch(e){}</script>
+<link rel="stylesheet" href="css/style.css"><link rel="stylesheet" href="css/lead.css"></head>
+<body><main class="lead"><p><a href="./">Back to the planner</a></p><h1>Leader access</h1>
+<p class="lead-say" id="say" role="status">Loading...</p><div id="who"></div><ul class="ask-list" id="asks"></ul><div class="lead-acts" id="acts"></div>
+<p class="form-error" id="err" role="alert"></p>
+<h2>Link for the leader</h2><p class="hint">He opens it, types his name and taps Ask to join. Check that the code on his phone matches.</p>
+<code class="share-url" id="link">https://david-bratkov.github.io/caroling-route-planner/lead</code><button type="button" class="btn btn-big" id="copy">Copy link</button>
+</main><script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+const when = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
+let busy = false, shown = '';
+async function act(what, id) {
+  if (busy) return;
+  busy = true; $('err').textContent = '';
+  document.querySelectorAll('#asks button, #acts button').forEach((b) => { b.disabled = true; });
+  try {
+    const r = await fetch('api/leader', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ do: what, id }) });
+    const d = await r.json();
+    if (!r.ok) $('err').textContent = d.error;
+  } catch { $('err').textContent = 'No connection. Try again.'; }
+  busy = false; shown = ''; load();
+}
+function button(cls, text, what, id, sure) {
+  const b = el('button', 'btn ' + cls, text);
+  let armed = !sure;
+  b.onclick = () => { if (armed) return act(what, id); armed = true; b.textContent = sure; setTimeout(() => { armed = false; b.textContent = text; }, 5000); };
+  return b;
+}
+function draw(d) {
+  const L = d.leader;
+  $('say').textContent = L && d.locked ? 'Locked. Nobody else can ask.' : d.locked ? 'Locked. Nobody has access.' : L ? 'Waiting for the new phone. The old one works until you approve.' : d.requests.length ? 'Someone is asking to join.' : 'Nobody has asked yet. This page updates by itself.';
+  $('who').replaceChildren();
+  if (L) {
+    const c = el('div', 'card'), p = L.progress;
+    c.append(el('p', 'ask-name', L.name), el('p', 'hint', 'Has access since ' + when(L.at) + ', code ' + L.code));
+    if (p) c.append(el('p', '', (p.phase === 'not-started' ? 'Not started yet' : p.phase === 'finished' ? 'Finished' : 'Caroling') + ', ' + p.sung + ' of ' + p.houses + ' sung (' + when(p.at) + ')'));
+    $('who').append(c);
+  }
+  $('asks').replaceChildren(...d.requests.map((r) => {
+    const li = el('li', 'card'), row = el('div', 'ask-row');
+    li.append(el('p', 'ask-name', r.name), el('p', '', 'Asked at ' + when(r.at)));
+    const code = el('p', 'ask-code', r.code); code.prepend(el('span', 'hint', 'Code on his phone')); li.append(code);
+    row.append(button('btn-primary', 'Approve', 'approve', r.id), button('', 'Decline', 'decline', r.id)); li.append(row);
+    return li;
+  }));
+  const acts = [];
+  if (d.locked) acts.push(button('btn-big', L ? 'Let in a different phone' : 'Let someone ask again', 'reopen'));
+  else if (L) acts.push(button('btn-big', 'Never mind, stay locked', 'lock'));
+  if (L) acts.push(button('btn-big btn-danger-ghost', 'Remove access', 'remove', null, 'Tap again to remove ' + L.name));
+  $('acts').replaceChildren(...acts);
+}
+async function load() {
+  if (busy) return;
+  try {
+    const r = await fetch('api/leader', { cache: 'no-store' }), d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    if (!busy && JSON.stringify(d) !== shown) { shown = JSON.stringify(d); draw(d); }
+    if ($('err').dataset.net) { $('err').textContent = ''; delete $('err').dataset.net; }
+  } catch (e) { $('err').textContent = 'Cannot check right now. Trying again.'; $('err').dataset.net = '1'; }
+}
+$('copy').onclick = async () => { try { await navigator.clipboard.writeText($('link').textContent); $('copy').textContent = 'Link copied'; } catch { $('copy').textContent = 'Press and hold the link to copy'; } };
+load(); setInterval(() => { if (!document.hidden) load(); }, 4000); document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+</script></body></html>
+"""
+
+
 class Handler(SimpleHTTPRequestHandler):
     def _same_site(self, post):
         """Only our own pages may use /api/planner: another website cannot read or change it."""
@@ -324,6 +514,25 @@ class Handler(SimpleHTTPRequestHandler):
             return False
         site = self.headers.get("Sec-Fetch-Site")
         return site in ((None, "same-origin") if post else (None, "same-origin", "none"))
+
+    def _leader_get(self, path):
+        if not self._same_site(False) and path != "/approve":
+            return self._json(403, {"error": "not allowed"})
+        if not leader.ready():
+            return self._json(404, {"error": "not set up"})
+        if path == "/approve":
+            body = APPROVE_PAGE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.end_headers()
+            return self.wfile.write(body)
+        try:
+            return self._json(200, leader.view())
+        except Exception:  # noqa: BLE001
+            return self._json(502, {"error": "could not reach n8n"})
 
     def _planner_get(self, parts):
         if not self._same_site(False):
@@ -361,6 +570,16 @@ class Handler(SimpleHTTPRequestHandler):
             data = json.loads(body, parse_constant=_reject)
             if not isinstance(data, dict):
                 raise BadInput("bad body")
+            if path == "/api/leader":
+                if not leader.ready():
+                    return self._json(404, {"error": "not set up"})
+                try:
+                    leader.act(data.get("do"), data.get("id"))
+                except Refused as e:
+                    return self._json(409, {"error": str(e)})
+                except OSError:
+                    return self._json(502, {"error": "Could not reach n8n. Try again."})
+                return self._json(200, {"ok": True})
             age = data.get("changedAgoMs")
             if age is not None:
                 if isinstance(age, bool) or not isinstance(age, (int, float)):
@@ -368,6 +587,7 @@ class Handler(SimpleHTTPRequestHandler):
                 age = int(min(MAX_AGE_MS, max(0, age)))
             if path == "/api/planner":
                 won, cur = planner.save(data.get("state"), data.get("base"), age, data.get("edited") is True)
+                leader.wake.set()
                 return self._json(200, {"ok": True, "accepted": won, "latest": cur})
             if path == "/api/planner/progress":
                 return self._json(200, {"ok": True, "accepted": planner.save_progress(data.get("channelId"), data.get("track"), age)})
@@ -389,7 +609,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
-        if path == "/api/planner" or path.startswith("/api/planner/"):
+        if path in ("/api/planner", "/api/leader") or path.startswith("/api/planner/"):
             return self._planner_post(path)
         if path != "/api/parse":
             return self._json(404, {"error": "not found"})
@@ -404,6 +624,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parts = urllib.parse.urlsplit(self.path)
+        if parts.path in ("/approve", "/api/leader"):
+            return self._leader_get(parts.path)
         if parts.path == "/api/planner" or parts.path.startswith("/api/planner/"):
             return self._planner_get(parts)
         if parts.path == "/api/signups":
@@ -447,4 +669,5 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8797
+    threading.Thread(target=leader.keep_fresh, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(ROOT))).serve_forever()

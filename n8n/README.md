@@ -1,0 +1,1 @@
+`carol-leader.js` is the code node of the n8n workflow `carol_leader` (table `carol_leader`). `test/leader.test.mjs` runs the same file. The owner key is in `data/leader-key.txt`; the workflow only holds its sha256.

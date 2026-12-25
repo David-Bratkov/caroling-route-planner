@@ -1,0 +1,33 @@
+// Stands in for the n8n workflow carol_leader: same decision code, table in memory.
+import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+export function loadDecide(key) {
+  const code = readFileSync(new URL('../n8n/carol-leader.js', import.meta.url), 'utf8').replace('__KEY_HASH__', createHash('sha256').update(key).digest('hex'));
+  return new Function(code.split('// n8n part')[0] + '\nreturn { decide, sha256 };')();
+}
+
+export function fakeN8n(key) {
+  const { decide } = loadDecide(key);
+  const n = { table: new Map(), down: false, delay: 0 };
+  n.server = createServer(async (req, res) => {
+    const cors = { 'Access-Control-Allow-Origin': req.headers.origin || '*', 'Access-Control-Allow-Headers': 'content-type' };
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors).end(); return; }
+    let text = '';
+    for await (const c of req) text += c;
+    if (n.down) { res.writeHead(502, cors).end(); return; }
+    const owner = req.url === '/webhook/carol-leader-owner';
+    const rows = [...n.table.values()].map((r) => ({ ...r }));
+    if (n.delay) await new Promise((r) => setTimeout(r, n.delay));
+    let body = {};
+    try { body = JSON.parse(text); } catch { /* bad json */ }
+    const d = decide({ owner, body, headers: req.headers, rows, now: n.now || Date.parse('2026-12-26T20:00:00Z') });
+    if (d.op === 'set') n.table.set(d.row.rid, d.row);
+    if (d.op === 'del') n.table.delete(d.row.rid);
+    res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }).end(JSON.stringify(d.reply));
+  });
+  n.start = (port = 0) => new Promise((r) => n.server.listen(port, '127.0.0.1', () => { n.url = `http://127.0.0.1:${n.server.address().port}/webhook/carol-leader`; r(n); }));
+  n.stop = () => new Promise((r) => { n.server.closeAllConnections(); n.server.close(r); });
+  return n;
+}

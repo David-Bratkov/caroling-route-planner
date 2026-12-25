@@ -127,6 +127,7 @@ export function mountRun(root, opts = {}) {
     const b = e.target.closest('button[data-tok]');
     if (!b || !confirm) return;
     confirm.tok = b.dataset.tok;
+    confirm.chosen = true;
     confirm.picking = false;
     render();
   });
@@ -643,6 +644,8 @@ export function mountRun(root, opts = {}) {
         saveProgress(trip.channelId, prog);
         if (prog.leader && t.phase !== 'not-started') publish();
       }
+      // Asking about the next house: follow the new order unless the leader picked one by hand.
+      if (confirm && !confirm.chosen) confirm.tok = candidates()[0] || null;
       render();
     },
     /** End the run on this phone (families see "not started"). Returns the old progress for Undo. */
@@ -655,6 +658,8 @@ export function mountRun(root, opts = {}) {
     },
     restore(old) { prog = old; saveProgress(trip.channelId, prog); publish(); syncSensors(); render(); },
     progress: () => prog,
+    /** Houses left with their times from now: [{ tok, arrive, late }], the current one first. */
+    schedule: () => remaining(prog.track),
     currentIndex: () => (running() ? trip.stops.findIndex((s) => s.token === prog.track.cur) : -1),
     render,
     destroy() { clearInterval(tick); document.removeEventListener('visibilitychange', onVisible); if (unsub) unsub(); prog.leader = false; syncSensors(); },

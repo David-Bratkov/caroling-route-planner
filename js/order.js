@@ -1,0 +1,44 @@
+// Rules for changing the order of houses, used by the planner and by the leader's page.
+// track: the run underway ({ status, cur, ... }) or null. During a run, sung, skipped and current
+// houses keep their places; only the houses still to go trade places with each other.
+
+/** Indexes in stops that may be reordered, in the order they will be visited. */
+export function movableSlots(stops, track = null) {
+  const all = stops.map((_, i) => i);
+  if (!track) return all;
+  const ci = stops.findIndex((s) => s.token === track.cur);
+  const open = all.filter((i) => i !== ci && !track.status[stops[i].token]);
+  return [...open.filter((i) => i > ci), ...open.filter((i) => i < ci)];
+}
+
+function fill(stops, slots, houses) {
+  const out = stops.slice();
+  slots.forEach((slot, k) => { out[slot] = houses[k]; });
+  return out;
+}
+
+/** The new list with house `id` one place earlier (-1) or later (1), or null if it cannot move. */
+export function moveBy(stops, track, id, dir) {
+  const slots = movableSlots(stops, track);
+  const houses = slots.map((i) => stops[i]);
+  const from = houses.findIndex((s) => s.id === id), to = from + dir;
+  if (from < 0 || to < 0 || to >= houses.length) return null;
+  [houses[from], houses[to]] = [houses[to], houses[from]];
+  return fill(stops, slots, houses);
+}
+
+/** The new list after a drag that left the rows in the order `ids`. */
+export function moveTo(stops, track, ids, draggedId) {
+  const rank = new Map(ids.map((id, i) => [id, i]));
+  if (stops.some((s) => !rank.has(s.id))) return null;
+  if (!track) return stops.slice().sort((a, b) => rank.get(a.id) - rank.get(b.id));
+  const slots = movableSlots(stops, track);
+  const cur = stops.find((s) => s.token === track.cur);
+  const line = cur ? rank.get(cur.id) : -1;
+  const was = stops.indexOf(cur);
+  // Dropped above the current house means "go there next".
+  const first = (s) => s.id === draggedId && rank.get(s.id) < line && stops.indexOf(s) > was;
+  const wraps = (s) => rank.get(s.id) < line;
+  const houses = slots.map((i) => stops[i]).sort((a, b) => first(b) - first(a) || wraps(a) - wraps(b) || rank.get(a.id) - rank.get(b.id));
+  return fill(stops, slots, houses);
+}
