@@ -1,0 +1,213 @@
+// Tests for js/extract.js. Run: node --test test/extract.test.mjs
+// Only public landmark / public-street addresses here (this repo is public).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { extractAddresses, findTimeHint } from '../js/extract.js';
+
+const texts = (s) => extractAddresses(s).map((a) => a.text);
+const one = (s) => {
+  const r = extractAddresses(s);
+  assert.equal(r.length, 1, `expected 1 result, got ${JSON.stringify(r)}`);
+  return r[0];
+};
+
+test('lowercase, no commas, zip, time hint in the same message', () => {
+  const a = one("hey we're at 1301 nw lovejoy st portland 97209, come after 7!");
+  assert.equal(a.text, '1301 NW Lovejoy St, Portland 97209');
+  assert.equal(a.kind, 'address');
+  assert.equal(a.note, 'after 7');
+  assert.deepEqual(a.time, { earliest: '19:00' });
+  assert.match(a.raw, /come after 7/);
+});
+
+test('city and state without zip', () => {
+  assert.equal(one('415 W 6th St, Vancouver WA').text, '415 W 6th St, Vancouver, WA');
+});
+
+test('full address with commas', () => {
+  assert.equal(one('City hall is 415 W 6th St, Vancouver, WA 98660').text, '415 W 6th St, Vancouver, WA 98660');
+});
+
+test('multi-line block with United States on its own line', () => {
+  const a = one('Pioneer Courthouse\n700 SW 6th Ave\nPortland, OR 97204\nUnited States');
+  assert.equal(a.text, '700 SW 6th Ave, Portland, OR 97204');
+  assert.equal(a.raw, '700 SW 6th Ave\nPortland, OR 97204\nUnited States');
+});
+
+test('multi-line block with unit line', () => {
+  assert.equal(one('1000 SW Broadway\nSuite 2200\nPortland, OR 97205').text, '1000 SW Broadway, Suite 2200, Portland, OR 97205');
+  assert.equal(one('1120 SW 5th Ave\nSuite 1100\nPortland, OR 97204').text, '1120 SW 5th Ave, Suite 1100, Portland, OR 97204');
+});
+
+test('unit numbers: Apt, #, Unit', () => {
+  assert.equal(one('901 SE Main St Apt 4, Portland OR 97214').text, '901 SE Main St, Apt 4, Portland, OR 97214');
+  assert.equal(one('901 SE Main St #12 portland').text, '901 SE Main St, #12');
+  assert.equal(one('901 se main st unit 3b').text, '901 SE Main St, Unit 3B');
+});
+
+test('OCR noise: "S E", "St.", O for 0 in house number and zip', () => {
+  assert.equal(one('9O1 S E Main St. Portland, OR 972l4').text, '901 SE Main St, Portland, OR 97214');
+  assert.equal(one('9O1 S.E. Main St.').text, '901 SE Main St');
+});
+
+test('numbered street "SE 122nd Ave" style', () => {
+  assert.equal(one('we are off 2000 SE 122nd Ave portland').text, '2000 SE 122nd Ave');
+});
+
+test('full suffix words and post-directional', () => {
+  assert.equal(one('1120 SW Fifth Avenue, Portland, Oregon 97204').text, '1120 SW Fifth Avenue, Portland, Oregon 97204');
+  assert.equal(one('500 Main Street NE').text, '500 Main Street NE');
+});
+
+test('lowercase state code accepted only at the end or before a zip', () => {
+  assert.equal(one('901 se main st, portland or').text, '901 SE Main St, Portland, OR');
+  assert.equal(one('901 se main st portland or 97214').text, '901 SE Main St, Portland, OR 97214');
+});
+
+test('highway addresses', () => {
+  assert.equal(one('16000 SE Hwy 212, Clackamas OR').text, '16000 SE Hwy 212, Clackamas, OR');
+});
+
+test('Google Maps short link is a link, punctuation trimmed', () => {
+  const r = extractAddresses('here you go https://maps.app.goo.gl/AbC123xyz. see you!');
+  assert.deepEqual(r.map((x) => [x.kind, x.text]), [['link', 'https://maps.app.goo.gl/AbC123xyz']]);
+});
+
+test('google.com/maps, maps.google.com, goo.gl/maps and Apple Maps links', () => {
+  const r = extractAddresses([
+    'https://www.google.com/maps/place/Pittock+Mansion/@45.525,-122.716,17z',
+    'maps.google.com/?q=45.5,-122.6',
+    'https://goo.gl/maps/xyz987',
+    'apple: https://maps.apple.com/?address=1000%20SW%20Broadway&ll=45.51,-122.68)',
+  ].join('\n'));
+  assert.deepEqual(r.map((x) => x.kind), ['link', 'link', 'link', 'link']);
+  assert.equal(r[1].text, 'https://maps.google.com/?q=45.5,-122.6');
+  assert.equal(r[3].text, 'https://maps.apple.com/?address=1000%20SW%20Broadway&ll=45.51,-122.68');
+});
+
+test('non-map links are ignored', () => {
+  assert.deepEqual(extractAddresses('look https://example.com/123 and https://google.com/search?q=main+st'), []);
+});
+
+test('mixed thread keeps order and dedupes', () => {
+  const thread = [
+    'Mom: 415 W 6th St Vancouver WA 98660',
+    'Me: got it',
+    'Sam: https://maps.app.goo.gl/QwErTy',
+    'Mom: again, 415 W 6th St',
+    'Lee: 1301 NW Lovejoy St, Portland, OR 97209',
+    'Sam: https://maps.app.goo.gl/QwErTy',
+  ].join('\n');
+  assert.deepEqual(texts(thread), ['415 W 6th St, Vancouver, WA 98660', 'https://maps.app.goo.gl/QwErTy', '1301 NW Lovejoy St, Portland, OR 97209']);
+});
+
+test('dedupe keeps the fuller version in the first position', () => {
+  assert.deepEqual(texts('meet at 415 W 6th St\nactually it is 415 W 6th St, Vancouver, WA 98660'), ['415 W 6th St, Vancouver, WA 98660']);
+});
+
+test('two addresses on one line', () => {
+  assert.deepEqual(texts('either 901 SE Main St or 1301 NW Lovejoy St works'), ['901 SE Main St', '1301 NW Lovejoy St']);
+});
+
+test('trap: phone numbers', () => {
+  assert.deepEqual(extractAddresses('call me at 503 555 1234 or (360) 555-0199'), []);
+  assert.deepEqual(extractAddresses('text 503-555-1234 when you get here'), []);
+});
+
+test('trap: counts, money, dates, times', () => {
+  assert.deepEqual(extractAddresses('I have 3 kids and 2 dogs'), []);
+  assert.deepEqual(extractAddresses('$20 for cocoa, 12/24 at 7:30pm, Dec 24 2026'), []);
+  assert.deepEqual(extractAddresses('we will be 20 minutes late, about 5 houses left'), []);
+  assert.deepEqual(extractAddresses('see you at 7 tonight!'), []);
+});
+
+test('trap: chat words before a suffix word', () => {
+  assert.deepEqual(extractAddresses('we have 2 dogs way too loud'), []);
+  assert.deepEqual(extractAddresses('meet 5 at the St Johns bridge'), []);
+  assert.deepEqual(extractAddresses('we are 2 blocks past 5th ave'), []);
+});
+
+test('small house number with capitalized street is accepted', () => {
+  assert.equal(one('Party at 7 Main St!').text, '7 Main St');
+});
+
+test('time hint from the rest of the message block', () => {
+  const a = one('Hi! We live at 1301 NW Lovejoy St, Portland\nplease come before 8:30pm, baby sleeps');
+  assert.deepEqual(a.time, { latest: '20:30' });
+});
+
+test('no time hint stolen from another message block', () => {
+  const r = extractAddresses('415 W 6th St, Vancouver WA\n\nAnd 1301 NW Lovejoy St, Portland\ncome by 7:15');
+  assert.equal(r[0].time, undefined);
+  assert.deepEqual(r[1].time, { latest: '19:15' });
+});
+
+test('time hint on a link message', () => {
+  const a = one('https://maps.app.goo.gl/AbC123 come after 6:30');
+  assert.deepEqual(a.time, { earliest: '18:30' });
+});
+
+test('empty and junk input', () => {
+  assert.deepEqual(extractAddresses(''), []);
+  assert.deepEqual(extractAddresses(null), []);
+  assert.deepEqual(extractAddresses('lol ok \u{1F384}\u{1F384}'), []);
+});
+
+test('CRLF and non-breaking spaces', () => {
+  assert.equal(one('415\u00a0W 6th St\r\nVancouver, WA 98660\r\n').text, '415 W 6th St, Vancouver, WA 98660');
+});
+
+test('mixed case names are kept, all-caps are title-cased', () => {
+  assert.equal(one('1500 SE MCLOUGHLIN BLVD').text, '1500 SE Mcloughlin Blvd');
+  assert.equal(one('1500 SE McLoughlin Blvd').text, '1500 SE McLoughlin Blvd');
+});
+
+test('OCR style output of a chat screenshot', () => {
+  const ocr = 'Jenny\nhey!! our address is 1301 NW\nLovejoy St Portland OR 97209 lol\n9:41\nCome after 7 ok\nTom\n415 W 6th St. Vancouver WA 98660\nwe leave at 9\n';
+  // A street split across lines is not joined, but the second one is found.
+  const r = extractAddresses(ocr);
+  assert.ok(r.some((x) => x.text === '415 W 6th St, Vancouver, WA 98660'));
+});
+
+// ---- findTimeHint
+
+test('findTimeHint: after / before / by', () => {
+  assert.deepEqual(findTimeHint('come after 7!'), { earliest: '19:00' });
+  assert.deepEqual(findTimeHint('before 8:30pm please'), { latest: '20:30' });
+  assert.deepEqual(findTimeHint('be here by 7:15'), { latest: '19:15' });
+  assert.deepEqual(findTimeHint('not before 6 PM'), { earliest: '18:00' });
+  assert.deepEqual(findTimeHint('until 9 p.m.'), { latest: '21:00' });
+});
+
+test('findTimeHint: ranges', () => {
+  assert.deepEqual(findTimeHint('anytime between 6 and 8'), { earliest: '18:00', latest: '20:00' });
+  assert.deepEqual(findTimeHint('home 6-8pm'), { earliest: '18:00', latest: '20:00' });
+  assert.deepEqual(findTimeHint('from 5:30 to 7'), { earliest: '17:30', latest: '19:00' });
+});
+
+test('findTimeHint: am, noon, 24h, 12', () => {
+  assert.deepEqual(findTimeHint('after 11am'), { earliest: '11:00' });
+  assert.deepEqual(findTimeHint('after noon'), { earliest: '12:00' });
+  assert.deepEqual(findTimeHint('by 19:45'), { latest: '19:45' });
+  assert.deepEqual(findTimeHint('after 12'), { earliest: '12:00' });
+});
+
+test('findTimeHint: traps', () => {
+  assert.equal(findTimeHint('I have 3 kids'), null);
+  assert.equal(findTimeHint('after 3 kids go to bed'), null);
+  assert.equal(findTimeHint('by 2 blocks'), null);
+  assert.equal(findTimeHint('call 503 555 1234'), null);
+  assert.equal(findTimeHint('on 12/24'), null);
+  assert.equal(findTimeHint(''), null);
+});
+
+test('chat bubble wrapped after the street joins with the next line', () => {
+  const r = extractAddresses('Jenny\nhey!! we are at 1301 nw lovejoy st\nportland 97209, come after 7!\nMark\nOurs is 415 W 6th St,\nVancouver WA 98660. Before 8:30pm\nplease');
+  assert.deepEqual(r.map((x) => x.text), ['1301 NW Lovejoy St, Portland 97209', '415 W 6th St, Vancouver, WA 98660']);
+  assert.deepEqual(r[0].time, { earliest: '19:00' });
+  assert.deepEqual(r[1].time, { latest: '20:30' });
+});
+
+test('wrapped line that is just chat is not joined', () => {
+  assert.equal(one('meet at 901 SE Main St\nbring cocoa please').text, '901 SE Main St');
+});

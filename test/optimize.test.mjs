@@ -281,3 +281,58 @@ test('compareMatrices', () => {
   assert.equal(c.meanAbsPctDiff, 5);
   assert.deepEqual(compareMatrices(b, b), { meanAbsPctDiff: 0, maxAbsPctDiff: 0, pairs: 5 });
 });
+
+// ---------- suggestInsertion ----------
+import { suggestInsertion } from '../js/optimize.js';
+
+// Points on a line: 0 start at x=0, 1 at x=10, 2 at x=20, 3 at x=30, 4 (new) at x=15. 1 sec per unit.
+function lineMatrix(xs) {
+  return xs.map((a) => xs.map((b) => Math.abs(a - b) * 60));
+}
+
+test('suggestInsertion picks the gap that adds the least time', () => {
+  const D = lineMatrix([0, 10, 20, 30, 15]);
+  const input = { durations: D, start: 0, startTime: T0, serviceSec: 0 };
+  const s = suggestInsertion(input, [0, 1, 2, 3], 4);
+  assert.equal(s.length, 3);
+  assert.equal(s[0].position, 2); // between 10 and 20: no detour
+  assert.deepEqual(s[0].order, [0, 1, 4, 2, 3]);
+  assert.equal(s[0].addedSec, 0);
+  assert.equal(s[0].lateChange, 0);
+  assert.ok(s[1].addedSec >= s[0].addedSec && s[2].addedSec >= s[1].addedSec);
+});
+
+test('suggestInsertion counts lateness, not just driving', () => {
+  // New stop 4 sits right next to the last house (1 min) but is 10 min from the start.
+  const D = lineMatrix([0, 10, 20, 30, 0]);
+  for (const [a, b, m] of [[0, 4, 10], [1, 4, 25], [2, 4, 25], [3, 4, 1]]) { D[a][b] = m * 60; D[b][a] = m * 60; }
+  const free = suggestInsertion({ durations: D, start: 0, startTime: T0, serviceSec: 0 }, [0, 1, 2, 3], 4);
+  assert.equal(free[0].position, 4); // shortest drive: at the end
+  // It must be reached within 12 minutes of the start: only the first gap keeps it on time.
+  const windows = [null, null, null, null, { latest: T0 + 12 * MIN }];
+  const input = { durations: D, start: 0, startTime: T0, serviceSec: 0, windows };
+  const s = suggestInsertion(input, [0, 1, 2, 3], 4);
+  assert.equal(s[0].position, 1);
+  assert.equal(s[0].lateChange, 0);
+  assert.ok(s[0].addedSec > 0);
+  assert.ok(s.slice(1).every((o) => o.lateChange === 1 && o.lateSecChange > 0));
+});
+
+test('suggestInsertion never goes after a fixed end and respects opts.after', () => {
+  const D = lineMatrix([0, 10, 20, 30, 15, 40]);
+  const input = { durations: D, start: 0, end: 5, startTime: T0, serviceSec: 0 };
+  const all = suggestInsertion(input, [0, 1, 2, 3, 5], 4, { limit: 10 });
+  assert.equal(all.length, 4); // gaps 1..4, not after the end
+  assert.ok(all.every((o) => o.order[o.order.length - 1] === 5));
+  const underway = suggestInsertion(input, [0, 1, 2, 3, 5], 4, { after: 2, limit: 10 });
+  assert.deepEqual(underway.map((o) => o.position).sort(), [3, 4]);
+  assert.equal(underway[0].position, 3);
+});
+
+test('suggestInsertion handles an empty route and a single gap', () => {
+  const D = lineMatrix([0, 15]);
+  const s = suggestInsertion({ durations: D, start: 0, startTime: T0, serviceSec: 0 }, [0], 1);
+  assert.equal(s.length, 1);
+  assert.deepEqual(s[0].order, [0, 1]);
+  assert.equal(s[0].addedSec, 15 * 60);
+});

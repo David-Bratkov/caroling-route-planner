@@ -2,7 +2,7 @@
   "name": "Carol Route",
   "short_name": "Carol Route",
   "description": "Plan caroling routes and share live arrival updates.",
-  "start_url": "./index.html#go",
+  "start_url": "./go.html",
   "scope": "./",
   "display": "standalone",
   "background_color": "#12352b",

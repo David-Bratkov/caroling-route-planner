@@ -1,7 +1,7 @@
 // localStorage persistence for Carol Route. Every access is wrapped in try/catch so
 // private browsing or a full quota never breaks the app.
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2; // 2: a single route per device (one caroling session)
 const KEY = 'carolroute.state.v1';
 const KEY_GOOGLE = 'carolroute.googleKey';
 
@@ -18,7 +18,7 @@ export function todayISO() {
 }
 
 export function emptyState() {
-  return { version: SCHEMA_VERSION, routes: [], activeRouteId: null };
+  return { version: SCHEMA_VERSION, routes: [], activeRouteId: null, seenStarters: [] };
 }
 
 export function newRoute(fields = {}) {
@@ -35,6 +35,7 @@ export function newRoute(fields = {}) {
     channelId: '',
     stops: [],
     result: null,
+    matrix: null, // cached drive times for the current set of stops (see app.js ensureMatrix)
     track: null,
     ...fields,
   };
@@ -55,15 +56,30 @@ export function newStop(fields = {}) {
   };
 }
 
+/**
+ * One caroling session = one route. Older saves held several routes: keep the active one
+ * (or, if none is active, the one with the most stops) and drop the rest.
+ */
+export function singleRoute(routes, activeId) {
+  if (!Array.isArray(routes) || !routes.length) return null;
+  const active = routes.find((r) => r && r.id === activeId);
+  if (active) return active;
+  return routes.reduce((a, b) => ((b.stops || []).length > (a.stops || []).length ? b : a));
+}
+
 function migrate(data) {
   if (!data || typeof data !== 'object' || !Array.isArray(data.routes)) return emptyState();
-  // Future schema upgrades go here, keyed on data.version.
-  const routes = data.routes.map((r) => ({
+  const ids = data.routes.map((r) => r && r.id).filter(Boolean);
+  const keep = singleRoute(data.routes.filter((r) => r && typeof r === 'object'), data.activeRouteId);
+  const routes = keep ? [{
     ...newRoute(),
-    ...r,
-    stops: Array.isArray(r.stops) ? r.stops.map((s) => ({ ...newStop(), ...s })) : [],
-  }));
-  return { version: SCHEMA_VERSION, routes, activeRouteId: data.activeRouteId || (routes[0] && routes[0].id) || null };
+    ...keep,
+    result: null, // old multi-route cache; drive times now live in route.matrix
+    stops: Array.isArray(keep.stops) ? keep.stops.map((s) => ({ ...newStop(), ...s })) : [],
+  }] : [];
+  // Starter routes already seen (merged or present in an old save) are never merged again.
+  const seenStarters = Array.from(new Set([...(Array.isArray(data.seenStarters) ? data.seenStarters : []), ...ids.filter((id) => /^r-/.test(id) && !/^r_/.test(id))]));
+  return { version: SCHEMA_VERSION, routes, activeRouteId: routes[0] ? routes[0].id : null, seenStarters };
 }
 
 export function load() {
@@ -139,7 +155,7 @@ export function setLeader(routeId, on) {
 
 /** One route as a shareable "group code" (JSON). Strips tracking state and the cached map line. */
 export function groupCode(route) {
-  const r = { ...route, track: null };
+  const r = { ...route, track: null, matrix: null };
   if (r.result) r.result = { ...r.result, line: null };
   return JSON.stringify({ app: 'carol-route', version: SCHEMA_VERSION, group: true, routes: [r] });
 }

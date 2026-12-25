@@ -1,9 +1,11 @@
 // Carol Route: organizer (#admin, #compare) and caroler group (#go) app for index.html.
-import { solveRoute, evaluateOrder, compareMatrices, haversineMatrix } from './optimize.js';
+import { solveRoute, evaluateOrder, compareMatrices, haversineMatrix, suggestInsertion } from './optimize.js';
 import { autocomplete, pickGooglePlace, geocode, loadGoogle, getMatrix, getRouteLine } from './geo.js';
 import { newChannelId, newStopToken, buildStatus, publishStatus, subscribe } from './live.js';
 import * as store from './store.js';
+import './intake.js';
 import { SAMPLE_ROUTE } from './sample.js';
+import { groupLinkUrl } from './go-page.js';
 
 // ================================================================== helpers
 
@@ -84,6 +86,13 @@ let googleReady = null;
 const activeRoute = () => state.routes.find((r) => r.id === state.activeRouteId) || null;
 
 function persist() {
+  // One caroling session = one route (joining or importing replaces it).
+  if (state.routes.length > 1) {
+    const keep = store.singleRoute(state.routes, state.activeRouteId);
+    state.routes = [keep];
+    state.activeRouteId = keep.id;
+  }
+  if (!Array.isArray(state.seenStarters)) state.seenStarters = [];
   if (!store.save(state)) toast('Could not save on this device (storage full or private mode).');
 }
 
@@ -266,75 +275,93 @@ function renderRouteSelect(select) {
 }
 
 // ================================================================== admin view
+// One caroling session = one route. The organizer screen is: start time + start address,
+// an address box, the houses in visiting order with arrival times, and the finish time.
+// Optional elements are null-checked so the design variants (older markup) keep working.
+
+const setVal = (sel, v) => { const n = $(sel); if (n && document.activeElement !== n) n.value = v; };
+const setText = (sel, v) => { const n = $(sel); if (n) n.textContent = v; };
+const on = (sel, ev, fn, opts) => { const n = typeof sel === 'string' ? $(sel) : sel; if (n) n.addEventListener(ev, fn, opts); return n; };
+
+// Friendly names for the drive-time source (the main screen never shows these).
+const SOURCE_NAMES = { osrm: 'Standard road times (free)', valhalla: 'Alternate road times (free)', google: 'Google traffic times (your key)', straight: 'Straight-line estimate' };
 
 function renderAdmin() {
   const route = activeRoute();
-  renderRouteSelect($('#route-select'));
-  $('#no-routes').hidden = !!route;
-  $('#admin-body').hidden = !route;
+  const body = $('#admin-body');
+  if (body) body.hidden = !route;
+  setText('#no-routes', '');
   if (!route) return;
-  if (document.activeElement !== $('#route-name')) $('#route-name').value = route.name;
-  $('#route-start').value = route.start ? route.start.label : '';
-  $('#route-start-picked').textContent = route.start ? '' : 'Pick a suggestion to set the start.';
+  setVal('#route-name', route.name);
+  setVal('#route-start', route.start ? route.start.label : '');
+  setText('#route-start-picked', route.start ? '' : 'Where the group meets. Pick a suggestion.');
   $$('input[name="endMode"]').forEach((r) => { r.checked = r.value === route.endMode; });
-  $('#end-field').hidden = route.endMode !== 'fixed';
-  $('#route-end').value = route.end ? route.end.label : '';
-  $('#route-end-picked').textContent = route.endMode === 'fixed' && !route.end ? 'Pick a suggestion to set the end.' : '';
-  $('#route-date').value = route.date;
-  $('#route-time').value = route.time;
-  $('#route-mins').value = route.minutesPerHouse;
+  const endField = $('#end-field');
+  if (endField) endField.hidden = route.endMode !== 'fixed';
+  setVal('#route-end', route.end ? route.end.label : '');
+  setText('#route-end-picked', route.endMode === 'fixed' && !route.end ? 'Pick a suggestion to set the end.' : '');
+  setVal('#route-date', route.date);
+  setVal('#route-time', route.time);
+  setVal('#route-mins', route.minutesPerHouse);
   if (!availableProviders().includes(route.provider)) route.provider = 'osrm';
   const sel = $('#route-provider');
-  sel.innerHTML = '';
-  for (const p of availableProviders()) sel.append(el('option', { value: p, selected: p === route.provider }, PROVIDER_NAMES[p]));
+  if (sel) {
+    sel.innerHTML = '';
+    for (const p of availableProviders()) sel.append(el('option', { value: p, selected: p === route.provider }, SOURCE_NAMES[p] || PROVIDER_NAMES[p]));
+  }
   renderStops();
-  renderResults();
+  refreshPlan();
   renderShare();
   renderMap(route);
+  if (!matrixIndex(route)) scheduleTimes();
 }
 
-function stopBadge(route, s) {
-  const fr = freshResult(route);
-  if (!fr || !s.latest) return null;
-  const pi = fr.problem.stops.indexOf(s) + 1;
-  const t = fr.res.best.timeline.find((x) => x.stop === pi);
-  if (!t) return null;
-  return t.late
-    ? el('span', { class: 'badge badge-late' }, `Late ${fmtMin(t.lateSec)}`)
-    : el('span', { class: 'badge badge-ok' }, 'On time');
-}
+const GRIP = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><g fill="currentColor"><circle cx="7" cy="5" r="1.6"/><circle cx="13" cy="5" r="1.6"/><circle cx="7" cy="10" r="1.6"/><circle cx="13" cy="10" r="1.6"/><circle cx="7" cy="15" r="1.6"/><circle cx="13" cy="15" r="1.6"/></g></svg>';
+let expandedId = null;
+
+const stopName = (s) => s.publicName || s.label;
 
 function renderStops() {
   const route = activeRoute();
   const list = $('#stop-list');
+  if (!route || !list) return;
   list.innerHTML = '';
-  $('#stop-count').textContent = route.stops.length ? `(${route.stops.length})` : '';
-  if (!route.stops.length) {
-    list.append(el('li', { class: 'empty-note' }, 'No houses yet. Type an address above and press Enter.'));
-    return;
-  }
+  setText('#stop-count', route.stops.length ? String(route.stops.length) : '');
+  const empty = $('#houses-empty');
+  if (empty) empty.hidden = !!route.stops.length;
+  if (!route.stops.length && !empty) list.append(el('li', { class: 'empty-note' }, 'No houses yet. Type an address above and press Enter.'));
   route.stops.forEach((s, i) => {
-    const nm = s.publicName || `house ${i + 1}`;
-    const li = el('li', { class: 'stop', draggable: 'true', dataset: { id: s.id } },
-      el('div', { class: 'stop-top' },
-        el('span', { class: 'drag', 'aria-hidden': 'true', title: 'Drag to reorder' }, '\u2630'),
-        el('span', { class: 'num', 'aria-hidden': 'true' }, String(i + 1)),
-        el('div', { class: 'stop-addr' }, s.label, stopBadge(route, s)),
-        el('div', { class: 'stop-btns' },
-          el('button', { type: 'button', class: 'btn icon-btn btn-ghost', 'aria-label': `Move ${nm} up`, disabled: i === 0, dataset: { act: 'up' } }, '\u2191'),
-          el('button', { type: 'button', class: 'btn icon-btn btn-ghost', 'aria-label': `Move ${nm} down`, disabled: i === route.stops.length - 1, dataset: { act: 'down' } }, '\u2193'),
-          el('button', { type: 'button', class: 'btn icon-btn btn-danger-ghost', 'aria-label': `Delete ${nm}`, dataset: { act: 'del' } }, '\u00d7'),
+    const open = expandedId === s.id;
+    const nm = stopName(s);
+    const handle = el('button', { type: 'button', class: 'handle', 'aria-label': `Reorder ${nm}. Drag, or use the up and down arrow keys.`, dataset: { act: 'handle' } });
+    handle.innerHTML = GRIP;
+    const li = el('li', { class: `stop${open ? ' open' : ''}`, dataset: { id: s.id } },
+      el('div', { class: 'stop-row' },
+        handle,
+        el('button', { type: 'button', class: 'stop-main', 'aria-expanded': String(open), 'aria-controls': `sp-${s.id}`, dataset: { act: 'toggle' } },
+          el('span', { class: 'stop-text' },
+            el('span', { class: 'stop-name' }, el('span', { class: 'stop-n' }, `${i + 1}`), nm),
+            s.publicName ? el('span', { class: 'stop-sub' }, s.label) : null,
+          ),
+          el('span', { class: 'stop-when' },
+            el('time', { class: 'stop-time' }),
+            el('span', { class: 'badge badge-late stop-late', hidden: true }),
+          ),
         ),
       ),
-      el('div', { class: 'stop-fields' },
-        fieldInline(`sn-${s.id}`, 'Public name', 'text', s.publicName, 'publicName', 'The Garcias'),
-        fieldInline(`sl-${s.id}`, 'Latest arrival', 'time', s.latest, 'latest'),
-      ),
-      el('details', { class: 'stop-more', open: !!(s.earliest || s.minutes) },
-        el('summary', {}, 'More'),
+      el('div', { class: 'stop-panel', id: `sp-${s.id}`, hidden: !open },
+        el('p', { class: 'stop-full' }, s.label),
         el('div', { class: 'stop-fields' },
-          fieldInline(`se-${s.id}`, 'Earliest arrival', 'time', s.earliest, 'earliest'),
+          fieldInline(`sn-${s.id}`, 'Name families see', 'text', s.publicName, 'publicName', 'The Garcias'),
+          fieldInline(`sl-${s.id}`, 'Arrive by', 'time', s.latest, 'latest'),
+          fieldInline(`se-${s.id}`, 'Not before', 'time', s.earliest, 'earliest'),
           fieldInline(`sm-${s.id}`, 'Minutes here', 'number', s.minutes ?? '', 'minutes', String(route.minutesPerHouse)),
+        ),
+        el('p', { class: 'hint stop-window' }),
+        el('div', { class: 'stop-actions' },
+          el('button', { type: 'button', class: 'btn btn-small', 'aria-label': `Move ${nm} up`, disabled: i === 0, dataset: { act: 'up' } }, 'Move up'),
+          el('button', { type: 'button', class: 'btn btn-small', 'aria-label': `Move ${nm} down`, disabled: i === route.stops.length - 1, dataset: { act: 'down' } }, 'Move down'),
+          el('button', { type: 'button', class: 'btn btn-small btn-danger-ghost', 'aria-label': `Delete ${nm}`, dataset: { act: 'del' } }, 'Delete'),
         ),
       ),
     );
@@ -349,7 +376,15 @@ function fieldInline(id, label, type, value, field, placeholder) {
   );
 }
 
-const invalidate = (route) => { route.result = null; };
+/** Drive times stay valid; only the plan memo has to be rebuilt. */
+const invalidate = () => { planMemo = null; };
+
+function moveStop(route, from, to) {
+  if (from === to || from < 0 || to < 0 || to >= route.stops.length) return false;
+  const [m] = route.stops.splice(from, 1);
+  route.stops.splice(to, 0, m);
+  return true;
+}
 
 function onStopListEvent(e) {
   const route = activeRoute();
@@ -360,19 +395,33 @@ function onStopListEvent(e) {
   const btn = e.target.closest('button[data-act]');
   if (e.type === 'click' && btn) {
     const act = btn.dataset.act;
+    if (act === 'handle') return;
+    if (act === 'toggle') {
+      expandedId = expandedId === li.dataset.id ? null : li.dataset.id;
+      $$('li.stop', li.parentNode).forEach((x) => {
+        const o = x.dataset.id === expandedId;
+        x.classList.toggle('open', o);
+        const p = $('.stop-panel', x);
+        if (p) p.hidden = !o;
+        const m = $('.stop-main', x);
+        if (m) m.setAttribute('aria-expanded', String(o));
+      });
+      return;
+    }
     if (act === 'del') {
       const [gone] = route.stops.splice(idx, 1);
-      toast(`Removed ${gone.publicName || gone.label}`);
-    } else {
-      const j = act === 'up' ? idx - 1 : idx + 1;
-      if (j < 0 || j >= route.stops.length) return;
-      [route.stops[idx], route.stops[j]] = [route.stops[j], route.stops[idx]];
+      if (expandedId === gone.id) expandedId = null;
+      toast(`Removed ${stopName(gone)}`);
+      afterStopsChanged(route);
+      const f = $('#stop-address');
+      if (f) f.focus({ preventScroll: true });
+      return;
     }
-    invalidate(route);
-    persist();
-    renderAdmin();
-    const f = act === 'del' ? $('#stop-address') : $(`li.stop[data-id="${li.dataset.id}"] button[data-act="${act}"]`);
-    if (f && !f.disabled) f.focus();
+    if (moveStop(route, idx, act === 'up' ? idx - 1 : idx + 1)) {
+      afterReorder(route, li.dataset.id);
+      const f = $(`li.stop[data-id="${li.dataset.id}"] button[data-act="${act}"]`);
+      if (f && !f.disabled) f.focus();
+    }
     return;
   }
   if (e.type === 'change' && e.target.dataset.field) {
@@ -380,46 +429,155 @@ function onStopListEvent(e) {
     const f = e.target.dataset.field;
     if (f === 'minutes') s.minutes = e.target.value ? Math.max(1, Number(e.target.value)) : null;
     else s[f] = f === 'publicName' ? e.target.value.trim() : e.target.value;
+    invalidate(route);
     persist();
-    if (f === 'publicName') { renderResultsList(); renderShare(); renderMap(route); }
-    else { invalidate(route); renderResults(); renderMap(route); $$('.badge', li).forEach((b) => b.remove()); }
+    if (f === 'publicName') {
+      const nameEl = $('.stop-name', li);
+      if (nameEl) { nameEl.lastChild.textContent = stopName(s); }
+    }
+    refreshPlan();
+    renderShare();
+    renderMap(route);
   }
 }
 
+/** After a manual reorder: re-plan this order with the cached drive times, right away. */
+function afterReorder(route, movedId) {
+  invalidate(route);
+  persist();
+  renderStops();
+  refreshPlan();
+  renderShare();
+  renderMap(route);
+  const i = route.stops.findIndex((s) => s.id === movedId);
+  const pl = planFor(route);
+  const s = route.stops[i];
+  if (s) announce(`Moved ${stopName(s)} to number ${i + 1}.${pl ? ` Finish ${fmtTime(pl.plan.finishTime)}.` : ''}`);
+}
+
+/** After stops were added or removed: plan what we can now, fetch drive times if needed. */
+function afterStopsChanged(route) {
+  invalidate(route);
+  persist();
+  renderAdmin();
+}
+
+function announce(text) {
+  const n = $('#sr-status');
+  if (n) { n.textContent = ''; setTimeout(() => { n.textContent = text; }, 30); }
+}
+
+// ------------------------------------------------------------------ drag to reorder
+// Pointer Events on a drag handle (touch-action: none on the handle only), so it works the
+// same on iPhone Safari, Samsung Internet, Chrome Android and with a mouse. The row follows the
+// finger, neighbours swap as its middle crosses theirs, and the page scrolls near the edges.
+
 function setupDrag() {
   const list = $('#stop-list');
-  let dragId = null;
-  list.addEventListener('dragstart', (e) => {
-    const li = e.target.closest('li.stop');
-    if (!li || e.target.closest('input,button,summary')) { e.preventDefault(); return; }
-    dragId = li.dataset.id;
-    li.classList.add('dragging');
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', dragId);
-  });
-  list.addEventListener('dragover', (e) => {
-    if (!dragId) return;
-    e.preventDefault();
-    const over = e.target.closest('li.stop');
-    $$('li.stop', list).forEach((x) => x.classList.toggle('drop-target', x === over && x.dataset.id !== dragId));
-  });
-  list.addEventListener('drop', (e) => {
-    e.preventDefault();
-    const over = e.target.closest('li.stop');
+  if (!list) return;
+  let d = null;
+  const rowIds = () => $$('li.stop', list).map((x) => x.dataset.id);
+
+  const place = () => {
+    const { li } = d;
+    li.style.transform = '';
+    const h = li.getBoundingClientRect().height;
+    const mid = d.y - d.grab + h / 2;
+    for (let guard = 0; guard < 200; guard++) {
+      const prev = li.previousElementSibling;
+      const next = li.nextElementSibling;
+      if (prev && prev.matches('li.stop')) {
+        const r = prev.getBoundingClientRect();
+        // Move the neighbour, never the dragged row: moving it would drop pointer capture.
+        if (mid < r.top + r.height / 2) { list.insertBefore(prev, li.nextSibling); continue; }
+      }
+      if (next && next.matches('li.stop')) {
+        const r = next.getBoundingClientRect();
+        if (mid > r.top + r.height / 2) { list.insertBefore(next, li); continue; }
+      }
+      break;
+    }
+    const top = li.getBoundingClientRect().top;
+    li.style.transform = `translateY(${Math.round(d.y - d.grab - top)}px)`;
+  };
+
+  const tick = () => {
+    if (!d) return;
+    const bar = $('#add-stop');
+    const hdr = $('.site-header');
+    const topEdge = Math.max(0, bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().bottom : 0, hdr ? hdr.getBoundingClientRect().bottom : 0);
+    const zone = 56;
+    let v = 0;
+    if (!d.moved) { /* no autoscroll until the finger actually moves */ }
+    else if (d.y < topEdge + zone) v = -Math.min(18, Math.ceil((topEdge + zone - d.y) / 3));
+    else if (d.y > innerHeight - zone) v = Math.min(18, Math.ceil((d.y - (innerHeight - zone)) / 3));
+    if (v) {
+      const before = scrollY;
+      scrollBy(0, v);
+      if (scrollY !== before) place();
+    }
+    d.raf = requestAnimationFrame(tick);
+  };
+
+  const finish = (commit) => {
+    if (!d) return;
+    const { li, before, raf } = d;
+    cancelAnimationFrame(raf);
+    d = null;
+    li.style.transform = '';
+    li.classList.remove('lifted');
+    list.classList.remove('sorting');
+    document.documentElement.classList.remove('is-sorting');
+    const after = rowIds();
     const route = activeRoute();
-    if (!dragId || !over || !route) return;
-    const from = route.stops.findIndex((s) => s.id === dragId);
-    const to = route.stops.findIndex((s) => s.id === over.dataset.id);
-    if (from < 0 || to < 0 || from === to) return;
-    const [m] = route.stops.splice(from, 1);
-    route.stops.splice(to, 0, m);
-    invalidate(route);
-    persist();
-    renderAdmin();
+    if (!route) return;
+    if (!commit || after.join() === before.join()) { renderStops(); refreshPlan(); return; }
+    const byId = new Map(route.stops.map((s) => [s.id, s]));
+    route.stops = after.map((id) => byId.get(id)).filter(Boolean).concat(route.stops.filter((s) => !after.includes(s.id)));
+    afterReorder(route, li.dataset.id);
+  };
+
+  list.addEventListener('pointerdown', (e) => {
+    const h = e.target.closest('.handle');
+    if (!h || d) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const li = h.closest('li.stop');
+    if (!li) return;
+    e.preventDefault();
+    try { h.setPointerCapture(e.pointerId); } catch { /* old browsers */ }
+    const r = li.getBoundingClientRect();
+    d = { li, pid: e.pointerId, grab: e.clientY - r.top, y: e.clientY, y0: e.clientY, moved: false, before: rowIds(), raf: 0 };
+    li.classList.add('lifted');
+    list.classList.add('sorting');
+    document.documentElement.classList.add('is-sorting');
+    d.raf = requestAnimationFrame(tick);
   });
-  list.addEventListener('dragend', () => {
-    dragId = null;
-    $$('li.stop', list).forEach((x) => x.classList.remove('dragging', 'drop-target'));
+  list.addEventListener('pointermove', (e) => {
+    if (!d || e.pointerId !== d.pid) return;
+    e.preventDefault();
+    d.y = e.clientY;
+    if (Math.abs(d.y - d.y0) > 6) d.moved = true;
+    place();
+  });
+  list.addEventListener('pointerup', (e) => { if (d && e.pointerId === d.pid) finish(true); });
+  list.addEventListener('pointercancel', (e) => { if (d && e.pointerId === d.pid) finish(false); });
+  list.addEventListener('lostpointercapture', (e) => { if (d && e.pointerId === d.pid) finish(true); });
+  // Belt and braces for older iOS: never let a touch on the handle start a page scroll.
+  list.addEventListener('touchstart', (e) => { if (e.target.closest('.handle')) e.preventDefault(); }, { passive: false });
+  list.addEventListener('contextmenu', (e) => { if (e.target.closest('.handle')) e.preventDefault(); });
+  // Keyboard: arrow keys on the handle move the house one place.
+  list.addEventListener('keydown', (e) => {
+    const h = e.target.closest('.handle');
+    if (!h || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    const route = activeRoute();
+    const id = h.closest('li.stop').dataset.id;
+    const i = route.stops.findIndex((s) => s.id === id);
+    if (moveStop(route, i, e.key === 'ArrowUp' ? i - 1 : i + 1)) {
+      afterReorder(route, id);
+      const nh = $(`li.stop[data-id="${id}"] .handle`);
+      if (nh) nh.focus();
+    }
   });
 }
 
@@ -430,7 +588,6 @@ function pushStop(route, place, publicName = '') {
   persist();
   return s;
 }
-
 
 // ------------------------------------------------------------------ maps links
 // A pasted Google Maps / Apple Maps link becomes an address or coordinates.
@@ -483,12 +640,15 @@ let adding = false;
 async function addStopFromPlace(place) {
   const route = activeRoute();
   if (!route || !place || !Number.isFinite(place.lat)) return;
-  pushStop(route, place);
-  $('#stop-address').value = '';
-  $('#add-stop-error').textContent = '';
+  const hadOrder = route.stops.length >= 1;
+  const s = pushStop(route, place);
+  const input = $('#stop-address');
+  if (input) input.value = '';
+  setText('#add-stop-error', '');
   renderAdmin();
-  toast(`Added ${place.label}`);
-  $('#stop-address').focus();
+  if (hadOrder && route.start) suggestSpot(route, s);
+  else toast(`Added ${place.label}`);
+  if (input) input.focus({ preventScroll: true });
 }
 
 async function onAddSubmit(e) {
@@ -514,6 +674,8 @@ async function onAddSubmit(e) {
   await addStopFromPlace(place);
 }
 
+let bulkBusy = false;
+
 async function bulkAdd() {
   const route = activeRoute();
   const lines = $('#bulk-text').value.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -521,6 +683,7 @@ async function bulkAdd() {
   if (!lines.length) { status.textContent = 'Paste at least one address.'; return; }
   const btn = $('#bulk-go');
   btn.disabled = true;
+  bulkBusy = true;
   const failed = [];
   let added = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -529,20 +692,29 @@ async function bulkAdd() {
     const t0 = Date.now();
     try {
       const place = await lookupAny(addr, route.start);
-      if (place) { pushStop(route, place, name || ''); added++; renderStops(); renderMap(route); } else failed.push(lines[i]);
+      if (place) { pushStop(route, place, name || ''); added++; renderStops(); refreshPlan(); } else failed.push(lines[i]);
     } catch { failed.push(lines[i]); }
     const wait = 1000 - (Date.now() - t0);
     if (i < lines.length - 1 && wait > 0) await sleep(wait); // one lookup per second
   }
   btn.disabled = false;
+  bulkBusy = false;
   $('#bulk-text').value = failed.join('\n');
   status.textContent = `Added ${added} of ${lines.length}.` + (failed.length ? ` ${failed.length} not found, left in the box to fix.` : '');
   renderAdmin();
 }
 
-// ------------------------------------------------------------------ optimize
+// ------------------------------------------------------------------ drive times, plan, best order
+// Drive times are fetched once per set of stops (route.matrix, keyed by stop id + coordinates)
+// and reused for any order: a manual reorder only re-runs evaluateOrder. Removing a house
+// reuses the cached times too; adding one, or changing the start/end/source, refetches.
 
+const OBJECTIVE_TEXT = 'Shortest drive that keeps everyone on time';
 let optimizing = false;
+let planMemo = null;
+let bestMemo = null;
+let matrixJob = null;
+let timesTimer = null;
 
 function solverInput(problem, matrix, windows = problem.windows) {
   return {
@@ -552,167 +724,407 @@ function solverInput(problem, matrix, windows = problem.windows) {
 }
 const lateCount = (r) => r.timeline.filter((t) => t.late).length;
 
+/** Points in matrix order for the current route: start, valid stops, fixed end. */
+function routePoints(route) {
+  const pts = [{ id: 'start', lat: route.start.lat, lng: route.start.lng }];
+  for (const s of route.stops) if (Number.isFinite(s.lat) && Number.isFinite(s.lng)) pts.push({ id: s.id, lat: s.lat, lng: s.lng });
+  if (route.endMode === 'fixed' && route.end) pts.push({ id: 'end', lat: route.end.lat, lng: route.end.lng });
+  return pts;
+}
+const ptKey = (p) => `${p.id}@${Number(p.lat).toFixed(6)},${Number(p.lng).toFixed(6)}`;
+
+/** Index of each current point in the cached matrix, or null if the cache does not cover them. */
+function matrixIndex(route) {
+  const m = route && route.matrix;
+  if (!m || !route.start || !Array.isArray(m.keys) || m.requested !== route.provider) return null;
+  if (route.endMode === 'fixed' && !route.end) return null;
+  const at = new Map(m.keys.map((k, i) => [k, i]));
+  const out = [];
+  for (const p of routePoints(route)) {
+    const i = at.get(ptKey(p));
+    if (i == null) return null;
+    out.push(i);
+  }
+  return out;
+}
+
+function needsTimes(route) {
+  return !!(route && route.start && route.stops.length && !(route.endMode === 'fixed' && !route.end));
+}
+
+/** Fetch drive times for the current set of stops if the cache does not cover them. */
+async function ensureMatrix(route) {
+  if (!needsTimes(route)) return false;
+  if (matrixIndex(route)) return true;
+  const pts = routePoints(route);
+  const want = route.provider + '|' + pts.map(ptKey).join(';');
+  if (matrixJob && matrixJob.want === want) return matrixJob.p;
+  const requested = route.provider;
+  const p = (async () => {
+    let used = requested;
+    let matrix;
+    try {
+      if (used === 'google') await ensureGoogle();
+      matrix = await getMatrix(pts, { provider: used, departureTime: routeStartMs(route) });
+    } catch (e) {
+      console.warn('Drive times failed, using straight-line estimates:', e.message);
+      matrix = haversineMatrix(pts);
+      used = 'straight';
+    }
+    route.matrix = { requested, used, keys: pts.map(ptKey), durations: matrix.durations, distances: matrix.distances || null, at: Date.now() };
+    planMemo = null;
+    persist();
+    return true;
+  })().finally(() => { if (matrixJob && matrixJob.want === want) matrixJob = null; });
+  matrixJob = { want, p };
+  refreshPlan();
+  return p;
+}
+
+/** Debounced background fetch so times appear without pressing anything. */
+function scheduleTimes() {
+  clearTimeout(timesTimer);
+  const route = activeRoute();
+  if (!needsTimes(route) || bulkBusy) return;
+  timesTimer = setTimeout(async () => {
+    const r = activeRoute();
+    if (!r || bulkBusy) return;
+    await ensureMatrix(r);
+    if (currentView() === 'admin') { refreshPlan(); renderShare(); renderMap(r); }
+  }, 400);
+}
+
+/** The plan for the current order (route.stops), using cached drive times. Null if none yet. */
+function planFor(route) {
+  const map = matrixIndex(route);
+  if (!map) return null;
+  const problem = buildProblem(route);
+  const key = problem.key + '|' + route.matrix.at;
+  if (planMemo && planMemo.key === key) return planMemo;
+  const m = route.matrix;
+  const sub = (M) => (M ? map.map((a) => map.map((b) => (M[a] ? M[a][b] : null))) : null);
+  const matrix = { durations: sub(m.durations), distances: sub(m.distances) };
+  const input = solverInput(problem, matrix);
+  const plan = evaluateOrder(input, problem.entered);
+  planMemo = { key, problem, input, matrix, plan, used: m.used };
+  return planMemo;
+}
+
+/** Best order for the current set of stops (does not depend on the current order). */
+function bestFor(route, pl) {
+  const p = pl.problem;
+  const parts = p.stops.map((s, i) => [s.id, p.serviceSec[i + 1], p.windows[i + 1]]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const key = JSON.stringify([route.matrix.at, parts, p.startTime, route.endMode, p.points.length]);
+  if (bestMemo && bestMemo.key === key) return bestMemo;
+  const best = solveRoute(pl.input);
+  bestMemo = { key, best, ids: best.order.filter((i) => p.isStop(i)).map((i) => p.stops[i - 1].id) };
+  return bestMemo;
+}
+
+/** How the current order compares with the best one. */
+function compareWithBest(route, pl) {
+  const b = bestFor(route, pl);
+  const cur = pl.problem.stops.map((s) => s.id);
+  const deltaSec = (pl.plan.finishTime - b.best.finishTime) / 1000;
+  const lateDiff = lateCount(pl.plan) - lateCount(b.best);
+  const same = cur.join() === b.ids.join();
+  const isBest = same || (lateDiff <= 0 && deltaSec <= 30) || pl.plan.cost <= b.best.cost + 1e-6;
+  return { b, deltaSec, lateDiff, isBest };
+}
+
+/** Backwards-compatible view of the plan for the share/group/go code: the current order. */
+function freshResult(route) {
+  const pl = route && planFor(route);
+  if (!pl) return null;
+  return {
+    res: { key: pl.key, provider: pl.used, matrix: pl.matrix, best: pl.plan, asEntered: pl.plan, reason: null, line: null },
+    problem: pl.problem,
+  };
+}
+
+const addedText = (sec) => (Math.abs(sec) < 30 ? 'adds under 1 min' : sec > 0 ? `adds ${fmtMin(sec)}` : `saves ${fmtMin(-sec)}`);
+const lateText = (n) => (n > 0 ? `, ${n} more late` : n < 0 ? `, ${-n} fewer late` : '');
+
+/** Update times, late badges, finish and the "vs best" line in place (no list rebuild). */
+function refreshPlan() {
+  const route = activeRoute();
+  if (!route) return;
+  const pl = planFor(route);
+  const byPoint = new Map();
+  if (pl) pl.plan.timeline.forEach((t) => byPoint.set(t.stop, t));
+  $$('#stop-list li.stop').forEach((li) => {
+    const i = pl ? pl.problem.stops.findIndex((s) => s.id === li.dataset.id) : -1;
+    const t = i >= 0 ? byPoint.get(i + 1) : null;
+    const tm = $('.stop-time', li);
+    const late = $('.stop-late', li);
+    const win = $('.stop-window', li);
+    const w = pl && i >= 0 ? pl.problem.windows[i + 1] : null;
+    if (tm) { tm.textContent = t ? fmtTime(t.arrive) : ''; if (t) tm.dateTime = new Date(t.arrive).toISOString(); }
+    if (late) { late.hidden = !(t && t.late); late.textContent = t && t.late ? `Late ${fmtMin(t.lateSec)}` : ''; }
+    li.classList.toggle('late', !!(t && t.late));
+    if (win) {
+      const bits = [];
+      if (t) bits.push(`Arrive ${fmtTime(t.arrive)}`);
+      if (t && w && w.latest != null) bits.push(t.late ? `${fmtMin(t.lateSec)} after ${fmtTime(w.latest)}` : `on time for ${fmtTime(w.latest)}`);
+      if (t && t.waitSec > 30) bits.push(`wait ${fmtMin(t.waitSec)}`);
+      win.textContent = bits.join(', ');
+    }
+  });
+  // Start and end rows
+  setText('#start-time-label', fmtTime(routeStartMs(route)));
+  const endRow = $('#end-row');
+  if (endRow) {
+    endRow.hidden = route.endMode === 'none' || !route.stops.length;
+    setText('#end-name', route.endMode === 'round' ? 'Back to start' : route.end ? route.end.label : 'End');
+    const last = pl && route.endMode !== 'none' ? pl.plan.timeline[pl.plan.timeline.length - 1] : null;
+    setText('#end-time', last ? fmtTime(last.arrive) : '');
+  }
+  renderSummary(route, pl);
+  renderResults(route, pl);
+}
+
+function renderSummary(route, pl) {
+  const box = $('#plan-sum');
+  const status = $('#optimize-status');
+  const btn = $('#optimize');
+  if (btn) btn.hidden = !pl || route.stops.length < 2;
+  if (!box) { if (status && pl) status.textContent = ''; return; }
+  const finish = $('#sum-finish'), sub = $('#sum-sub'), delta = $('#sum-delta');
+  box.hidden = !route.stops.length;
+  box.classList.toggle('has-late', !!(pl && lateCount(pl.plan)));
+  if (!pl) {
+    if (finish) finish.textContent = '--';
+    if (sub) sub.textContent = !route.start ? 'Add the starting point to see times.' : route.endMode === 'fixed' && !route.end ? 'Set where the route ends (More).' : 'Getting drive times...';
+    if (delta) { delta.textContent = ''; delta.className = 'sum-delta'; }
+    return;
+  }
+  const p = pl.plan;
+  const late = lateCount(p);
+  if (finish) finish.textContent = fmtTime(p.finishTime);
+  if (sub) {
+    const bits = [`${fmtMin((p.finishTime - pl.problem.startTime) / 1000)} total`, `${fmtMin(p.totalTravelSec)} driving`];
+    if (late) bits.push(`${late} late`);
+    sub.textContent = bits.join(', ');
+  }
+  if (status) status.textContent = pl.used === 'straight' ? 'Times are rough estimates (no road data right now).' : '';
+  if (!delta) return;
+  if (route.stops.length < 2) { delta.textContent = ''; delta.className = 'sum-delta'; return; }
+  // The best order can take a moment for many houses: fill it in after this frame.
+  const key = pl.key;
+  setTimeout(() => {
+    const now = planFor(activeRoute());
+    if (!now || now.key !== key) return;
+    const c = compareWithBest(activeRoute(), now);
+    if (c.isBest) {
+      delta.textContent = `Best order: ${OBJECTIVE_TEXT.toLowerCase()}`;
+      delta.className = 'sum-delta good';
+    } else {
+      const parts = [];
+      if (c.deltaSec >= 30) parts.push(`+${fmtMin(c.deltaSec)} vs best`);
+      if (c.lateDiff > 0) parts.push(`${c.lateDiff} more late than best`);
+      if (!parts.length) parts.push('Not the best order');
+      delta.textContent = parts.join(', ');
+      delta.className = 'sum-delta off';
+    }
+    if (btn) btn.classList.toggle('btn-primary', !c.isBest);
+  }, 0);
+}
+
+// ---- choice sheet (insert suggestions, suggested order)
+
+function sheetEl() {
+  let d = $('#choice');
+  if (d) return d;
+  d = el('dialog', { id: 'choice', class: 'sheet', 'aria-labelledby': 'choice-title' },
+    el('div', { class: 'sheet-inner' },
+      el('h2', { id: 'choice-title', class: 'sheet-title' }),
+      el('div', { id: 'choice-body', class: 'sheet-body' }),
+      el('div', { id: 'choice-actions', class: 'sheet-actions' }),
+    ),
+  );
+  document.body.append(d);
+  d.addEventListener('click', (e) => { if (e.target === d) d.close('dismiss'); });
+  return d;
+}
+
+function openSheet({ title, body, actions, onDismiss }) {
+  const d = sheetEl();
+  $('#choice-title').textContent = title;
+  const b = $('#choice-body');
+  b.innerHTML = '';
+  b.append(...[].concat(body).filter(Boolean));
+  const a = $('#choice-actions');
+  a.innerHTML = '';
+  let chosen = false;
+  for (const act of actions) {
+    a.append(el('button', { type: 'button', class: `btn ${act.cls || ''}`, onclick: () => { chosen = true; d.close('choice'); act.run(); } }, act.label));
+  }
+  d.onclose = () => { if (!chosen && onDismiss) onDismiss(); };
+  if (typeof d.showModal === 'function') { if (!d.open) d.showModal(); } else d.setAttribute('open', '');
+  const first = $('button', a);
+  if (first) first.focus({ preventScroll: true });
+}
+
+/** A house was added to the end: offer the best places to put it instead. */
+async function suggestSpot(route, stop) {
+  const label = stop.publicName || stop.label.split(',')[0];
+  try { await ensureMatrix(route); } catch { /* falls through to plain add */ }
+  const pl = planFor(route);
+  const p = pl && pl.problem;
+  const newIdx = p ? p.stops.indexOf(stop) + 1 : 0;
+  if (!pl || newIdx < 1) { toast(`Added ${label}`); refreshPlan(); return; }
+  let after = 0;
+  const base = p.entered.filter((x) => x !== newIdx);
+  const t = route.track;
+  if (t && (t.phase === 'traveling' || t.phase === 'at-stop') && t.seq && t.seq[t.cur]) {
+    const ci = p.stops.findIndex((s) => s.id === t.seq[t.cur].id);
+    if (ci >= 0) after = Math.max(0, base.indexOf(ci + 1));
+  }
+  const opts = suggestInsertion(pl.input, p.entered, newIdx, { after, limit: 3 });
+  refreshPlan();
+  if (!opts.length) { toast(`Added ${label}`); return; }
+  const lastGap = p.end != null ? base.length - 1 : base.length; // never after the end point
+  const isEnd = (o) => o.position === lastGap;
+  const prevName = (o) => { const pi = o.order[o.position - 1]; return pi === 0 ? null : stopName(p.stops[pi - 1]); };
+  const where = (o) => (isEnd(o) ? 'at the end' : prevName(o) ? `after ${prevName(o)}` : 'first');
+  const put = (o) => () => {
+    const prevPi = o.order[o.position - 1];
+    const prevId = prevPi === 0 ? null : p.stops[prevPi - 1].id;
+    const i = route.stops.indexOf(stop);
+    if (i < 0) return;
+    route.stops.splice(i, 1);
+    const at = prevId ? route.stops.findIndex((s) => s.id === prevId) + 1 : 0;
+    route.stops.splice(at, 0, stop);
+    afterReorder(route, stop.id);
+    toast(`Put ${label} ${where(o)}`);
+  };
+  const best = opts[0];
+  if (isEnd(best)) { toast(`Added ${label}. The end is the best spot (${addedText(best.addedSec)}).`); refreshPlan(); return; }
+  const others = opts.slice(1).filter((o) => !isEnd(o));
+  const endOpt = suggestInsertion(pl.input, p.entered, newIdx, { after, limit: 99 }).find(isEnd);
+  openSheet({
+    title: `Where should ${label} go?`,
+    body: [
+      el('p', { class: 'sheet-best' }, el('strong', {}, `Best spot: ${where(best)}`), `, ${addedText(best.addedSec)}${lateText(best.lateChange)}.`),
+      after ? el('p', { class: 'hint' }, 'The route is underway, so only spots after the current house are shown.') : null,
+    ],
+    actions: [
+      { label: 'Put it there', cls: 'btn-primary btn-wide', run: put(best) },
+      ...others.map((o) => ({ label: `${where(o)[0].toUpperCase()}${where(o).slice(1)}, ${addedText(o.addedSec)}${lateText(o.lateChange)}`, cls: 'btn-ghost btn-wide btn-left', run: put(o) })),
+      { label: endOpt ? `Add to end, ${addedText(endOpt.addedSec)}${lateText(endOpt.lateChange)}` : 'Add to end', cls: 'btn-ghost btn-wide btn-left', run: () => { toast(`Added ${label} at the end`); refreshPlan(); } },
+    ],
+    onDismiss: () => refreshPlan(),
+  });
+}
+
+/** "Suggest best order": show what changes before applying it. */
 async function optimize() {
   const route = activeRoute();
   const status = $('#optimize-status');
   if (!route || optimizing) return;
-  if (!route.start) { status.textContent = 'Set a start address first (pick a suggestion).'; $('#route-start').focus(); return; }
-  if (route.endMode === 'fixed' && !route.end) { status.textContent = 'Set the end address, or pick another end option.'; return; }
-  if (!route.stops.length) { status.textContent = 'Add at least one house.'; return; }
-  const problem = buildProblem(route);
+  const say = (t) => { if (status) status.textContent = t; else toast(t); };
+  if (!route.start) { say('Set the starting point first (pick a suggestion).'); const s = $('#route-start'); if (s) s.focus(); return; }
+  if (route.endMode === 'fixed' && !route.end) { say('Set where the route ends, or pick another end option in More.'); return; }
+  if (route.stops.length < 2) { say('Add at least two houses.'); return; }
   optimizing = true;
   const btn = $('#optimize');
-  btn.disabled = true;
-  btn.textContent = 'Optimizing...';
-  status.textContent = `Getting driving times from ${PROVIDER_NAMES[route.provider]}...`;
-  let note = '';
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Working...'; }
   try {
-    let matrix;
-    let used = route.provider;
-    try {
-      if (used === 'google') await ensureGoogle();
-      matrix = await getMatrix(problem.points, { provider: used, departureTime: problem.startTime });
-    } catch (e) {
-      console.warn('Matrix failed, using straight line:', e.message);
-      note = `${PROVIDER_NAMES[used]} did not answer (${e.message}), so times are straight-line estimates.`;
-      matrix = haversineMatrix(problem.points);
-      used = 'straight';
-    }
-    const input = solverInput(problem, matrix);
-    const best = solveRoute(input);
-    const asEntered = evaluateOrder(input, problem.entered);
-    // Why the order may look longer: the shortest drive ignoring "latest arrival" times.
-    let reason = null;
-    if (problem.windows.some((w) => w && w.latest != null)) {
-      const relaxed = problem.windows.map((w) => (w ? { earliest: w.earliest, latest: null } : null));
-      const shortest = solveRoute(solverInput(problem, matrix, relaxed));
-      const shortestWithTimes = evaluateOrder(input, shortest.order);
-      reason = {
-        extraDriveSec: best.totalTravelSec - shortest.totalTravelSec,
-        keptOnTime: lateCount(shortestWithTimes) - lateCount(best),
-      };
-    }
-    let line = null;
-    try { line = await getRouteLine(best.order.map((i) => problem.points[i]), { provider: used === 'valhalla' ? 'valhalla' : 'osrm' }); } catch { line = null; }
-    route.result = {
-      key: problem.key, provider: used, computedAt: Date.now(),
-      matrix: { durations: matrix.durations, distances: matrix.distances },
-      best: slim(best), asEntered: slim(asEntered), reason, line,
-    };
-    persist();
-    status.textContent = note || `Done with ${PROVIDER_NAMES[used]}.`;
-    renderAdmin();
-    $('#results').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+    await ensureMatrix(route);
+    const pl = planFor(route);
+    if (!pl) throw new Error('no drive times');
+    const c = compareWithBest(route, pl);
+    if (c.isBest) { toast('Your order is already the best one.'); refreshPlan(); return; }
+    const p = pl.problem;
+    const curPos = new Map(p.stops.map((s, i) => [s.id, i]));
+    const tl = new Map(c.b.best.timeline.map((t) => [t.stop, t]));
+    const items = c.b.best.order.filter((i) => p.isStop(i)).map((pi, k) => {
+      const s = p.stops[pi - 1];
+      const moved = curPos.get(s.id) !== k;
+      const t = tl.get(pi);
+      return el('li', { class: `sug${moved ? ' moved' : ''}${t && t.late ? ' late' : ''}` },
+        el('span', { class: 'stop-n' }, String(k + 1)),
+        el('span', { class: 'sug-name' }, stopName(s)),
+        moved ? el('span', { class: 'badge badge-ok' }, 'moved') : null,
+        el('time', { class: 'sug-time' }, t ? fmtTime(t.arrive) : ''),
+      );
+    });
+    const movedCount = items.filter((x) => x.classList.contains('moved')).length;
+    const sooner = c.deltaSec;
+    const head = [];
+    head.push(`Finishes ${fmtTime(c.b.best.finishTime)}`);
+    if (sooner >= 30) head.push(`${fmtMin(sooner)} sooner`);
+    if (c.lateDiff > 0) head.push(`${c.lateDiff} fewer late`);
+    openSheet({
+      title: 'Suggested order',
+      body: [
+        el('p', { class: 'sheet-best' }, el('strong', {}, head.join(', ')), `. Moves ${movedCount} house${movedCount === 1 ? '' : 's'}.`),
+        el('p', { class: 'hint' }, `${OBJECTIVE_TEXT}.`),
+        el('ol', { class: 'sug-list' }, items),
+      ],
+      actions: [
+        { label: 'Apply', cls: 'btn-primary btn-wide', run: () => {
+          const byId = new Map(route.stops.map((s) => [s.id, s]));
+          route.stops = c.b.ids.map((id) => byId.get(id)).concat(route.stops.filter((s) => !c.b.ids.includes(s.id)));
+          afterReorder(route, c.b.ids[0]);
+          toast('Applied the suggested order.');
+        } },
+        { label: 'Keep mine', cls: 'btn-ghost btn-wide', run: () => {} },
+      ],
+    });
   } catch (e) {
     console.error(e);
-    status.textContent = 'Could not optimize: ' + e.message;
+    say('Could not get drive times: ' + e.message);
   } finally {
     optimizing = false;
-    btn.disabled = false;
-    btn.textContent = 'Optimize route';
+    if (btn) { btn.disabled = false; btn.textContent = label || 'Suggest best order'; }
   }
 }
 
-function slim(r) {
-  return {
-    order: r.order, legs: r.legs, timeline: r.timeline, totalTravelSec: r.totalTravelSec,
-    totalDistanceM: r.totalDistanceM, totalLateSec: r.totalLateSec, finishTime: r.finishTime,
-    method: r.method, unreachable: r.unreachable,
-  };
-}
-
-function freshResult(route) {
-  if (!route || !route.result || !route.start) return null;
-  if (route.endMode === 'fixed' && !route.end) return null;
-  const p = buildProblem(route);
-  return route.result.key === p.key ? { res: route.result, problem: p } : null;
-}
-
-function renderResults() {
-  const route = activeRoute();
+/** Older markup (design variants) has a results card: show the current plan there. */
+function renderResults(route, pl) {
   const box = $('#results');
-  const fr = freshResult(route);
-  if (!fr) { box.hidden = true; return; }
+  if (!box) return;
+  if (!pl) { box.hidden = true; return; }
   box.hidden = false;
-  const { res, problem } = fr;
-  const b = res.best, a = res.asEntered;
-  const startMs = problem.startTime;
-  const withLatest = b.timeline.filter((t) => problem.isStop(t.stop) && problem.windows[t.stop] && problem.windows[t.stop].latest != null);
-  const late = b.timeline.filter((t) => t.late);
+  const p = pl.plan;
   const stats = $('#result-stats');
-  stats.innerHTML = '';
-  const stat = (label, value, sub, cls = '') => el('div', { class: `stat ${cls}` }, el('div', { class: 'stat-label' }, label), el('div', { class: 'stat-value' }, value), sub ? el('div', { class: 'stat-sub' }, sub) : null);
-  stats.append(
-    stat('On time', withLatest.length ? `${withLatest.length - late.length} of ${withLatest.length}` : 'No limits', withLatest.length ? 'houses with a latest arrival' : 'no latest times set', late.length ? 'stat-bad' : 'stat-good'),
-    stat('Finish', fmtTime(b.finishTime), `${fmtMin((b.finishTime - startMs) / 1000)} total`),
-    stat('Driving', fmtMin(b.totalTravelSec), fmtMiles(b.totalDistanceM)),
-  );
-  const reason = $('#result-reason');
-  reason.innerHTML = '';
-  const saved = (a.finishTime - b.finishTime) / 1000;
-  const lines = [];
-  if (res.reason && res.reason.keptOnTime > 0 && res.reason.extraDriveSec > 30) {
-    lines.push(el('p', { class: 'reason' }, `Driving ${fmtMin(res.reason.extraDriveSec)} extra keeps ${res.reason.keptOnTime} house${res.reason.keptOnTime > 1 ? 's' : ''} on time. That is why the order is not the shortest drive.`));
-  } else if (res.reason && res.reason.keptOnTime > 0) {
-    lines.push(el('p', { class: 'reason' }, `This order keeps ${res.reason.keptOnTime} more house${res.reason.keptOnTime > 1 ? 's' : ''} on time than the shortest drive would.`));
+  if (stats) {
+    stats.innerHTML = '';
+    const stat = (label, value, sub) => el('div', { class: 'stat' }, el('div', { class: 'stat-label' }, label), el('div', { class: 'stat-value' }, value), sub ? el('div', { class: 'stat-sub' }, sub) : null);
+    stats.append(
+      stat('Late', String(lateCount(p)), 'houses'),
+      stat('Finish', fmtTime(p.finishTime), `${fmtMin((p.finishTime - pl.problem.startTime) / 1000)} total`),
+      stat('Driving', fmtMin(p.totalTravelSec), fmtMiles(p.totalDistanceM)),
+    );
   }
-  if (late.length) {
-    lines.push(el('p', { class: 'warn', role: 'alert' }, `${late.length} house${late.length > 1 ? 's' : ''} cannot be reached by the latest arrival time: ${late.map((t) => pointName(problem, t.stop)).join(', ')}. Start earlier or move them to another route.`));
-  }
-  if (saved > 30 && (a.totalLateSec || 0) >= (b.totalLateSec || 0)) lines.push(el('p', { class: 'note' }, `About ${fmtMin(saved)} faster than the order you entered.`));
-  if (b.unreachable) lines.push(el('p', { class: 'warn' }, 'Some legs had no driving route. Check those addresses.'));
-  if (res.provider === 'straight') lines.push(el('p', { class: 'note' }, 'Times are straight-line estimates, not real driving times.'));
-  reason.append(...lines);
-  renderResultsList();
-}
-
-function renderResultsList() {
-  const route = activeRoute();
-  const fr = freshResult(route);
   const list = $('#result-list');
+  if (!list) return;
   list.innerHTML = '';
-  if (!fr) return;
-  const { res, problem } = fr;
-  const b = res.best;
   let n = 0;
-  b.timeline.forEach((t, i) => {
-    const leg = i > 0 ? b.legs[i - 1] : null;
-    const isStop = problem.isStop(t.stop);
-    const s = isStop ? problem.stops[t.stop - 1] : null;
+  p.timeline.forEach((t) => {
+    const isStop = pl.problem.isStop(t.stop);
     if (isStop) n++;
-    const name = t.stop === 0 ? (i === 0 ? 'Start' : 'Back to start') : isStop ? (s.publicName || 'House') : 'End';
-    const addr = t.stop === 0 ? route.start.label : isStop ? s.label : route.end.label;
-    const w = problem.windows[t.stop];
-    let badge = null;
-    if (isStop && w && w.latest != null) {
-      badge = t.late
-        ? el('span', { class: 'badge badge-late' }, `Late ${fmtMin(t.lateSec)} (wanted by ${fmtTime(w.latest)})`)
-        : el('span', { class: 'badge badge-ok' }, `On time (by ${fmtTime(w.latest)})`);
-    }
+    const s = isStop ? pl.problem.stops[t.stop - 1] : null;
     list.append(el('li', { class: `tl${t.late ? ' late' : ''}${isStop ? '' : ' endpoint'}` },
-      leg ? el('div', { class: 'tl-leg' }, `${fmtMin(leg.travelSec)} drive${leg.distanceM != null ? `, ${fmtMiles(leg.distanceM)}` : ''}`) : null,
       el('div', { class: 'tl-row' },
         el('span', { class: 'tl-num', 'aria-hidden': 'true' }, isStop ? String(n) : t.stop === 0 ? 'S' : 'E'),
-        el('div', { class: 'tl-body' },
-          el('div', { class: 'tl-name' }, name),
-          el('div', { class: 'tl-addr' }, addr),
-          badge,
-          t.waitSec > 30 ? el('div', { class: 'tl-wait' }, `Wait ${fmtMin(t.waitSec)} for the earliest time`) : null,
-        ),
-        el('time', { class: 'tl-time', datetime: new Date(t.arrive).toISOString() }, fmtTime(t.arrive)),
-      ),
-    ));
+        el('div', { class: 'tl-body' }, el('div', { class: 'tl-name' }, s ? stopName(s) : t.stop === 0 ? 'Start' : 'End')),
+        el('time', { class: 'tl-time' }, fmtTime(t.arrive)),
+      )));
   });
 }
 
-// ------------------------------------------------------------------ map
+// ------------------------------------------------------------------ map (collapsed by default)
 
 let map = null;
 let mapLayer = null;
+let lineCache = { key: '', line: null, busy: '' };
 
 function ensureMap() {
-  if (map || typeof window.L === 'undefined') return map;
-  map = L.map('map', { scrollWheelZoom: false }).setView([45.6272, -122.6731], 13);
+  if (map || typeof window.L === 'undefined' || !$('#map')) return map;
+  map = L.map('map', { scrollWheelZoom: false, tap: false }).setView([45.6272, -122.6731], 13);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
@@ -722,6 +1134,8 @@ function ensureMap() {
 }
 
 function renderMap(route) {
+  const box = $('#map-box');
+  if (!$('#map') || (box && !box.open)) return; // drawn when opened
   if (!ensureMap()) { $('#map').textContent = 'Map could not load (offline?).'; return; }
   mapLayer.clearLayers();
   if (!route) return;
@@ -734,22 +1148,22 @@ function renderMap(route) {
     }).bindPopup(`<strong>${esc(title)}</strong><br>${esc(p.label || '')}`).addTo(mapLayer);
     bounds.push([p.lat, p.lng]);
   };
-  const fr = freshResult(route);
+  const pl = planFor(route);
   if (route.start) add(route.start, 'S', 'start', 'Start');
   if (route.endMode === 'fixed' && route.end) add(route.end, 'E', 'end', 'End');
-  if (fr) {
-    const { res, problem } = fr;
-    let n = 0;
-    res.best.timeline.forEach((t) => {
-      if (!problem.isStop(t.stop)) return;
-      n++;
-      const s = problem.stops[t.stop - 1];
-      add(s, String(n), t.late ? 'late' : 'stop', `${n}. ${s.publicName || s.label}`);
-    });
-    const line = res.line && res.line.length ? res.line : res.best.order.map((i) => [problem.points[i].lat, problem.points[i].lng]);
+  const late = new Set(pl ? pl.plan.timeline.filter((t) => t.late).map((t) => t.stop) : []);
+  route.stops.forEach((s, i) => add(s, String(i + 1), late.has(i + 1) ? 'late' : pl ? 'stop' : 'draft', `${i + 1}. ${stopName(s)}`));
+  if (pl) {
+    const pts = pl.plan.order.map((i) => pl.problem.points[i]);
+    const key = pts.map((q) => `${q.lat},${q.lng}`).join(';');
+    const line = lineCache.key === key && lineCache.line ? lineCache.line : pts.map((q) => [q.lat, q.lng]);
     L.polyline(line, { className: 'route-line', weight: 5, opacity: 0.9 }).addTo(mapLayer);
-  } else {
-    route.stops.forEach((s, i) => add(s, String(i + 1), 'draft', `${i + 1}. ${s.publicName || s.label}`));
+    if (lineCache.key !== key && lineCache.busy !== key) {
+      lineCache.busy = key;
+      getRouteLine(pts, { provider: route.provider === 'valhalla' ? 'valhalla' : 'osrm' })
+        .then((ln) => { lineCache = { key, line: ln, busy: '' }; renderMap(activeRoute()); })
+        .catch(() => { lineCache = { key, line: null, busy: '' }; });
+    }
   }
   if (bounds.length === 1) map.setView(bounds[0], 15);
   else if (bounds.length > 1) map.fitBounds(bounds, { padding: [28, 28] });
@@ -773,12 +1187,89 @@ function orderedStops(route) {
   return fr.res.best.order.filter((i) => fr.problem.isStop(i)).map((i) => fr.problem.stops[i - 1]);
 }
 
+/** What the caroler page needs, in the optimized order. Null until the route is optimized. */
+function groupRoute(route) {
+  const fr = freshResult(route);
+  if (!fr) return null;
+  ensureIds(route);
+  const { res, problem } = fr;
+  const order = res.best.order;
+  const d = res.matrix.durations;
+  const stops = [];
+  order.forEach((pi, k) => {
+    if (!problem.isStop(pi)) return;
+    const s = problem.stops[pi - 1];
+    const tl = res.best.timeline[k];
+    const leg = k > 0 && d[order[k - 1]] ? d[order[k - 1]][pi] : null;
+    stops.push({
+      label: s.label, lat: s.lat, lng: s.lng, publicName: s.publicName, token: s.token,
+      arrive: tl && tl.stop === pi ? tl.arrive : null,
+      minutes: Number(s.minutes) > 0 ? Number(s.minutes) : null,
+      legSec: Number.isFinite(leg) ? leg : null,
+    });
+  });
+  return {
+    name: route.name, channelId: route.channelId, startTime: problem.startTime,
+    minutesPerHouse: route.minutesPerHouse, roadTimes: res.provider !== 'straight',
+    endMode: route.endMode, start: route.start, end: route.endMode === 'fixed' ? route.end : null, stops,
+  };
+}
+
+/** go.html#r=... for this route, or null if it is not optimized yet. */
+async function groupLink(route) {
+  const g = route && groupRoute(route);
+  return g ? groupLinkUrl(g, location.href) : null;
+}
+
+let groupLinkSeq = 0;
+function renderGroupLink(route) {
+  const box = $('#share');
+  let sec = $('#group-link-sec');
+  if (!sec) {
+    sec = el('div', { id: 'group-link-sec', class: 'group-link' },
+      el('h3', { class: 'sub' }, 'Caroler group link'),
+      el('p', { class: 'hint' }, 'This link holds every address on the route, so share it only with your caroling group. Each phone opens it; the first to press Start leads.'),
+      el('div', { class: 'share-row' },
+        el('code', { class: 'share-url', id: 'share-group', style: 'display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden' }),
+        el('button', { type: 'button', class: 'btn btn-small btn-primary', id: 'copy-group-link', dataset: { copyTarget: 'share-group' } }, 'Copy'),
+      ),
+    );
+    $('.note', box).after(sec);
+    // The paste-a-group-code flow is replaced by the link above.
+    const old = $('#copy-group-code');
+    if (old) {
+      const row = old.closest('.row-actions');
+      const hint = row && row.previousElementSibling;
+      const head = hint && hint.previousElementSibling;
+      [row, hint, head].forEach((n) => { if (n) n.hidden = true; });
+    }
+  }
+  const code = $('#share-group');
+  const copy = $('#copy-group-link');
+  const seq = ++groupLinkSeq;
+  if (!freshResult(route)) {
+    code.textContent = 'Press Optimize route first. The link uses the optimized order.';
+    copy.disabled = true;
+    return;
+  }
+  copy.disabled = true;
+  code.textContent = 'Building link...';
+  groupLink(route).then((url) => {
+    if (seq !== groupLinkSeq) return;
+    code.textContent = url;
+    copy.disabled = false;
+  }).catch((e) => {
+    if (seq === groupLinkSeq) code.textContent = 'Could not build the link: ' + e.message;
+  });
+}
+
 function renderShare() {
   const route = activeRoute();
   const box = $('#share');
   if (!route || !route.stops.length) { box.hidden = true; return; }
   ensureIds(route);
   box.hidden = false;
+  renderGroupLink(route);
   $('#share-general').textContent = displayUrl(route.channelId);
   const list = $('#share-list');
   list.innerHTML = '';
@@ -1113,7 +1604,29 @@ function subscribeGo(route) {
   });
 }
 
+/** The caroler page moved to go.html; keep this view working but point people there. */
+function renderGoMoved() {
+  let note = $('#go-moved');
+  if (!note) {
+    note = el('div', { id: 'go-moved', class: 'note go-moved' },
+      el('p', {}, el('strong', {}, 'The caroler page is now its own link. '), 'Copy the caroler group link in Plan, Share and send it to your group. This tab will go away.'),
+      el('div', { class: 'row-actions' }, el('button', { type: 'button', class: 'btn btn-small btn-primary', id: 'open-group-link' }, 'Open group link')),
+      el('p', { class: 'hint', id: 'go-moved-hint' }),
+    );
+    $('#view-go').prepend(note);
+    $('#open-group-link').addEventListener('click', async () => {
+      const r = activeRoute();
+      const url = await groupLink(r).catch(() => null);
+      if (url) location.href = url;
+      else $('#go-moved-hint').textContent = 'Optimize this route in Plan first. The group link uses the optimized order.';
+    });
+  }
+  const r = activeRoute();
+  $('#go-moved-hint').textContent = r && !freshResult(r) ? 'Optimize this route in Plan first. The group link uses the optimized order.' : '';
+}
+
 function renderGo() {
+  renderGoMoved();
   renderRouteSelect($('#go-route'));
   const route = activeRoute();
   const btn = { start: $('#g-start'), arrived: $('#g-arrived'), done: $('#g-done'), skip: $('#g-skip'), undo: $('#g-undo'), reset: $('#g-reset'), take: $('#g-takeover') };
@@ -1277,17 +1790,31 @@ function onVisible() {
   if (store.getPrefs().autoArrive) checkLocation();
 }
 
-// ================================================================== routes management
+// ================================================================== the one route
+
+/** The single route for this caroling session (created on first use). */
+function theRoute() {
+  let r = activeRoute();
+  if (!r) {
+    r = ensureIds(store.newRoute({ name: 'Caroling' }));
+    state.routes = [r];
+    state.activeRouteId = r.id;
+    persist();
+  }
+  return r;
+}
 
 function createRoute(fields) {
   const r = ensureIds(store.newRoute(fields));
-  state.routes.push(r);
+  state.routes = [r];
   state.activeRouteId = r.id;
   persist();
   return r;
 }
 
 function loadSample() {
+  const cur = activeRoute();
+  if (cur && cur.stops.length && !confirm(`Replace your ${cur.stops.length} houses with the sample route?`)) return;
   const r = createRoute({
     name: SAMPLE_ROUTE.name,
     start: { ...SAMPLE_ROUTE.start },
@@ -1295,11 +1822,22 @@ function loadSample() {
     end: SAMPLE_ROUTE.end,
     minutesPerHouse: SAMPLE_ROUTE.minutesPerHouse,
     provider: SAMPLE_ROUTE.provider,
+    time: cur ? cur.time : '18:00',
     stops: SAMPLE_ROUTE.stops.map((s) => store.newStop({ ...s, token: newStopToken() })),
   });
+  expandedId = null;
   persist();
   if (currentView() === 'admin') renderAdmin(); else location.hash = '#admin';
-  toast(`Loaded "${r.name}". Press Optimize route.`);
+  toast(`Loaded "${r.name}".`);
+}
+
+function clearHouses() {
+  const r = activeRoute();
+  if (!r || !r.stops.length || !confirm(`Remove all ${r.stops.length} houses? The start stays.`)) return;
+  r.stops = [];
+  r.track = null;
+  expandedId = null;
+  afterStopsChanged(r);
 }
 
 function joinGroup() {
@@ -1328,33 +1866,19 @@ function joinGroup() {
 function wire() {
   window.addEventListener('hashchange', showView);
 
-  $('#route-select').addEventListener('change', (e) => { state.activeRouteId = e.target.value; persist(); renderAdmin(); });
-  $('#go-route').addEventListener('change', (e) => { state.activeRouteId = e.target.value; persist(); renderGo(); setupAutoArrive(); });
-  $('#new-route').addEventListener('click', () => {
-    createRoute({ name: `Route ${state.routes.length + 1}` });
-    renderAdmin();
-    $('#route-name').focus();
-    $('#route-name').select();
-  });
-  $('#load-sample').addEventListener('click', loadSample);
-  $('#delete-route').addEventListener('click', () => {
-    const r = activeRoute();
-    if (!r || !confirm(`Delete "${r.name}" and its ${r.stops.length} houses?`)) return;
-    state.routes = state.routes.filter((x) => x.id !== r.id);
-    state.activeRouteId = state.routes[0] ? state.routes[0].id : null;
-    persist();
-    renderAdmin();
-  });
+  on('#go-route', 'change', (e) => { state.activeRouteId = e.target.value; persist(); renderGo(); setupAutoArrive(); });
+  on('#load-sample', 'click', loadSample);
+  on('#load-sample-empty', 'click', loadSample);
+  on('#clear-houses', 'click', clearHouses);
 
-  $('#route-name').addEventListener('input', (e) => {
+  on('#route-name', 'input', (e) => {
     const r = activeRoute();
-    r.name = e.target.value.trim() || 'Untitled route';
+    r.name = e.target.value.trim() || 'Caroling';
     persist();
-    const opt = $(`#route-select option[value="${r.id}"]`);
-    if (opt) opt.textContent = `${r.name} (${r.stops.length})`;
   });
+  on('#route-name', 'change', () => renderShare());
   const routeField = (id, key, parse = (v) => v) => {
-    $(id).addEventListener('change', (e) => {
+    on(id, 'change', (e) => {
       const r = activeRoute();
       r[key] = parse(e.target.value);
       invalidate(r);
@@ -1375,12 +1899,12 @@ function wire() {
   }));
 
   const setPlace = (key) => (p) => { const r = activeRoute(); r[key] = p; invalidate(r); persist(); renderAdmin(); };
-  attachAutocomplete($('#route-start'), setPlace('start'));
-  attachAutocomplete($('#route-end'), setPlace('end'));
-  stopAc = attachAutocomplete($('#stop-address'), addStopFromPlace);
+  if ($('#route-start')) attachAutocomplete($('#route-start'), setPlace('start'));
+  if ($('#route-end')) attachAutocomplete($('#route-end'), setPlace('end'));
+  if ($('#stop-address')) stopAc = attachAutocomplete($('#stop-address'), addStopFromPlace);
   // Typed but not picked: geocode the start/end text on change.
   for (const [id, key] of [['#route-start', 'start'], ['#route-end', 'end']]) {
-    $(id).addEventListener('change', async (e) => {
+    on(id, 'change', async (e) => {
       const text = e.target.value.trim();
       await sleep(300); // let a suggestion click land first
       const r = activeRoute();
@@ -1392,13 +1916,36 @@ function wire() {
     });
   }
 
-  $('#add-stop').addEventListener('submit', onAddSubmit);
-  $('#stop-list').addEventListener('click', onStopListEvent);
-  $('#stop-list').addEventListener('change', onStopListEvent);
+  on('#add-stop', 'submit', onAddSubmit);
+  on('#stop-list', 'click', onStopListEvent);
+  on('#stop-list', 'change', onStopListEvent);
   setupDrag();
-  $('#bulk-go').addEventListener('click', bulkAdd);
-  $('#optimize').addEventListener('click', optimize);
-  $('#run-compare').addEventListener('click', runCompare);
+  on('#bulk-go', 'click', bulkAdd);
+  on('#optimize', 'click', optimize);
+  on('#run-compare', 'click', runCompare);
+  // Small sheets: More, Paste messages
+  const openDlg = (sel) => { const d = $(sel); if (!d) return; if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', ''); };
+  on('#open-more', 'click', () => openDlg('#more'));
+  on('#open-paste', 'click', () => openDlg('#paste-dlg'));
+  $$('dialog.sheet').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
+  $$('[data-close]').forEach((b) => b.addEventListener('click', () => { const d = b.closest('dialog'); if (d) d.close(); }));
+  on('#more', 'click', (e) => { if (e.target.closest('a[href^="#"], [data-then-close]')) $('#more').close(); });
+  on('#jump-share', 'click', (e) => {
+    e.preventDefault();
+    const s = $('#share');
+    if (s && !s.hidden) s.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+    else toast('Add houses first. Then the share links show up here.');
+  });
+  on('#map-box', 'toggle', () => {
+    if (!$('#map-box').open) return;
+    renderMap(activeRoute());
+    setTimeout(() => { if (map) { map.invalidateSize(); renderMap(activeRoute()); } }, 60);
+  });
+  // Keep the sticky address bar just under the header.
+  const hdr = $('.site-header');
+  const setHdr = () => { if (hdr) document.documentElement.style.setProperty('--hdr', `${hdr.offsetHeight}px`); };
+  setHdr();
+  addEventListener('resize', setHdr);
   $('#copy-group-code').addEventListener('click', async (e) => {
     const r = activeRoute();
     if (!r) return;
@@ -1501,30 +2048,42 @@ function wire() {
   });
 }
 
-// Self-hosted demo only: data/starter.json (git-ignored, never on the public site)
-// adds the organizer's own routes once, so they show up on every device.
+// Self-hosted demo only: data/starter.json (git-ignored, never on the public site).
+// One route per session: its stops are merged into the route only while that route is
+// empty, and each starter route id is merged at most once per device.
 async function loadStarter() {
   try {
     const r = await fetch(new URL('../data/starter.json', import.meta.url), { cache: 'no-store' });
     if (!r.ok) return;
     const data = await r.json();
-    let added = 0;
+    const seen = new Set(state.seenStarters || []);
+    let changed = false;
     for (const raw of data.routes || []) {
-      if (state.routes.some((x) => x.id === raw.id)) continue;
-      const route = store.newRoute({ ...raw, stops: (raw.stops || []).map((st) => store.newStop(st)) });
-      state.routes.push(ensureIds(route));
-      added++;
+      if (!raw || !raw.id || seen.has(raw.id)) continue;
+      seen.add(raw.id);
+      changed = true;
+      const route = theRoute();
+      if (route.stops.length) continue; // route already has houses: ignore the starter
+      const stops = (raw.stops || []).map((st) => store.newStop({ ...st, token: newStopToken() }));
+      if (!stops.length) continue;
+      route.stops = stops;
+      if (!route.start && raw.start) route.start = raw.start;
+      for (const k of ['endMode', 'end', 'time', 'minutesPerHouse', 'provider']) if (raw[k] != null && (k !== 'end' || !route.end)) route[k] = raw[k];
+      if (raw.name && (!route.name || route.name === 'Caroling' || route.name === 'New route')) route.name = raw.name;
+      invalidate(route);
     }
-    if (!added) return;
-    if (!state.activeRouteId) state.activeRouteId = state.routes[0].id;
+    if (!changed) return;
+    state.seenStarters = Array.from(seen);
     persist();
     showView();
   } catch { /* no starter file: normal on the public site */ }
 }
 
 function init() {
+  const goTab = $('.tabs a[data-view="go"]');
+  if (goTab) { goTab.textContent = 'Go (moved)'; goTab.style.whiteSpace = 'nowrap'; goTab.style.padding = '0 8px'; goTab.title = 'The caroler page is now its own link'; }
   state.routes.forEach(ensureIds);
-  if (!state.activeRouteId && state.routes[0]) state.activeRouteId = state.routes[0].id;
+  theRoute();
   wire();
   if (!location.hash) history.replaceState(null, '', '#admin');
   showView();

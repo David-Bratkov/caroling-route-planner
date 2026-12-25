@@ -49,6 +49,11 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:2px solid va
 .send textarea{margin:0;flex:1}
 .send button,.newidea button{flex:none;min-height:48px;padding:0 16px;border-radius:10px;border:0;background:var(--acc);color:#fff;font:600 16px "Space Grotesk",sans-serif;cursor:pointer}
 .send button:disabled{opacity:.5}
+.shots{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;margin-top:10px;padding-bottom:4px}
+.shots figure{margin:0;flex:0 0 62%;scroll-snap-align:start}
+.shots img{width:100%;border-radius:10px;border:1px solid var(--line);display:block}
+.shots figcaption{font-size:12px;color:var(--mute);margin-top:4px}
+.vlink{display:inline-flex;align-items:center;min-height:44px;margin-top:6px;color:var(--acc-t);font-weight:600}
 .thread{margin-top:10px;display:grid;gap:6px}
 .note{font-size:14px;padding:8px 10px;border-radius:10px;background:var(--soft)}
 .note .st{display:block;font-size:12px;color:var(--mute);margin-top:2px}
@@ -100,7 +105,7 @@ function draw(){
   for(const i of list){
     if(i.section!==sec){sec=i.section;html+=`<div class="sec">${esc(sec)}</div>`}
     const d=i.decision||'pending';
-    html+=`<article class="item" data-id="${esc(i.id)}"><div class="top"><h3>${esc(i.title)}</h3><span class="pill ${esc(i.status)}">${esc(label[i.status]||i.status)}</span></div><p>${esc(i.detail)}</p>`+
+    html+=`<article class="item" data-id="${esc(i.id)}"><div class="top"><h3>${esc(i.title)}</h3><span class="pill ${esc(i.status)}">${esc(label[i.status]||i.status)}</span></div><p>${esc(i.detail)}</p>`+(i.images?`<div class="shots">${i.images.filter(x=>/^shots\/[a-z0-9-]+\.png$/.test(x.src)).map(x=>`<figure><img src="${esc(x.src)}" alt="${esc(x.cap)}" loading="lazy"><figcaption>${esc(x.cap)}</figcaption></figure>`).join('')}</div>`:'')+(i.url&&/^https:\/\//.test(i.url)?`<a class="vlink" href="${esc(i.url)}">Try it on your phone</a>`:'')+
     `<div class="thread">${notes.filter(n=>n.itemId===i.id).sort((a,b)=>a.createdAt-b.createdAt).map(n=>`<div class="note">${esc(n.text)}<span class="st">${esc(stLabel[n.state]||n.state)} · ${ago(n.createdAt)}</span></div>`+(n.reply?`<div class="note reply">${esc(n.reply)}<span class="st">Claude</span></div>`:'')).join('')}</div>`+
     `<div class="send"><textarea placeholder="${needsDecision(i)?'Go ahead, skip it, or change it…':'Note for Claude on this task'}" aria-label="Note on ${esc(i.title)}"></textarea><button data-send>Send</button></div><div class="saved"></div></article>`;
   }

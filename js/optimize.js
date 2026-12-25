@@ -432,3 +432,41 @@ export function compareMatrices(a, b) {
   }
   return { meanAbsPctDiff: pairs ? sum / pairs : 0, maxAbsPctDiff: max, pairs };
 }
+
+/**
+ * Best places to insert one new stop into an existing order.
+ * `order` is the current full order (point indices, starting at the start, ending at the end
+ * if there is one) and does not contain `newStop`. Every gap is tried and scored with the same
+ * timeline cost as evaluateOrder (travel + waiting + service + LATE_WEIGHT x lateness).
+ * opts.after: order index of the current stop while a route is underway; only positions after
+ * it are considered. Returns up to opts.limit (default 3) options, best first:
+ *   { position, addedSec, lateChange, lateSecChange, cost, order }
+ * position is the index of newStop in the returned order, so it goes right after order[position - 1].
+ */
+export function suggestInsertion(input, order, newStop, opts = {}) {
+  const ctx = prepare(input);
+  if (!Array.isArray(order) || !order.length) return [];
+  if (!Number.isInteger(newStop) || newStop < 0 || newStop >= ctx.n) throw new Error('suggestInsertion: newStop index out of range');
+  const base = order.filter((x) => x !== newStop);
+  const hasEnd = ctx.end != null && base.length > 1 && base[base.length - 1] === ctx.end;
+  const lastGap = hasEnd ? base.length - 1 : base.length; // never after the fixed end
+  const after = Number.isInteger(opts.after) ? Math.max(0, opts.after) : 0;
+  const lateCountOf = (r) => r.timeline.filter((t) => t.late).length;
+  const b = buildResult(ctx, base, 'given');
+  const baseLate = lateCountOf(b);
+  const out = [];
+  for (let p = Math.max(1, after + 1); p <= lastGap; p++) {
+    const o = base.slice(0, p).concat([newStop], base.slice(p));
+    const r = buildResult(ctx, o, 'given');
+    out.push({
+      position: p,
+      addedSec: (r.finishTime - b.finishTime) / 1000,
+      lateChange: lateCountOf(r) - baseLate,
+      lateSecChange: r.totalLateSec - b.totalLateSec,
+      cost: r.cost,
+      order: o,
+    });
+  }
+  out.sort((x, y) => x.cost - y.cost || x.position - y.position);
+  return out.slice(0, opts.limit || 3);
+}
