@@ -20,7 +20,8 @@ const until = async (url) => { for (let i = 0; i < 60; i++) { try { await fetch(
 
 // ---- which flows: GROUP picks one independent part, so that parts and browsers run side by side. Without it: all of them, one after the other.
 const GROUPS = {
-  form: ['sign-up form', 'standby page'],
+  form: ['sign-up form', 'phone number on the form', 'standby page'],
+  calls: ['ready with a list', 'Share and the caroling link', 'Call buttons', 'a pasted message'],
   plan: ['leader asks and is approved', 'adds houses', 'closes and comes back', 'reorders by dragging', 'map', 'Upload image', 'New sign-ups', 'several houses at once', 'Share and the caroling link'],
   run: ['ready with a list', 'Share and the caroling link', 'run: start', 'new version mid-run', 'church service down', 'home server down', 'quick taps', 'finish'],
   tabs: ['ready with a list', 'Share and the caroling link', 'tabs at every step', 'adds a house mid-run', 'carries on after Finish'],
@@ -43,7 +44,7 @@ for (const k of ['A', 'B', 'C', 'D']) {
   if (k !== 'A') for (const f of ['app', 'home', 'access', 'sync', 'run', 'live', 'ui', 'display']) appendFileSync(`${W}/src${k}/js/${f}.js`, `\nglobalThis.__ver = '${k}';\n`);
   mkdirSync(`${W}/${k}`); execSync(`node ${W}/src${k}/live/build.mjs ${W}/src${k} ${W}/${k}`); writeFileSync(`${W}/${k}/public-key.pem`, KEYS.publicKey);
 }
-const n = await fakeN8n('k').start(0), kids = [], signups = [], refused = new Set();
+const n = await fakeN8n('k').start(0), kids = [], signups = [], sent = [], refused = new Set();
 let app = 0, pr = null, jitter = false, writes = 0, round = 0, dropped = 0, late = 0;
 let taps = 0; // this test taps faster than anyone: each status counts as another phone, or the service's limit of 60 a minute stops it
 const up = async (k) => { app = await free(); pr = spawn('node', ['server.mjs'], { cwd: `${W}/${k}`, env: { PATH: process.env.PATH, PORT: String(app), PAGES: 'on', STATE_FILE: W + '/last.json', SITES: O.slice(0, -1), HOME_URL: n.url }, stdio: 'ignore' }); kids.push(pr); await until(`http://127.0.0.1:${app}/`); };
@@ -66,7 +67,7 @@ const web = https.createServer({ key: readFileSync(W + '/k.pem'), cert: readFile
   }
   if (q.method === 'OPTIONS') return r.writeHead(204, cors).end();
   if (u.pathname === '/webhook/carol-signup') { let t = ''; for await (const c of q) t += c; signups.push(JSON.parse(t)); return json({ ok: true }); }
-  if (u.hostname === 'n8n.bratkov.digital') return pass(q, r, new URL(n.url).port);
+  if (u.hostname === 'n8n.bratkov.digital') { let t = ''; q.on('data', (c) => { t += c; }); q.on('end', () => sent.push(t)); return pass(q, r, new URL(n.url).port); }
   if (u.hostname === 'photon.komoot.io') {
     const s = u.searchParams.get('q'), m = /^(\d+)\s+(\w+)/.exec(s), k = m ? +m[1] : 0;
     return json({ features: m ? [{ geometry: { coordinates: [-122.62 + ((k * 7) % 23) / 900, 45.40 + ((k * 5) % 19) / 900] }, properties: { housenumber: m[1], street: 'Fake Street', name: '', city: 'Portland', state: 'Oregon', postcode: '97267', countrycode: 'US', type: 'house', osm_key: 'place' } }] : [] });
@@ -100,7 +101,7 @@ const said = [];
 const phone = async (name) => {
   const ctx = await b.newContext({ ...PHONE, ignoreHTTPSErrors: true, locale: 'en-US', timezoneId: 'America/Los_Angeles' });
   ctx.setDefaultTimeout(20000);
-  const watch = (p) => { p.on('pageerror', (e) => said.push(`${name} PAGE ERROR ${e.message}`)); p.on('console', (m) => { if (m.text().startsWith('DRAG')) console.log('     ', m.text()); if (m.type() === 'error') said.push(`${name}: ${m.text().slice(0, 220)} ${(m.location().url || '').slice(0, 90)}`); }); };
+  const watch = (p) => { p.on('pageerror', (e) => said.push(`${name} PAGE ERROR ${e.message}`)); p.on('console', (m) => { if (m.type() === 'error') said.push(`${name}: ${m.text().slice(0, 220)} ${(m.location().url || '').slice(0, 90)}`); }); };
   ctx.on('page', watch);
   return { ctx, page: await ctx.newPage() };
 };
@@ -135,11 +136,24 @@ await flow('sign-up form', async () => {
   assert.deepEqual([await s.inputValue('#su-from'), await s.inputValue('#su-to')], ['18:00', '21:00']);
   const box = await s.$$eval('.su-times label, .su-times input, .su-times button', (a) => a.filter((x) => x.checkVisibility()).map((x) => { const r = x.getBoundingClientRect(); return [r.top, r.height, r.left, r.right].map(Math.round); }));
   console.log('      labels and time boxes [top, height, left, right]', JSON.stringify(box)); assert.equal(box[1][0], box[3][0]); assert.ok(box[1][3] <= box[3][2]);
-  await s.fill('#su-address', '104 Fake St'); await s.waitForSelector('#su-address-list li'); await s.tap('#su-address-list li'); assert.match(await s.inputValue('#su-address'), /104 Fake St/);
+  await s.fill('#su-address', '104 Fake St'); await s.waitForSelector('#su-address-list li'); await s.tap('#su-address-list li'); assert.match(await s.inputValue('#su-address'), /104 Fake St/); await s.fill('#su-phone', '3605550123');
   await setTime(s, '#su-from', '06:00'); await s.tap('#su-send'); await text(s, '#su-sure-text', '6:00 утра'); await shot(s, '02-morning'); assert.equal(signups.length, 0);
   await s.tap('#su-change'); await setTime(s, '#su-from', '18:30'); await setTime(s, '#su-to', '18:15'); await s.tap('#su-send'); await text(s, '#su-error', 'позже');
   await setTime(s, '#su-to', '20:15'); await s.tap('#lang'); await text(s, 'h1', 'Carolers at'); await s.tap('#su-send'); await s.waitForSelector('#su-thanks:visible');
   assert.deepEqual([signups[0].ready_from, signups[0].no_after], ['18:30', '20:15']); assert.ok(signups[0].lat); await s.reload(); await text(s, 'h1', 'Carolers at');
+});
+// What the clipboard does: the text arrives at once, as typed input.
+const paste = async (x, sel, t) => { await x.fill(sel, ''); await x.focus(sel); await x.evaluate((v) => document.execCommand('insertText', false, v), t); };
+await flow('phone number on the form', async () => {
+  const { page: s, ctx } = await phone('family with a phone'), had = signups.length, needed = !/su-phone">\s*<span data-t="phone">[^<]*<\/span>\s*<span class="opt"/.test(readFileSync(ROOT + 'signup.html', 'utf8'));
+  await s.goto(O + 'signup'); await s.tap('#lang'); await text(s, 'h1', 'Carolers at'); await s.fill('#su-address', '107 Fake St'); await s.waitForSelector('#su-address-list li'); await s.tap('#su-address-list li');
+  const good = '(360) 555-0123', typed = async (t) => { await s.fill('#su-phone', ''); await s.locator('#su-phone').pressSequentially(t, { delay: 15 }); await s.locator('#su-phone').blur(); return s.inputValue('#su-phone'); };
+  for (const t of ['3605550123', '+13605550123', '+1 360 555 0123', '13605550123', '1 (360) 555-0123', '360.555.0123']) assert.equal(await typed(t), good, 'typed ' + t);
+  for (const t of ['+1 (360) 555-0123', '13605550123', '+13605550123', '360-555-0123', ' 360 555 0123 ']) { await paste(s, '#su-phone', t); await s.locator('#su-phone').blur(); assert.equal(await s.inputValue('#su-phone'), good, 'pasted ' + t); }
+  await typed('360555'); await s.tap('#su-send'); await s.waitForSelector('#su-error:visible'); await text(s, '#su-error', '10 digits'); await shot(s, '02c-phone'); await fits(s, 'phone'); await sleep(500); assert.equal(signups.length, had, 'a short number was sent');
+  if (needed) { await s.fill('#su-phone', ''); await s.tap('#su-send'); await sleep(700); assert.ok(await s.isVisible('#su-error')); console.log('      empty phone:', await s.textContent('#su-error')); assert.match(await s.textContent('#su-error'), /phone/i); assert.equal(signups.length, had, 'sent without a phone number'); await shot(s, '02d-no-phone'); }
+  else console.log('      this version does not ask for the phone number');
+  await typed('+13605550123'); await s.tap('#su-send'); await s.waitForSelector('#su-thanks:visible'); assert.equal(signups.length, had + 1); assert.equal(signups.at(-1).phone, good); await ctx.close();
 });
 await flow('leader asks and is approved', async () => {
   await d.goto(HOST + 'approve'); await text(d, '#say', '^Open'); await p.goto(O + 'lead'); await p.fill('#ask-name', 'Sam'); await shot(p, '03-ask'); await p.tap('#ask-btn'); await p.waitForSelector('#wait:visible');
@@ -170,9 +184,12 @@ await flow('ready with a list', async () => { // already approved, 14 houses
 await flow('adds houses', async () => { for (const k of [104, 107, 112, 118]) await add(p, k + ' Fake St, Portland'); await text(p, '#save-status', '^Saved$'); await fits(p, 'planner'); await shot(p, '04-list'); }, () => p);
 await flow('closes and comes back', async () => { const was = await houses(p); await p.close(); p = await L.ctx.newPage(); await p.goto(O); await ready(); assert.deepEqual(await houses(p), was); }, () => p);
 await flow('reorders by dragging', async () => {
-  const was = await houses(p); await p.locator('#stop-list .handle').first().scrollIntoViewIfNeeded(); await sleep(1500); if (process.env.DEBUG) await p.evaluate(() => { for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture', 'gotpointercapture', 'dragstart', 'touchstart']) addEventListener(t, (e) => console.log('DRAG', t, e.pointerType, Math.round(e.clientY), e.target.className?.baseVal ?? e.target.className), true); });
+  const was = await houses(p); await p.locator('#stop-list .handle').first().scrollIntoViewIfNeeded(); await sleep(1500);
   const h = await p.locator('#stop-list .handle').first().boundingBox(), x = h.x + h.width / 2, y = h.y + h.height / 2;
-  await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y + 30, { steps: 4 }); await p.mouse.move(x, y + 100, { steps: 6 }); await shot(p, '05-drag'); await p.mouse.up(); await sleep(400);
+  if (kind === 'firefox') { // its test mouse sends no pointer events on a touch screen: the finger's events are made here
+    const at = (type, to) => p.locator('#stop-list .handle').first().evaluate((el, [t, cx, cy]) => (window.__h = t === 'pointerdown' ? el : window.__h).dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: cx, clientY: cy })), [type, x, to]);
+    await at('pointerdown', y); for (let k = 10; k <= 100; k += 10) { await at('pointermove', y + k); await sleep(16); } await shot(p, '05-drag'); await at('pointerup', y + 100); await sleep(400);
+  } else { await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y + 30, { steps: 4 }); await p.mouse.move(x, y + 100, { steps: 6 }); await shot(p, '05-drag'); await p.mouse.up(); await sleep(400); }
   const now = await houses(p); assert.notDeepEqual(now, was); assert.deepEqual([...now].sort(), [...was].sort());
 }, () => p);
 await flow('map', async () => {
@@ -196,6 +213,7 @@ await flow('New sign-ups: Add, Not now, Add all, Times changed', async () => {
   n.signups.push(row(5, 131, 'Family One', '19:15', '20:45', 0)); await check(); await text(p, '#signup-box', 'Times changed'); await shot(p, '08c-times'); await card('Family One').getByText('Update', { exact: true }).tap(); await p.waitForFunction(() => /7:15 PM to 8:45 PM/.test(document.querySelector('#stop-list').textContent)); await fits(p, 'list with times');
   await sleep(3000); await p.reload(); await ready(); await sleep(1500); assert.equal((await houses(p)).length, before + 4); assert.ok(await p.isHidden('#signup-box'), 'nothing left to decide after a reload');
 }, () => p);
+const FOUR = ['Zimin- 171 Fake Street, Portland, OR 97267', 'Petrov 173 Fake Street, Portland, OR 97267', '175 Fake Street, Portland, OR 97267', 'Ivanov: 177 Fake Street, Portland, OR 97267'];
 await flow('several houses at once, page closed halfway', async () => {
   const more = [151, 153, 155, 157], had = await houses(p), storedNow = () => p.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.length);
   const g = await b.newPage({ viewport: { width: 390, height: 500 }, deviceScaleFactor: 3 });
@@ -268,9 +286,10 @@ await flow('hot reload on the list', async () => {
   if (!GROUP) await go(p, 'houses');
   await p.waitForSelector('#stop-list li.stop:visible'); const was = await houses(p);
   const t2 = await L.ctx.newPage(); await t2.goto(O); await ready(t2); await t2.fill('#stop-address', '150 Fa');
-  for (const x of [p, t2]) count(x);
+  const t3 = await L.ctx.newPage(); await t3.goto(O); await ready(t3); await paste(t3, '#stop-address', FOUR.join('\n')); await text(t3, '#found-h', 'Found 4', 30000);
+  for (const x of [p, t2, t3]) count(x);
   await down(); await up('D'); const now = await live(), t = Date.now(); await renewed(p, now, 'leader, list untouched'); await sleep(Math.max(0, 95000 - (Date.now() - t)));
-  console.log('      versions this tab reloaded for', await p.evaluate(() => sessionStorage['carolroute.reloaded'])); assert.deepEqual([counts.get(p), counts.get(t2)], [1, 0], 'reloads: list untouched, leader typing'); await p.waitForSelector('#stop-list li.stop:visible'); assert.deepEqual(await houses(p), was); assert.equal(await t2.inputValue('#stop-address'), '150 Fa'); await shot(p, '17-reloaded');
+  console.log('      versions this tab reloaded for', await p.evaluate(() => sessionStorage['carolroute.reloaded'])); assert.deepEqual([counts.get(p), counts.get(t2), counts.get(t3)], [1, 0, 0], 'reloads: list untouched, leader typing, check list open'); assert.ok(await t3.isVisible('#found-add')); assert.match(await t3.textContent('#found-h'), /Found 4/); await p.waitForSelector('#stop-list li.stop:visible'); assert.deepEqual(await houses(p), was); assert.equal(await t2.inputValue('#stop-address'), '150 Fa'); await shot(p, '17-reloaded');
 }, () => p);
 await flow('tabs at every step of a run', async () => {
   await start(p);
@@ -307,6 +326,33 @@ await flow('carries on after Finish with new houses', async () => {
   for (const [k, v] of Object.entries(marks)) assert.equal((await track(p)).status[k], v, 'a mark was lost: ' + k);
   assert.equal((await stored(p)).length, had.length + 2); if (/Go to/.test(await p.textContent('#run-main'))) await p.tap('#run-main'); await label('on the way'); assert.match(await c.textContent('#d-now-name'), /16[37] Fake/); await shot(p, '23-carried-on');
   await p.reload(); await go(p, 'now'); await finish(p); await text(c, '#d-headline', 'done for tonight', 30000); assert.equal(Object.keys((await track(p)).status).length, had.length + 2); await c.reload(); await text(c, '#d-headline', 'done for tonight');
+}, () => p);
+await flow('Call buttons, and the number goes nowhere else', async () => {
+  if (!GROUP) return; // needs a run of its own
+  // every status before it is sealed, and every activity report, as the page writes them
+  await p.addInitScript(() => { window.__sealed = []; const f = crypto.subtle.encrypt.bind(crypto.subtle); crypto.subtle.encrypt = (a, k, d) => { window.__sealed.push(new TextDecoder().decode(d)); return f(a, k, d); }; });
+  await p.reload(); await ready(); const ks = (await stored(p)).map((x) => parseInt(x, 10)), tel = (k) => `+1360555${String(k).padStart(4, '0')}`, NUMBER = /\(?360\)?[ .-]{0,2}555[ .-]?01\d\d/;
+  n.signups = ks.map((k, i) => ({ id: i + 1, household: 'Family ' + k, address: `${k} Fake Street, Portland, OR 97267`, lat: 45.40 + ((k * 5) % 19) / 900, lng: -122.62 + ((k * 7) % 23) / 900, ready_from: '18:00', no_after: '21:00', phone: `(360) 555-${String(k).padStart(4, '0')}`, created: new Date(Date.now() - 3600000 + i * 1000).toISOString() }));
+  sent.length = 0; await p.evaluate(() => dispatchEvent(new Event('online'))); await p.waitForFunction(() => /360/.test(localStorage['carolroute.phones'] || ''));
+  const row = p.locator('#stop-list li.stop').nth(1), k2 = parseInt(await row.locator('.stop-name').textContent(), 10); await row.locator('.stop-main').tap(); const call = p.locator('#stop-list li.stop').nth(1).locator('.calls a'); await call.waitFor(); assert.equal(await call.getAttribute('href'), 'tel:' + tel(k2)); await fits(p, 'house with Call'); await shot(p, '24-call-house'); await p.locator('#stop-list li.stop').nth(1).locator('.stop-main').tap();
+  await start(p); await p.tap('#run-main'); await label('on the way');
+  for (let i = 0; i < 3; i++) {
+    const k = parseInt(await p.textContent('#run-name'), 10); await p.waitForSelector('.run-call a:visible'); assert.equal(await p.getAttribute('.run-call a', 'href'), 'tel:' + tel(k)); assert.match(await p.textContent('.run-call a'), /^Call \(360\) 555-/); if (!i) { await fits(p, 'run with Call'); await shot(p, '25-call-run'); }
+    await p.tap('#run-main'); await sleep(200); assert.equal(await p.getAttribute('.run-call a', 'href'), 'tel:' + tel(k), 'singing'); await p.tap('#run-main'); await sleep(200); await p.tap('#run-main'); await sleep(200);
+  }
+  await go(p, 'houses'); await go(p, 'map'); await go(p, 'now'); await label('on the way'); await sleep(8000); // the log is sent every 6 seconds
+  const sealed = await p.evaluate(() => window.__sealed), shown = await c.evaluate(() => document.documentElement.outerHTML + JSON.stringify({ ...localStorage, ...sessionStorage })), kept = JSON.stringify([...n.table]), log = sent.filter((x) => x.includes('"log"'));
+  console.log('      looked at', sealed.length, 'statuses,', sent.length, 'messages to the server,', log.length, 'of them activity'); assert.ok(sealed.length >= 6); assert.ok(sent.length > 3); assert.ok(log.length);
+  for (const [what, t] of [['live status', sealed.join('\n')], ['caroling page', shown], ['messages to the server', sent.join('\n')], ['what the server keeps', kept], ['saved list', await p.evaluate(() => localStorage['carolroute.state.v1'] + JSON.stringify(Object.entries(localStorage).filter(([k]) => k.startsWith('carolroute.go.'))))]]) assert.ok(!NUMBER.test(t) && !/360555/.test(t), 'a phone number is in: ' + what);
+}, () => p);
+await flow('a pasted message with four houses', async () => {
+  for (const [what, by, plus] of [['line breaks kept', '\n', 0], ['line breaks lost', ' ', 8]]) {
+    const msg = 'Hi! Here are the houses for tonight:' + by + FOUR.map((x) => x.replace(/17\d/, (k) => +k + 10 * plus)).join(by), had = await stored(p), marks = await track(p);
+    await go(p, 'houses'); await paste(p, '#stop-address', msg); await text(p, '#found-h', 'Found', 30000); assert.match(await p.textContent('#found-h'), /Found 4/, what); await fits(p, 'check list'); await shot(p, '26-paste-' + (plus ? 'lost' : 'kept'));
+    await p.tap('#found-add'); await p.waitForFunction((k) => JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.length === k, had.length + 4); await sleep(500); if (await p.isVisible('#found-dlg')) await p.keyboard.press('Escape');
+    const all = await stored(p), added = all.filter((x) => !had.includes(x)).map((x) => parseInt(x, 10)).sort(); assert.deepEqual(added, [171, 173, 175, 177].map((k) => k + 10 * plus), what); assert.equal(await p.inputValue('#stop-address'), '', 'the box is not empty'); assert.deepEqual(await track(p), marks);
+    const names = await p.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.map((s) => s.publicName).filter(Boolean)); console.log('      ' + what + ', names kept:', names.join(', ')); assert.ok(names.some((x) => /Zimin/.test(x)));
+  }
 }, () => p);
 await flow('the version before and this one, both ways', async () => {
   const swap = async (k, bar) => { await down(); await up(k); await p.reload(); await p.waitForSelector('#stop-list, #run-main', { state: 'attached' }); await sleep(900); assert.equal(await ver(p), await live(), 'the page is not version ' + k); return bar; };

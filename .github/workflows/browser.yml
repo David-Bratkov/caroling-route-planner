@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [webkit, chromium, firefox]
-        group: [form, plan, run, tabs, versions, reload-run, reload-list]
+        group: [form, plan, calls, run, tabs, versions, reload-run, reload-list]
         exclude: # Firefox: the leader's flows and the caroling page
           - { browser: firefox, group: form }
           - { browser: firefox, group: reload-list }
@@ -37,7 +37,6 @@ jobs:
           BROWSER: ${{ matrix.browser }}
           GROUP: ${{ matrix.group }}
           OUT: shots
-          DEBUG: ${{ matrix.browser == 'firefox' && '1' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
