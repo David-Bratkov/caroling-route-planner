@@ -45,18 +45,28 @@
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
-    <a class="brand" href="#admin">
+    <a class="brand" href="#run">
       <img class="brand-mark" src="icons/icon.svg" alt="" width="32" height="32">
-      <span class="brand-name">Carol Route</span>
+      <span class="brand-text"><span class="brand-name">Carol Route</span> <span class="page-role" id="page-role"></span></span>
     </a>
+    <button type="button" class="btn btn-ghost" id="share-btn" aria-haspopup="dialog">Share</button>
     <button type="button" class="btn btn-ghost more-btn" id="open-more" aria-haspopup="dialog">More</button>
   </header>
 
   <main id="main" tabindex="-1">
-    <!-- ================= PLAN: the houses, in visiting order ================= -->
+    <!-- On Now and Houses: questions that cannot wait -->
+    <div class="notices">
+      <section class="card only-here" id="bring" hidden>
+        <p id="bring-text"></p>
+        <button type="button" class="btn btn-primary" id="bring-yes">Add to the list</button>
+        <button type="button" class="btn" id="bring-no">No, leave out</button>
+      </section>
+      <p class="run-offer" id="run-offer" hidden><span id="run-offer-text"></span> <button type="button" class="linklike" id="run-offer-btn">Continue on this phone</button></p>
+    </div>
+
+    <!-- ================= HOUSES and MAP tabs: the houses, in visiting order ================= -->
     <section id="view-admin" class="view plan" aria-labelledby="admin-title">
       <h1 id="admin-title" class="sr-only">Plan the caroling route</h1>
-      <p class="page-role" id="page-role"></p>
       <section class="gate" id="gate" hidden>
         <h1>You are the host</h1>
         <p>The leader adds and arranges the houses. You let him in.</p>
@@ -66,26 +76,18 @@
         <p id="only-text"></p>
         <a class="btn btn-primary" id="only-host">Hand them to the leader</a>
       </section>
-      <section class="card only-here" id="bring" hidden>
-        <p id="bring-text"></p>
-        <button type="button" class="btn btn-primary" id="bring-yes">Add to the list</button>
-        <button type="button" class="btn" id="bring-no">No, leave out</button>
-      </section>
-      <nav class="tabs" aria-label="List or map">
-        <a href="#admin" aria-current="page">List</a>
-        <a href="#map">Map</a>
-      </nav>
       <div id="admin-body">
         <section class="map-wrap" id="map-wrap" aria-label="Map of the route">
           <div class="map-frame">
             <div id="map" role="region" aria-label="Route map"></div>
-            <button type="button" class="btn map-all" id="map-all">Show all</button>
+            <button type="button" class="btn map-all" id="map-all">Whole route</button>
           </div>
           <p class="map-note" id="map-note" role="status"></p>
-          <div class="map-pick" id="map-pick">
-            <p class="map-pick-text" aria-live="polite"><strong id="map-pick-name">Tap a house to move it</strong> <span id="map-pick-time"></span></p>
-            <button type="button" class="btn" id="map-earlier" hidden>Earlier</button>
-            <button type="button" class="btn" id="map-later" hidden>Later</button>
+          <div class="map-pick" id="map-pick" hidden>
+            <p class="map-pick-text" aria-live="polite"><strong id="map-pick-name"></strong> <span id="map-pick-time"></span></p>
+            <button type="button" class="btn btn-ghost icon-btn" id="map-close" aria-label="Close">&times;</button>
+            <button type="button" class="btn" id="map-earlier" hidden>Visit earlier</button>
+            <button type="button" class="btn" id="map-later" hidden>Visit later</button>
           </div>
         </section>
         <form id="add-stop" class="add-bar" novalidate>
@@ -100,16 +102,16 @@
           <div class="form-error" id="add-stop-error" role="alert"></div>
         </form>
         <input type="file" id="image-file" class="sr-only" accept="image/*" multiple tabindex="-1" aria-hidden="true">
+        <div class="plan-line">
         <button type="button" class="btn upload-btn" id="upload-image">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 18 5.5-5.5 3.5 3.5 3-3 4.5 4.5"/></svg>
           Upload image
         </button>
 
         <p class="plan-sum" id="plan-sum" aria-live="polite" hidden></p>
+        </div>
         <button type="button" class="linklike best-line" id="best-order" hidden></button>
         <p class="save-status" id="save-status" role="status" hidden></p>
-        <p class="run-offer" id="run-offer" hidden><span id="run-offer-text"></span> <button type="button" class="linklike" id="run-offer-btn">Continue on this phone</button></p>
-
         <section class="houses" aria-labelledby="stops-h">
           <h2 id="stops-h" class="sr-only">Houses in visiting order</h2>
           <ol class="stop-list" id="stop-list" aria-label="Houses in visiting order"></ol>
@@ -119,15 +121,10 @@
         </section>
         <p class="sr-only" id="sr-status" aria-live="polite"></p>
       </div>
-      <div class="plan-bar" id="plan-bar">
-        <button type="button" class="btn btn-primary btn-huge" id="start-btn">Start</button>
-        <button type="button" class="btn btn-huge" id="share-btn">Share</button>
-      </div>
     </section>
 
-    <!-- ================= RUN: the leader's phone (same screen as go.html) ================= -->
+    <!-- ================= NOW tab: the run (js/run.js) ================= -->
     <section id="view-run" class="view" aria-label="Caroling run" hidden>
-      <p class="run-back"><a href="#map" class="linklike" id="run-map">Map</a> <a href="#admin" class="linklike" id="run-back">Edit plan</a></p>
       <div class="run" id="run"></div>
     </section>
 
@@ -146,6 +143,13 @@
       </section>
     </section>
   </main>
+
+  <!-- Always there, always in the same place. The run goes on while he looks at the other tabs. -->
+  <nav class="tabbar" id="tabbar" aria-label="Now, houses or map">
+    <a href="#run" id="tab-now"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Now</a>
+    <a href="#admin" id="tab-houses"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 9-8 9 8"/><path d="M5.5 9.5V21h13V9.5"/><path d="M10 21v-6h4v6"/></svg>Houses</a>
+    <a href="#map" id="tab-map"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.5s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Map</a>
+  </nav>
 
   <dialog id="more" class="sheet" aria-labelledby="more-h">
     <div class="sheet-inner">
@@ -174,6 +178,7 @@
         <button type="button" class="btn btn-ghost btn-left" id="open-versions" data-then-close hidden>Earlier versions</button>
         <button type="button" class="btn btn-danger-ghost btn-left" id="clear-houses" data-then-close>Remove all houses</button>
       </div>
+      <div class="theme-row"><span>Light or dark screen</span><span data-theme-spot></span></div>
       <details class="map-box advanced">
         <summary>Advanced</summary>
         <div class="advanced-in">

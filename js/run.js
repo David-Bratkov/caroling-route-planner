@@ -2,7 +2,8 @@
 // group link (go.html). One big button per step, and nothing changes the house without a
 // confirm: Start (or "Done here, next house") shows "Next: <name>" with the drive time, and only
 // "Go to <name>" moves on and reveals the address. "Get directions" is the only thing that opens
-// a maps app. Then "We're here" (GPS can mark it too), and "Finish" after the last house.
+// a maps app. After "Finish", houses added later get "Carry on": the same run, every mark kept.
+// Then "We're here" (GPS can mark it too), and "Finish" after the last house.
 //
 // trip = { name, channelId, roadTimes, start {label,lat,lng} (the church by default),
 //          startLegs [seconds from the start to each stop], stops: [{ token, publicName, label,
@@ -53,6 +54,9 @@ function saveProgress(channelId, p) {
   try { localStorage.setItem(progressKey(channelId), JSON.stringify(p)); } catch { /* private mode */ }
 }
 
+/** A finished run with houses that are neither sung nor skipped (added after Finish): it can carry on. */
+export const canCarryOn = (track, stops) => !!(track && track.phase === 'finished' && stops.some((s) => !track.status[s.token]));
+
 export function runActive(channelId) {
   const p = loadProgress(channelId);
   return !!(p.leader && p.track && (p.track.phase === 'traveling' || p.track.phase === 'at-stop'));
@@ -95,7 +99,8 @@ export function mountRun(root, opts = {}) {
   const dirAlt = el('p', { class: 'run-alt' });
   const copyRow = el('div', { class: 'copy-row' },
     el('button', { type: 'button', class: 'btn', id: 'run-copy-addr', onclick: () => copy(ui.addr.textContent, 'Address copied') }, 'Copy address'),
-    el('button', { type: 'button', class: 'btn', id: 'run-copy-live', onclick: () => copy(carolLink(trip.channelId), 'Link copied') }, 'Copy live link'));
+    opts.onPlan ? null : el('button', { type: 'button', class: 'btn', id: 'run-copy-live', onclick: () => copy(carolLink(trip.channelId), 'Link copied') }, 'Copy live link'));
+  const moreRow = el('details', { class: 'run-more' }, el('summary', {}, 'Copy address, other map apps'), dirAlt, copyRow);
   const copy = async (text, done) => toast((await copyText(text)) ? done : 'Could not copy');
   const ui = {
     top: el('p', { class: 'run-top' }),
@@ -103,6 +108,7 @@ export function mountRun(root, opts = {}) {
     name: el('h2', { class: 'run-name', id: 'run-name' }),
     addr: el('p', { class: 'run-addr' }),
     eta: el('p', { class: 'run-eta', id: 'run-eta' }),
+    call: el('div', { class: 'run-call' }), // empty: takes no room
     then: el('p', { class: 'run-then' }),
     pick: el('div', { class: 'run-pick', id: 'run-pick', role: 'group', 'aria-label': 'Pick the next house' }),
     main: el('button', { type: 'button', class: 'btn btn-primary btn-huge run-main', id: 'run-main' }),
@@ -112,7 +118,7 @@ export function mountRun(root, opts = {}) {
   root.innerHTML = '';
   root.append(
     ui.top,
-    el('article', { class: 'run-card', 'aria-live': 'polite' }, ui.label, ui.name, ui.addr, ui.eta, dirMain, dirAlt, copyRow),
+    el('article', { class: 'run-card', 'aria-live': 'polite' }, ui.label, ui.name, ui.addr, ui.eta, dirMain, ui.call, moreRow),
     ui.pick,
     ui.then,
     ui.main,
@@ -258,7 +264,7 @@ export function mountRun(root, opts = {}) {
     dirMain.setAttribute('aria-label', `Directions to ${nameOf(s)} in ${NAV_APPS[pref].name}`);
     dirAlt.innerHTML = '';
     Object.keys(NAV_APPS).filter((k) => k !== pref).forEach((k, i) => {
-            dirAlt.append(el('a', { href: NAV_APPS[k].url(s), target: '_blank', rel: 'noopener', dataset: { app: k } }, NAV_APPS[k].name));
+      dirAlt.append(el('a', { href: NAV_APPS[k].url(s), target: '_blank', rel: 'noopener', dataset: { app: k } }, NAV_APPS[k].name));
     });
   }
 
@@ -313,8 +319,9 @@ export function mountRun(root, opts = {}) {
 
   // ---- choosing the next house (nothing is published until "Go to")
   const live = () => !!(prog.leader && running());
+  const carry = () => prog.leader && canCarryOn(prog.track, trip.stops);
   function candidates() {
-    const base = live() ? upcoming(prog.track) : trip.stops.map((s) => s.token);
+    const base = live() || carry() ? upcoming(prog.track) : trip.stops.map((s) => s.token);
     return base.filter((tok) => !confirm.skipped.includes(tok));
   }
   function openConfirm(mark) {
@@ -348,7 +355,14 @@ export function mountRun(root, opts = {}) {
     confirm = null;
     const now = Date.now();
     let t = prog.track;
-    if (!live()) {
+    if (carry()) {
+      t.history.push(JSON.parse(JSON.stringify({ ...t, history: undefined })));
+      if (t.history.length > 50) t.history.shift();
+      c.skipped.forEach((k) => { t.status[k] = 'skipped'; });
+      noAutoFor = null;
+      if (c.tok) { moveAfter(c.tok, t.cur); t.phase = 'traveling'; t.cur = c.tok; }
+      t.since = now;
+    } else if (!live()) {
       if (!c.tok) { render(); return; }
       moveAfter(c.tok, null);
       t = { phase: 'traveling', cur: c.tok, from: null, since: now, firstLegSec: null, firstFor: null, firstFixed: false, status: {}, history: [] };
@@ -466,6 +480,7 @@ export function mountRun(root, opts = {}) {
     draw();
     if (opts.onStep) opts.onStep(confirm ? { tok: confirm.tok, picking: confirm.picking } : null);
     copyRow.hidden = !/\d/.test(ui.addr.textContent);
+    moreRow.hidden = dirAlt.hidden && copyRow.hidden;
   }
 
   function draw() {
@@ -480,7 +495,9 @@ export function mountRun(root, opts = {}) {
     if (!prog.leader && follow && follow.state !== 'not-started') return renderFollower();
 
     const done = t ? trip.stops.filter((s) => t.status[s.token] === 'visited').length : 0;
-    ui.top.textContent = `${trip.name}${t && t.phase !== 'not-started' && t.phase !== 'finished' ? `, ${done} of ${n} sung` : ''}${foreign ? '. Another phone is also leading.' : ''}`;
+    const count = t && t.phase !== 'not-started' && (t.phase !== 'finished' || carry()) ? `${done} of ${n} sung` : '';
+    ui.top.textContent = `${(opts.onPlan ? [count] : [trip.name, count]).filter(Boolean).join(', ')}${foreign ? '. Another phone is also leading.' : ''}`;
+    ui.chan.hidden = !!opts.onPlan && (!t || t.phase === 'not-started'); // nothing to send yet
     ui.pick.innerHTML = '';
     ui.pick.hidden = true;
     if (confirm && (prog.leader || !running())) return renderConfirm(addLinks);
@@ -488,13 +505,25 @@ export function mountRun(root, opts = {}) {
 
     if (!t || t.phase === 'not-started' || (t.phase === 'finished' && !prog.leader)) {
       ui.label.textContent = 'Ready';
-      ui.name.textContent = `${n} house${n === 1 ? '' : 's'}`;
+      ui.name.textContent = n || !opts.onPlan ? `${n} house${n === 1 ? '' : 's'}` : 'No houses yet';
       ui.addr.textContent = '';
       ui.eta.textContent = n ? `If you leave now, you'll finish around ${fmtTime(previewDone(now))}.` : '';
       setTarget(null);
       ui.main.textContent = 'Start';
       ui.main.dataset.act = 'start';
       ui.main.hidden = !n;
+      if (!n && opts.onPlan) { ui.main.textContent = 'Add houses'; ui.main.dataset.act = 'plan'; ui.main.hidden = false; }
+      return;
+    }
+    if (carry()) {
+      const left = upcoming(t).length;
+      ui.label.textContent = 'Not done yet';
+      ui.name.textContent = `${left} more house${left === 1 ? '' : 's'}`;
+      ui.addr.textContent = '';
+      ui.eta.textContent = '';
+      setTarget(null);
+      ui.main.textContent = 'Carry on';
+      ui.main.dataset.act = 'start';
       return;
     }
     if (t.phase === 'finished') {
@@ -503,10 +532,10 @@ export function mountRun(root, opts = {}) {
       ui.addr.textContent = 'Thank you, carolers!';
       ui.eta.textContent = `Finished ${fmtTime(t.since)}`;
       setTarget(null);
-      ui.main.textContent = 'Back to plan';
+      ui.main.textContent = 'Add more houses';
       ui.main.dataset.act = 'plan';
       ui.main.hidden = !opts.onPlan || !prog.leader;
-      if (prog.leader && t.history.length) addLinks(link('Undo', () => act('undo'), 'run-undo'));
+      if (prog.leader) addLinks(t.history.length ? link('Undo', () => act('undo'), 'run-undo') : null, opts.onPlan && n ? link('Start over', () => openConfirm(null), 'run-again') : null);
       return;
     }
     const cur = byTok(t.cur);
@@ -540,7 +569,7 @@ export function mountRun(root, opts = {}) {
   /** "Next: <name>" with the drive time. Name only: the address shows after "Go to". */
   function renderConfirm(addLinks) {
     const t = prog.track;
-    const isLive = live();
+    const isLive = live() || carry(); // under way: the drive starts at the last house
     const c = confirm;
     const list = candidates();
     if (c.tok && !list.includes(c.tok)) c.tok = list[0] || null; // houses changed under us
@@ -559,7 +588,7 @@ export function mountRun(root, opts = {}) {
     } else {
       ui.label.textContent = isLive ? 'Next' : 'First house';
       ui.name.textContent = nameOf(s);
-      const sec = isLive ? leg(t, t.cur, c.tok) : leg({}, null, c.tok);
+      const sec = isLive ? leg(t, carry() ? t.from : t.cur, c.tok) : leg({}, null, c.tok);
       ui.eta.textContent = sec < 60 ? 'Under 1 min drive' : `About ${fmtMin(sec)} drive`;
       ui.main.textContent = `Go to ${nameOf(s)}`;
       ui.main.dataset.act = 'go';
@@ -641,7 +670,7 @@ export function mountRun(root, opts = {}) {
   if (prog.leader && prog.track && prog.track.phase !== 'not-started') publish();
 
   return {
-    /** Start shows the confirm step for house 1; nothing moves until "Go to". */
+    /** Start or Carry on shows the confirm step; nothing moves until "Go to". */
     start: () => openConfirm(null),
     /** New stop order or houses from the organizer: keep progress by token. */
     update(next) {

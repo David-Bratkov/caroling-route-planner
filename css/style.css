@@ -257,7 +257,15 @@ details.more > summary, .stop-more > summary {
 
 .plan, .run, #view-run { max-width: 600px; margin: 0 auto; }
 .plan .field { margin-bottom: 0; }
-body[data-view="admin"] main { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+/* the planner: nothing smaller than 16px, and room for the tab bar */
+body[data-view] { --fs-small: 1rem; --tabbar: calc(62px + env(safe-area-inset-bottom)); }
+body[data-view] main { padding-bottom: calc(var(--tabbar) + 24px); }
+body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: 4px; }
+.brand-text { display: grid; line-height: 1.15; }
+.brand-text .page-role { margin: 0; font-size: 1rem; }
+.brand + #share-btn { margin-left: auto; padding: 6px 14px; }
+#share-btn + .more-btn { margin-left: 0; }
+.theme-row { display: flex; align-items: center; justify-content: space-between; margin: 8px 0; padding-left: 4px; font-weight: 600; }
 
 /* the address box stays pinned under the header */
 .add-bar {
@@ -268,7 +276,8 @@ body[data-view="admin"] main { padding-bottom: calc(110px + env(safe-area-inset-
 .add-row { display: flex; gap: 8px; }
 .add-row .btn { flex: none; min-height: 58px; min-width: 84px; font-size: 1.1rem; }
 .btn[aria-disabled="true"] { opacity: 0.6; }
-.upload-btn { width: 100%; min-height: 54px; background: transparent; margin: 8px 0 6px; gap: 10px; }
+.plan-line { display: flex; align-items: center; gap: 12px; margin: 4px 0; }
+.upload-btn { flex: none; min-height: 50px; background: transparent; }
 .found-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; }
 .found-list:empty { display: none; }
 .found-list li { display: flex; align-items: flex-end; gap: 4px; }
@@ -279,10 +288,10 @@ body[data-view="admin"] main { padding-bottom: calc(110px + env(safe-area-inset-
 .add-bar .form-error { margin: 2px 2px 8px; }
 .form-error .btn { display: flex; margin-top: 8px; }
 
-.plan-sum { margin: 6px 2px 2px; color: var(--c-text-muted); font-size: 0.95rem; }
+.plan-sum { flex: 1; margin: 0; line-height: 1.3; color: var(--c-text-muted); font-size: 1rem; }
 .plan-sum span { display: block; }
 .plan-sum .late { color: var(--c-bad); }
-.best-line { display: block; color: var(--c-focus); font-weight: 600; font-size: var(--fs-small); min-height: 36px; padding: 0 2px; text-align: left; }
+.best-line { display: block; color: var(--c-focus); font-weight: 600; font-size: var(--fs-small); min-height: 44px; padding: 0 2px; text-align: left; }
 
 /* house list */
 .houses { margin: 8px 0 12px; }
@@ -293,7 +302,11 @@ body[data-view="admin"] main { padding-bottom: calc(110px + env(safe-area-inset-
 }
 .stop.late { border-color: var(--c-bad); }
 .stop.late .stop-time { color: var(--c-bad); }
-.stop.done { opacity: 0.6; }
+.stop.done { background: transparent; }
+.stop.done :is(.stop-n, .stop-name) { color: var(--c-text-muted); font-weight: 600; }
+.stop.sung .stop-time { color: var(--c-good); }
+.stop.now { border: 2px solid var(--c-focus); background: var(--c-surface-2); }
+.stop.now .stop-time { color: var(--c-focus); font-size: 1.15rem; }
 .stop-row { display: flex; align-items: stretch; min-height: 56px; }
 .handle {
   flex: none; width: 44px; min-height: 56px; display: grid; place-items: center;
@@ -312,13 +325,14 @@ body[data-view="admin"] main { padding-bottom: calc(110px + env(safe-area-inset-
 .stop-name { font-weight: 600; font-size: 1.05rem; line-height: 1.3; overflow-wrap: anywhere; }
 .stop-n { flex: none; min-width: 1.9rem; text-align: center; font-family: var(--font-head); font-weight: 700; font-size: 1.75rem; line-height: 1; font-variant-numeric: lining-nums tabular-nums; }
 .stop-sub { font-size: var(--fs-small); line-height: 1.35; color: var(--c-text-muted); overflow-wrap: anywhere; }
-.stop-time { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 0.95rem; }
+.stop-time { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 1rem; }
 .stop-panel { padding: 4px 12px 12px; border-top: 1px solid var(--c-border); }
 .stop-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin-top: 8px; }
 .stop-fields .field { margin: 0; min-width: 0; }
 .stop-fields .field:first-child { grid-column: 1 / -1; }
 .stop-acts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 14px; }
 .save-status { margin: 2px 2px 0; color: var(--c-text-muted); font-size: var(--fs-small); }
+.save-status[data-state="saved"] { display: none; }
 .save-status[data-state="unsaved"] { color: var(--c-text); font-weight: 600; }
 .run-offer { margin: 6px 2px; }
 .run-offer .linklike { color: var(--c-focus); font-weight: 600; padding: 0 2px; }
@@ -339,15 +353,21 @@ html.is-sorting, html.is-sorting body { -webkit-user-select: none; user-select: 
 .houses-empty { color: var(--c-text-muted); padding: 10px 2px; }
 .houses-empty p { margin: 0; }
 
-/* the one bottom bar: Start + Share */
-.plan-bar {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 950;
-  display: grid; grid-template-columns: 1fr auto; gap: 10px;
-  padding: 10px max(12px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+/* the tab bar: Now, Houses, Map */
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 950; height: var(--tabbar);
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--c-bg-2); border-top: 1px solid var(--c-border);
 }
-.plan-bar #share-btn { min-width: 110px; background: transparent; }
-@media (min-width: 640px) { .plan-bar { left: 50%; transform: translateX(-50%); width: 600px; border-radius: var(--radius) var(--radius) 0 0; border: 1px solid var(--c-border); } }
+.tabbar a {
+  display: grid; justify-items: center; align-content: center; gap: 1px; line-height: 1.2;
+  color: var(--c-text-muted); text-decoration: none; font-weight: 600;
+  border-top: 4px solid transparent; touch-action: manipulation;
+}
+.tabbar a[aria-current] { color: var(--c-text); font-weight: 700; border-top-color: var(--c-accent); background: var(--c-surface-2); }
+.tabbar a:focus-visible { outline-offset: -4px; }
+body[data-tab="map"] .notices, body[data-view="compare"] .notices { display: none; }
 
 /* church sign-ups above the houses (js/signup-inbox.js) */
 .signups { margin: 12px 0 16px; }
@@ -365,7 +385,6 @@ html.is-sorting, html.is-sorting body { -webkit-user-select: none; user-select: 
 .signup-all { width: 100%; min-height: 54px; }
 .signup-later summary { min-height: var(--tap); display: flex; align-items: center; color: var(--c-text-muted); cursor: pointer; padding: 0 2px; text-decoration: underline; }
 .signup-later .signup { border-color: var(--c-border); }
-body[data-tab="map"] .signups { display: none; }
 
 /* what this page is, and the way in for a phone that is not the leader's */
 .page-role { margin: 0 0 8px; font-weight: 700; color: var(--c-label); font-size: var(--fs-small); }
@@ -374,33 +393,35 @@ body[data-tab="map"] .signups { display: none; }
 .only-here { margin-bottom: 12px; box-shadow: none; }
 .only-here p { margin: 0 0 10px; }
 .only-here .btn + .btn, .gate .btn + .btn { margin-top: 10px; }
-body[data-who="nobody"] :is(.tabs, #admin-body, #plan-bar) { display: none; }
-body[data-who="nobody"] #open-more { visibility: hidden; }
+body[data-who="nobody"] :is(.tabbar, #admin-body, #open-more, #share-btn) { display: none; }
 
-/* List | Map */
+/* tabs on David's host page */
 .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 0 0 10px; padding: 4px; background: var(--c-bg-2); border: 1px solid var(--c-border); border-radius: var(--radius); }
 .tabs a { display: grid; place-items: center; min-height: 44px; border-radius: 8px; text-decoration: none; font-weight: 600; color: var(--c-text-muted); }
 .tabs a[aria-current] { background: var(--c-surface-2); color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-border); }
-.tabs + #admin-body .add-bar { margin-top: -4px; }
 
-/* the map tab: the map and the picked house stay on top while the list scrolls under them */
+/* the map tab: only the map, between the header and the tab bar. The page itself does not scroll. */
 .map-wrap { display: none; }
-body[data-tab="map"] .map-wrap { display: block; position: sticky; top: var(--hdr, 61px); z-index: 900; margin: 0 -12px 4px; padding: 0 12px 8px; background: var(--c-bg); isolation: isolate; }
-body[data-tab="map"] :is(.add-bar, .upload-btn) { display: none; }
-.map-frame { position: relative; border: 1px solid var(--c-border); border-radius: var(--radius); overflow: hidden; isolation: isolate; }
-.map-frame #map { height: clamp(180px, 34vh, 420px); height: clamp(180px, 34dvh, 420px); }
-.map-all { position: absolute; top: 8px; right: 8px; z-index: 1000; min-height: 44px; padding: 6px 12px; background: var(--c-surface); font-size: var(--fs-small); }
-.map-note { margin: 6px 2px 0; font-size: var(--fs-small); color: var(--c-text-muted); }
+body[data-tab="map"] { overflow: hidden; }
+body[data-tab="map"] :is(#only-here, #admin-body > :not(.map-wrap)) { display: none; }
+body[data-tab="map"] .map-wrap { display: block; position: fixed; left: 0; right: 0; top: var(--hdr, 57px); bottom: var(--tabbar); isolation: isolate; }
+@supports (height: 100dvh) { body[data-tab="map"] .map-wrap { bottom: auto; height: calc(100dvh - var(--hdr, 57px) - var(--tabbar)); } }
+.map-frame, .map-frame #map { height: 100%; }
+.map-all { position: absolute; top: 10px; right: 10px; z-index: 1000; background: var(--c-surface); }
+#map.leaflet-container .leaflet-bar { border: 1px solid var(--c-border); border-radius: var(--radius-sm); overflow: hidden; }
+#map.leaflet-container .leaflet-bar a { width: 48px; height: 48px; line-height: 48px; font-size: 24px; background: var(--c-surface); color: var(--c-text); border-color: var(--c-border); }
+.map-note { position: absolute; left: 10px; right: 10px; top: 118px; z-index: 1000; margin: 0; padding: 10px 14px; border-radius: var(--radius); background: var(--c-surface); border: 1px solid var(--c-border); }
 .map-note:empty { display: none; }
-.map-pick { display: flex; align-items: center; gap: 8px; min-height: 52px; margin-top: 8px; }
-.map-pick-text { flex: 1; min-width: 0; margin: 0; line-height: 1.25; display: grid; gap: 2px; }
-.map-pick-text strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.map-pick-text span { font-size: var(--fs-small); color: var(--c-text-muted); }
+.map-pick {
+  position: absolute; left: 10px; right: 10px; bottom: 22px; z-index: 1000; max-width: 580px; margin: 0 auto;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 12px 12px;
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius); box-shadow: var(--shadow-lift);
+}
+.map-pick-text { grid-column: 1 / -1; margin: 0; padding: 4px 48px 4px 2px; min-height: 48px; line-height: 1.25; display: grid; align-content: center; gap: 2px; overflow-wrap: anywhere; }
+.map-pick-text strong { font-size: 1.15rem; }
+.map-pick-text span { color: var(--c-text-muted); }
 .map-pick-text span:empty { display: none; }
-.map-pick .btn { flex: none; min-height: 52px; min-width: 82px; padding: 8px 12px; touch-action: manipulation; }
-.map-pick .btn[hidden] { display: none; }
-.stop.picked { border-color: var(--c-focus); box-shadow: inset 0 0 0 1px var(--c-focus); }
-@media (max-height: 520px) { body[data-tab="map"] .map-wrap { position: static; } }
+#map-close { position: absolute; top: 8px; right: 6px; border-color: transparent; font-size: 1.6rem; }
 
 /* map in a fold: only the older variants */
 .map-box { border: 1px solid var(--c-border); border-radius: var(--radius-sm); margin: 4px 0 8px; background: var(--c-surface); overflow: hidden; }
@@ -424,7 +445,7 @@ dialog.sheet {
 .sheet-title { margin: 0; font-size: 1.2rem; }
 .sheet .field { margin-bottom: 12px; }
 .sheet .sub:first-of-type { margin-top: 4px; }
-.small-link { font-size: var(--fs-small); color: var(--c-text-muted); min-height: 32px; align-self: flex-start; padding: 0; }
+.small-link { font-size: var(--fs-small); color: var(--c-text-muted); min-height: 44px; align-self: flex-start; padding: 0; }
 .btn-left { justify-content: flex-start; text-align: left; }
 .more-links { display: grid; gap: 2px; margin-top: 4px; border-top: 1px solid var(--c-border); padding-top: 8px; }
 .more-links .btn { border-color: transparent; padding-left: 4px; }
@@ -474,9 +495,11 @@ table.data td.muted { background: var(--c-surface-2); }
 /* ---------------------------------------------------------------- run screen (js/run.js) */
 
 #view-run { position: relative; }
-.run-back { margin: 0; gap: 14px; position: absolute; top: 0; right: 0; z-index: 1; font-size: var(--fs-small); color: var(--c-text-muted); min-height: 36px; display: inline-flex; align-items: center; padding: 0 2px; }
 .run-top { color: var(--c-text-muted); font-size: var(--fs-small); margin: 8px 2px 8px; overflow-wrap: anywhere; }
-#view-run .run-top { padding-right: 136px; }
+#view-run .run-top { margin-top: 0; }
+.run-top:empty { display: none; }
+/* the next step stays in reach above the tab bar, whatever is open above it */
+#view-run .run-main { position: sticky; bottom: calc(var(--tabbar) + 8px); z-index: 5; }
 .run-card {
   background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
   padding: 18px var(--space) 16px; margin: 0 0 12px;
@@ -491,7 +514,11 @@ table.data td.muted { background: var(--c-surface-2); }
 .copy-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 8px; margin-top: 10px; }
 .copy-row .btn { background: transparent; padding: 8px 10px; }
 .run-alt { display: flex; justify-content: center; gap: 24px; font-size: var(--fs-small); color: var(--c-text-muted); margin: 6px 0 0; }
-.run-alt a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 4px; }
+.run-alt a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
+.run-call { margin-top: 10px; }
+.run-call:empty { display: none; }
+.run-more > summary { min-height: 44px; display: flex; align-items: center; justify-content: center; margin-top: 8px; color: var(--c-text-muted); text-decoration: underline; cursor: pointer; list-style: none; }
+.run-more > summary::-webkit-details-marker { display: none; }
 .run-then { text-align: center; color: var(--c-text-muted); margin: 0 0 12px; }
 .run-then:empty { display: none; }
 .run-main { min-height: 68px; font-size: 1.4rem; }
@@ -524,11 +551,11 @@ dialog::backdrop { background: var(--c-overlay); }
 }
 .toast.show { transform: translate(-50%, 0); visibility: visible; opacity: 1; }
 .toast.has-act { pointer-events: auto; padding-right: 6px; }
-.toast-act { flex: none; min-height: 40px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
-/* the plan screen's toast is on top, where the iPhone keyboard cannot cover it */
-body[data-view="admin"] .toast { bottom: auto; top: calc(6px + env(safe-area-inset-top)); transform: translate(-50%, -20px); }
-body[data-view="admin"] .toast.show { transform: translate(-50%, 0); }
-body:not([data-view="admin"]) .toast { bottom: calc(24px + env(safe-area-inset-bottom)); }
+.toast-act { flex: none; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+/* the planner's toast is on top, where neither the keyboard nor the big button is */
+body[data-view] .toast { bottom: auto; top: calc(6px + env(safe-area-inset-top)); transform: translate(-50%, -20px); }
+body[data-view] .toast.show { transform: translate(-50%, 0); }
+body:not([data-view]) .toast { bottom: calc(24px + env(safe-area-inset-bottom)); }
 
 /* ---------------------------------------------------------------- wide layouts */
 
@@ -557,7 +584,7 @@ body:not([data-view="admin"]) .toast { bottom: calc(24px + env(safe-area-inset-b
 /* address suggestions from the church list (self-hosted demo) */
 .ac-list .ac-person { display: flex; flex-direction: column; gap: 1px; }
 .ac-person .ac-top { display: flex; align-items: center; gap: 8px; font-weight: 600; }
-.ac-person .ac-sub { font-size: 0.8rem; color: var(--c-text-muted); overflow-wrap: anywhere; }
+.ac-person .ac-sub { font-size: var(--fs-small); color: var(--c-text-muted); overflow-wrap: anywhere; }
 .ac-tag { font-size: 0.7rem; font-weight: 700; border: 1px solid currentColor; border-radius: var(--radius-pill); padding: 0 7px; color: var(--c-good); white-space: nowrap; }
 
 /* ---------------------------------------------------------------- shared live page (display.html) */

@@ -101,7 +101,7 @@ function draw(d) {
 
 // ---------------------------------------------------------------- the views (nothing here can change his list)
 let tab = 'my', list = null, now = null, ready = false, sent = '', channel = '';
-const SCREENS = { list: 'house list', map: 'map', run: 'caroling screen', compare: 'drive time check', away: 'another app, or the phone is locked' };
+const SCREENS = { list: 'Houses tab', map: 'Map tab', run: 'Now tab', compare: 'drive time check', away: 'another app, or the phone is locked' };
 const SHEETS = { more: 'More', 'share-dlg': 'Share', versions: 'Earlier versions', 'found-dlg': 'addresses from an image or message', settings: 'Settings' };
 function ago(ms) {
   const s = Math.max(0, (Date.now() - ms) / 1000);

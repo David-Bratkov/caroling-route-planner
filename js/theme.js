@@ -33,7 +33,7 @@ function mount() {
   btn.type = 'button';
   btn.className = 'theme-toggle';
   btn.addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
-  const header = document.querySelector('.site-header');
+  const header = document.querySelector('[data-theme-spot]') || document.querySelector('.site-header');
   if (header) header.appendChild(btn); else { btn.classList.add('floating'); document.body.appendChild(btn); }
   apply(getTheme());
 }
