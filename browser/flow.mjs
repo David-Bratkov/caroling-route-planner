@@ -138,21 +138,21 @@ await flow('sign-up form', async () => {
   console.log('      labels and time boxes [top, height, left, right]', JSON.stringify(box)); assert.equal(box[1][0], box[3][0]); assert.ok(box[1][3] <= box[3][2]);
   await s.fill('#su-address', '104 Fake St'); await s.waitForSelector('#su-address-list li'); await s.tap('#su-address-list li'); assert.match(await s.inputValue('#su-address'), /104 Fake St/); await s.fill('#su-phone', '3605550123');
   await setTime(s, '#su-from', '06:00'); await s.tap('#su-send'); await text(s, '#su-sure-text', '6:00 утра'); await shot(s, '02-morning'); assert.equal(signups.length, 0);
-  await s.tap('#su-change'); await setTime(s, '#su-from', '18:30'); await setTime(s, '#su-to', '18:15'); await s.tap('#su-send'); await text(s, '#su-error', 'позже');
+  await s.tap('#su-change'); await setTime(s, '#su-from', '18:30'); await setTime(s, '#su-to', '18:15'); await s.tap('#su-send'); await text(s, '#su-times-error', 'позже');
   await setTime(s, '#su-to', '20:15'); await s.tap('#lang'); await text(s, 'h1', 'Carolers at'); await s.tap('#su-send'); await s.waitForSelector('#su-thanks:visible');
   assert.deepEqual([signups[0].ready_from, signups[0].no_after], ['18:30', '20:15']); assert.ok(signups[0].lat); await s.reload(); await text(s, 'h1', 'Carolers at');
 });
 // What the clipboard does: the text arrives at once, as typed input.
 const paste = async (x, sel, t) => { await x.fill(sel, ''); await x.focus(sel); await x.evaluate((v) => document.execCommand('insertText', false, v), t); };
 await flow('phone number on the form', async () => {
-  const { page: s, ctx } = await phone('family with a phone'), had = signups.length, needed = !/su-phone">\s*<span data-t="phone">[^<]*<\/span>\s*<span class="opt"/.test(readFileSync(ROOT + 'signup.html', 'utf8'));
+  const { page: s, ctx } = await phone('family with a phone'), had = signups.length;
   await s.goto(O + 'signup'); await s.tap('#lang'); await text(s, 'h1', 'Carolers at'); await s.fill('#su-address', '107 Fake St'); await s.waitForSelector('#su-address-list li'); await s.tap('#su-address-list li');
   const good = '(360) 555-0123', typed = async (t) => { await s.fill('#su-phone', ''); await s.locator('#su-phone').pressSequentially(t, { delay: 15 }); await s.locator('#su-phone').blur(); return s.inputValue('#su-phone'); };
   for (const t of ['3605550123', '+13605550123', '+1 360 555 0123', '13605550123', '1 (360) 555-0123', '360.555.0123']) assert.equal(await typed(t), good, 'typed ' + t);
   for (const t of ['+1 (360) 555-0123', '13605550123', '+13605550123', '360-555-0123', ' 360 555 0123 ']) { await paste(s, '#su-phone', t); await s.locator('#su-phone').blur(); assert.equal(await s.inputValue('#su-phone'), good, 'pasted ' + t); }
-  await typed('360555'); await s.tap('#su-send'); await s.waitForSelector('#su-error:visible'); await text(s, '#su-error', '10 digits'); await shot(s, '02c-phone'); await fits(s, 'phone'); await sleep(500); assert.equal(signups.length, had, 'a short number was sent');
-  if (needed) { await s.fill('#su-phone', ''); await s.tap('#su-send'); await sleep(700); assert.ok(await s.isVisible('#su-error')); console.log('      empty phone:', await s.textContent('#su-error')); assert.match(await s.textContent('#su-error'), /phone/i); assert.equal(signups.length, had, 'sent without a phone number'); await shot(s, '02d-no-phone'); }
-  else console.log('      this version does not ask for the phone number');
+  await typed('360555'); await s.tap('#su-send'); await text(s, '#su-phone-error', '10 digits'); await shot(s, '02c-phone'); await fits(s, 'phone'); await sleep(500); assert.equal(signups.length, had, 'a short number was sent');
+  await s.fill('#su-phone', ''); await s.tap('#su-send'); await text(s, '#su-phone-error', '^Please add your phone number'); await sleep(700); assert.ok(await s.isVisible('#su-phone-error')); assert.ok(await s.isHidden('#su-thanks')); assert.equal(signups.length, had, 'sent without a phone number'); await shot(s, '02d-no-phone');
+  assert.ok(await s.evaluate(() => document.querySelector('#su-phone').getBoundingClientRect().top < document.querySelector('#su-name').getBoundingClientRect().top), 'phone above the family name');
   await typed('+13605550123'); await s.tap('#su-send'); await s.waitForSelector('#su-thanks:visible'); assert.equal(signups.length, had + 1); assert.equal(signups.at(-1).phone, good); await ctx.close();
 });
 await flow('leader asks and is approved', async () => {
