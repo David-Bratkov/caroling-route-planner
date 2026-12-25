@@ -5,6 +5,7 @@
 import { mountRun, loadProgress } from './run.js';
 import { movableSlots, moveBy } from './order.js';
 import { getMatrix } from './geo.js';
+import { createRouteMap } from './map.js';
 import { haversineMatrix, suggestInsertion } from './optimize.js';
 import { pacificTimeToMs, pacificToday } from './tz.js';
 import { $, el, fmtTime, toast } from './ui.js';
@@ -46,6 +47,7 @@ export function placeNew(stops, house, track, start, minutes = 5) {
 let me = null; // { secret, name, state, code, ver, list, stops, own, matrix, sent }
 let run = null;
 let picked = null;
+let routeMap = null;
 let timer = null;
 let pushTimer = null;
 let fails = 0;
@@ -282,7 +284,7 @@ function drawList() {
     const st = t ? { visited: 'Sung', skipped: 'Skipped' }[t.status[s.token]] || (t.cur === s.token && t.phase !== 'finished' ? 'Now' : '') : '';
     const time = ahead.get(s.token);
     const li = el('li', { class: `stop${st === 'Sung' || st === 'Skipped' ? ' done' : ''}` },
-      el('button', { type: 'button', class: 'stop-main', 'aria-pressed': String(picked === s.token), onclick: () => { picked = picked === s.token ? null : s.token; drawList(); } },
+      el('button', { type: 'button', class: 'stop-main', 'aria-pressed': String(picked === s.token), onclick: () => { picked = picked === s.token ? null : s.token; drawList(); if (picked && routeMap) routeMap.show(picked); } },
         el('span', { class: 'stop-n' }, String(i + 1)),
         el('span', { class: 'stop-text' }, el('span', { class: 'stop-name' }, nameOf(s)), el('span', { class: 'stop-sub' }, s.publicName ? s.label : String(s.label).split(', ').slice(1).join(', '))),
         el('span', { class: 'stop-time' }, st || (time ? fmtTime(time.arrive) : ''))));
@@ -293,6 +295,34 @@ function drawList() {
   const at = slots.indexOf(i);
   $('#move-name').textContent = i < 0 ? 'Tap a house to move it' : `${i + 1}. ${nameOf(me.stops[i])}${at < 0 ? ', stays where it is' : ''}`;
   for (const [id, off] of [['#move-up', at <= 0], ['#move-down', at < 0 || at === slots.length - 1]]) { $(id).hidden = i < 0; $(id).setAttribute('aria-disabled', String(off)); }
+  drawMap();
+}
+
+/** The picture of the list. It may fail to load; nothing else depends on it. */
+function drawMap() {
+  try {
+    if (!routeMap) routeMap = createRouteMap($('#map'), { onPick: (token) => { picked = token; drawList(); showPicked(); }, onNote: (t) => { $('#map-note').textContent = t; } });
+    const t = track();
+    const by = new Map(me.stops.map((s) => [s.token, s]));
+    const line = t ? [by.get(t.from) || startOf(), by.get(t.cur), ...movableSlots(me.stops, t).map((i) => me.stops[i])].filter(Boolean) : [startOf(), ...me.stops];
+    routeMap.render({
+      start: startOf(), picked, provider: 'osrm', line: line.map((p) => ({ lat: p.lat, lng: p.lng })),
+      stops: me.stops.map((s, i) => ({
+        id: s.token, n: i + 1, lat: s.lat, lng: s.lng, name: nameOf(s), late: false,
+        state: !t ? 'todo' : { visited: 'done', skipped: 'skipped' }[t.status[s.token]] || (t.cur === s.token ? 'now' : 'todo'),
+      })),
+    });
+  } catch (e) { console.warn('Map:', e); }
+}
+
+/** Scroll the picked row into the gap between the map and the bottom bar. */
+function showPicked() {
+  const li = $('#lead-list [data-on]');
+  if (!li) return;
+  const map = $('.lead-map');
+  const top = getComputedStyle(map).position === 'sticky' ? map.getBoundingClientRect().bottom : 0;
+  const r = li.getBoundingClientRect(), bottom = $('.move-bar').getBoundingClientRect().top;
+  if (r.top < top + 6) scrollBy(0, r.top - top - 6); else if (r.bottom > bottom - 6) scrollBy(0, r.bottom - bottom + 6);
 }
 
 function move(dir) {
@@ -306,8 +336,7 @@ function move(dir) {
   keep();
   refresh();
   push();
-  const li = $('#lead-list [data-on]');
-  if (li) li.scrollIntoView({ block: 'center' });
+  showPicked();
 }
 
 function tab(name) {
@@ -328,6 +357,7 @@ function boot() {
   $('#move-up').addEventListener('click', () => move(-1));
   $('#move-down').addEventListener('click', () => move(1));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  $('#map-all').addEventListener('click', () => { if (routeMap) routeMap.showAll(); });
   addEventListener('online', check);
   setInterval(() => { if (!document.hidden) drawList(); }, 30000);
   if (!me || me.state === 'new') { showAsk(); return; }

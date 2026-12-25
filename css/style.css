@@ -303,6 +303,7 @@ body[data-view="admin"] main { padding-bottom: calc(110px + env(safe-area-inset-
   background: none; border: 0; padding: 10px 0 10px 12px; margin: 0;
   font: inherit; color: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
+.stop-main:last-child { padding-right: 12px; }
 .stop-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .stop-name { font-weight: 600; font-size: 1.05rem; line-height: 1.3; overflow-wrap: anywhere; }
 .stop-n { flex: none; min-width: 1.9rem; text-align: center; font-family: var(--font-head); font-weight: 700; font-size: 1.75rem; line-height: 1; font-variant-numeric: lining-nums tabular-nums; }
@@ -343,7 +344,32 @@ html.is-sorting, html.is-sorting body { -webkit-user-select: none; user-select: 
 .plan-bar #share-btn { min-width: 110px; background: transparent; }
 @media (min-width: 640px) { .plan-bar { left: 50%; transform: translateX(-50%); width: 600px; border-radius: var(--radius) var(--radius) 0 0; border: 1px solid var(--c-border); } }
 
-/* map: inside More */
+/* List | Map */
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 0 0 10px; padding: 4px; background: var(--c-bg-2); border: 1px solid var(--c-border); border-radius: var(--radius); }
+.tabs a { display: grid; place-items: center; min-height: 44px; border-radius: 8px; text-decoration: none; font-weight: 600; color: var(--c-text-muted); }
+.tabs a[aria-current] { background: var(--c-surface-2); color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-border); }
+.tabs + #admin-body .add-bar { margin-top: -4px; }
+
+/* the map tab: the map and the picked house stay on top while the list scrolls under them */
+.map-wrap { display: none; }
+body[data-tab="map"] .map-wrap { display: block; position: sticky; top: var(--hdr, 61px); z-index: 900; margin: 0 -12px 4px; padding: 0 12px 8px; background: var(--c-bg); isolation: isolate; }
+body[data-tab="map"] :is(.add-bar, .upload-btn, #signups-line) { display: none; }
+.map-frame { position: relative; border: 1px solid var(--c-border); border-radius: var(--radius); overflow: hidden; isolation: isolate; }
+.map-frame #map { height: clamp(180px, 34vh, 420px); height: clamp(180px, 34dvh, 420px); }
+.map-all { position: absolute; top: 8px; right: 8px; z-index: 1000; min-height: 44px; padding: 6px 12px; background: var(--c-surface); font-size: var(--fs-small); }
+.map-note { margin: 6px 2px 0; font-size: var(--fs-small); color: var(--c-text-muted); }
+.map-note:empty { display: none; }
+.map-pick { display: flex; align-items: center; gap: 8px; min-height: 52px; margin-top: 8px; }
+.map-pick-text { flex: 1; min-width: 0; margin: 0; line-height: 1.25; display: grid; gap: 2px; }
+.map-pick-text strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.map-pick-text span { font-size: var(--fs-small); color: var(--c-text-muted); }
+.map-pick-text span:empty { display: none; }
+.map-pick .btn { flex: none; min-height: 52px; min-width: 82px; padding: 8px 12px; touch-action: manipulation; }
+.map-pick .btn[hidden] { display: none; }
+.stop.picked { border-color: var(--c-focus); box-shadow: inset 0 0 0 1px var(--c-focus); }
+@media (max-height: 520px) { body[data-tab="map"] .map-wrap { position: static; } }
+
+/* map in a fold: only the older variants */
 .map-box { border: 1px solid var(--c-border); border-radius: var(--radius-sm); margin: 4px 0 8px; background: var(--c-surface); overflow: hidden; }
 .map-box > summary { min-height: var(--tap); display: flex; align-items: center; padding: 0 14px; font-weight: 600; color: var(--c-text-muted); cursor: pointer; list-style: none; }
 .map-box > summary::-webkit-details-marker { display: none; }
@@ -388,9 +414,14 @@ dialog.sheet {
   background: var(--c-accent); color: var(--c-pin-paper); font: 700 13px/1 var(--font-body);
   border: 2px solid var(--c-pin-paper); box-shadow: var(--shadow-pin);
 }
-.pin-start span { background: var(--c-pin-ink); }
+.pin { display: grid; place-items: center; }
+.pin-start span { background: var(--c-pin-ink); border-radius: 6px; }
 .pin-late span { background: var(--c-pin-paper); color: var(--c-accent); border-color: var(--c-accent); }
+.pin-done span, .pin-skipped span { background: #5d6b64; width: 26px; height: 26px; }
+.pin-now span { width: 40px; height: 40px; font-size: 17px; background: #ffd166; color: #12352b; border: 3px solid #12352b; outline: 3px solid #ffd166; }
+.pin-picked span { outline: 4px solid #1b6fd6; outline-offset: 1px; }
 .route-line { stroke: var(--c-route-line); }
+.route-guess { stroke-dasharray: 2 10; }
 .leaflet-container { font-family: var(--font-body); }
 .leaflet-popup-content { color: var(--c-pin-ink); }
 
@@ -411,9 +442,9 @@ table.data td.muted { background: var(--c-surface-2); }
 /* ---------------------------------------------------------------- run screen (js/run.js) */
 
 #view-run { position: relative; }
-.run-back { position: absolute; top: 0; right: 0; z-index: 1; font-size: var(--fs-small); color: var(--c-text-muted); min-height: 36px; display: inline-flex; align-items: center; padding: 0 2px; }
+.run-back { margin: 0; gap: 14px; position: absolute; top: 0; right: 0; z-index: 1; font-size: var(--fs-small); color: var(--c-text-muted); min-height: 36px; display: inline-flex; align-items: center; padding: 0 2px; }
 .run-top { color: var(--c-text-muted); font-size: var(--fs-small); margin: 8px 2px 8px; overflow-wrap: anywhere; }
-#view-run .run-top { padding-right: 76px; }
+#view-run .run-top { padding-right: 136px; }
 .run-card {
   background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
   padding: 18px var(--space) 16px; margin: 0 0 12px;

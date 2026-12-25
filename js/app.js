@@ -5,7 +5,7 @@
 // Optional elements are null-checked so the older design variants (variants/*) do not throw.
 import { solveRoute, evaluateOrder, suggestInsertion, compareMatrices, haversineMatrix } from './optimize.js';
 import { pacificTimeToMs, pacificToday } from './tz.js';
-import { autocomplete, suggestHouses, findHouse, pickGooglePlace, loadGoogle, getMatrix, getRouteLine } from './geo.js';
+import { autocomplete, suggestHouses, findHouse, pickGooglePlace, loadGoogle, getMatrix } from './geo.js';
 import { newChannelId, newStopToken } from './live.js';
 import * as store from './store.js';
 import './intake.js';
@@ -14,11 +14,12 @@ import { SAMPLE_ROUTE } from './sample.js';
 import { groupLinkUrl } from './go-page.js';
 import { mountRun, runActive, loadProgress } from './run.js';
 import { createSync, versionDate } from './sync.js';
+import { createRouteMap } from './map.js';
+import { movableSlots, moveBy, moveTo } from './order.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, shareBase } from './ui.js';
 
 const fmtMiles = (m) => (m == null || !Number.isFinite(m) ? 'n/a' : `${(m / 1609.344).toFixed(1)} mi`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const setVal = (sel, v) => { const n = $(sel); if (n && document.activeElement !== n) n.value = v; };
 const setText = (sel, v) => { const n = $(sel); if (n) n.textContent = v; };
 const on = (sel, ev, fn, opts) => { const n = typeof sel === 'string' ? $(sel) : sel; if (n) n.addEventListener(ev, fn, opts); return n; };
@@ -571,9 +572,10 @@ function renderAdmin() {
   if (endRun) endRun.hidden = !running;
   renderStops();
   refreshPlan();
+  renderPicked();
   renderMap(route);
   if (validStops(route).length && !matrixIndex(route) && !bulkBusy) {
-    ensureMatrix(route).then(() => { if (currentView() === 'admin') { refreshPlan(); renderMap(activeRoute()); } }).catch(() => {});
+    ensureMatrix(route).then(() => { if (currentView() === 'admin') { refreshPlan(); renderPicked(); renderMap(activeRoute()); } }).catch(() => {});
   }
 }
 
@@ -582,16 +584,19 @@ function renderStops() {
   const list = $('#stop-list');
   if (!route || !list) return;
   list.innerHTML = '';
+  const onMap = mapTab();
+  const track = runTrack(route);
+  const free = new Set(movableSlots(route.stops, track));
   const empty = $('#houses-empty');
   if (empty) empty.hidden = !!route.stops.length;
   route.stops.forEach((s, i) => {
-    const open = expandedId === s.id;
+    const open = expandedId === s.id && !onMap;
     const nm = stopName(s);
     const handle = el('button', { type: 'button', class: 'handle', 'aria-label': `Reorder ${nm}. Drag, or use the up and down arrow keys.`, dataset: { act: 'handle' } });
     handle.innerHTML = GRIP;
     list.append(el('li', { class: `stop${open ? ' open' : ''}`, dataset: { id: s.id } },
       el('div', { class: 'stop-row' },
-        el('button', { type: 'button', class: 'stop-main', 'aria-expanded': String(open), 'aria-controls': `sp-${s.id}`, dataset: { act: 'toggle' } },
+        el('button', { type: 'button', class: 'stop-main', ...(onMap ? { 'aria-pressed': 'false' } : { 'aria-expanded': String(open), 'aria-controls': `sp-${s.id}` }), dataset: { act: 'toggle' } },
           el('span', { class: 'stop-n' }, `${i + 1}`),
           el('span', { class: 'stop-text' },
             el('span', { class: 'stop-name' }, nm),
@@ -599,7 +604,7 @@ function renderStops() {
           ),
           el('time', { class: 'stop-time' }),
         ),
-        handle,
+        free.has(i) ? handle : null,
       ),
       el('div', { class: 'stop-panel', id: `sp-${s.id}`, hidden: !open },
         el('div', { class: 'stop-fields' },
@@ -629,11 +634,13 @@ function refreshPlan() {
   const pl = planFor(route);
   const prog = route.channelId ? loadProgress(route.channelId) : null;
   const track = prog && prog.leader && prog.track && prog.track.phase !== 'not-started' ? prog.track : null;
+  // During a run the times come from the run itself: the houses left, from where the group is now.
+  const ahead = track && isRunning(route) && run && run.schedule ? new Map(run.schedule().map((x) => [x.tok, x])) : null;
   $$('#stop-list li.stop').forEach((li) => {
     const i = pl ? pl.problem.stops.findIndex((s) => s.id === li.dataset.id) : -1;
-    const t = i >= 0 ? arrivalOf(pl, i) : null;
-    const tm = $('.stop-time', li);
     const s = route.stops.find((x) => x.id === li.dataset.id);
+    const t = ahead ? (s && ahead.get(s.token)) || null : i >= 0 ? arrivalOf(pl, i) : null;
+    const tm = $('.stop-time', li);
     const st = track && s ? (track.status[s.token] || (track.cur === s.token && track.phase !== 'finished' ? 'now' : '')) : '';
     li.classList.toggle('late', !!(t && t.late) && !st);
     li.classList.toggle('done', st === 'visited' || st === 'skipped');
@@ -689,13 +696,6 @@ function announce(text) {
   if (n) { n.textContent = ''; setTimeout(() => { n.textContent = text; }, 30); }
 }
 
-function moveStop(route, from, to) {
-  if (from === to || from < 0 || to < 0 || to >= route.stops.length) return false;
-  const [m] = route.stops.splice(from, 1);
-  route.stops.splice(to, 0, m);
-  return true;
-}
-
 function afterReorder(route, movedId) {
   afterChange(route);
   const i = route.stops.findIndex((s) => s.id === movedId);
@@ -719,7 +719,8 @@ function onStopListEvent(e) {
   const btn = e.target.closest('button[data-act]');
   if (e.type === 'click' && btn) {
     const act = btn.dataset.act;
-    if (act === 'toggle') {
+    if (act === 'toggle' && mapTab()) pickHouse(li.dataset.id, 'list');
+    else if (act === 'toggle') {
       expandedId = expandedId === li.dataset.id ? null : li.dataset.id;
       $$('li.stop', li.parentNode).forEach((x) => {
         const o = x.dataset.id === expandedId;
@@ -782,14 +783,15 @@ function setupDrag() {
     if (!d) return;
     const bar = $('#add-stop');
     const hdr = $('.site-header');
+    const wrap = $('#map-wrap');
     const foot = $('#plan-bar');
-    const topEdge = Math.max(0, bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().bottom : 0, hdr ? hdr.getBoundingClientRect().bottom : 0);
+    const topEdge = Math.max(0, bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().bottom : 0, hdr ? hdr.getBoundingClientRect().bottom : 0, wrap && getComputedStyle(wrap).position === 'sticky' ? wrap.getBoundingClientRect().bottom : 0);
     const bottomEdge = foot ? foot.getBoundingClientRect().top : innerHeight;
     const zone = 56;
     let v = 0;
     if (d.moved) {
-      if (d.y < topEdge + zone) v = -Math.min(18, Math.ceil((topEdge + zone - d.y) / 3));
-      else if (d.y > bottomEdge - zone) v = Math.min(18, Math.ceil((d.y - (bottomEdge - zone)) / 3));
+      if (d.y < topEdge + zone && d.y < d.y0) v = -Math.min(18, Math.ceil((topEdge + zone - d.y) / 3));
+      else if (d.y > bottomEdge - zone && d.y > d.y0) v = Math.min(18, Math.ceil((d.y - (bottomEdge - zone)) / 3));
     }
     if (v) { const before = scrollY; scrollBy(0, v); if (scrollY !== before) place(); }
     d.raf = requestAnimationFrame(tick);
@@ -808,9 +810,9 @@ function setupDrag() {
     const route = activeRoute();
     if (!route) return;
     if (!commit || after.join() === before.join()) { renderStops(); refreshPlan(); return; }
-    const byId = new Map(route.stops.map((s) => [s.id, s]));
-    route.stops = after.map((id) => byId.get(id)).filter(Boolean).concat(route.stops.filter((s) => !after.includes(s.id)));
-    afterReorder(route, li.dataset.id);
+    if (mapTab()) pickedId = li.dataset.id;
+    // Redraw either way: during a run a row can only land among the houses still to go.
+    if (!reorder(route, moveTo(route.stops, runTrack(route), after, li.dataset.id), li.dataset.id)) renderAdmin();
   };
 
   list.addEventListener('pointerdown', (e) => {
@@ -846,57 +848,108 @@ function setupDrag() {
     e.preventDefault();
     const route = activeRoute();
     const id = h.closest('li.stop').dataset.id;
-    const i = route.stops.findIndex((s) => s.id === id);
-    if (moveStop(route, i, e.key === 'ArrowUp' ? i - 1 : i + 1)) {
-      afterReorder(route, id);
+    if (reorder(route, moveBy(route.stops, runTrack(route), id, e.key === 'ArrowUp' ? -1 : 1), id)) {
       const nh = $(`li.stop[data-id="${id}"] .handle`);
       if (nh) nh.focus();
     }
   });
 }
 
-// ------------------------------------------------------------------ map (in More)
+// ------------------------------------------------------------------ map tab (js/map.js draws it)
+// #map is the plan screen with the map on top of the same house list. Picking a house (pin or row)
+// shows it in the bar under the map, where Earlier and Later move it.
 
-let map = null;
-let mapLayer = null;
-let lineCache = { key: '', line: null, busy: '' };
+let routeMap = null;
+let pickedId = null;
+const mapTab = () => location.hash === '#map' && !!$('#map-wrap');
+
+/** The run underway on this phone, or null. */
+function runTrack(route) {
+  if (!isRunning(route)) return null;
+  return run ? run.progress().track : loadProgress(route.channelId).track;
+}
 
 function renderMap(route) {
-  const box = $('#map-box');
-  const mapEl = $('#map');
-  if (!mapEl || (box && !box.open) || !route) return;
-  if (!map) {
-    if (typeof window.L === 'undefined') { mapEl.textContent = 'Map could not load (offline?).'; return; }
-    map = L.map('map', { scrollWheelZoom: false, tap: false }).setView([45.6272, -122.6731], 13);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
-    mapLayer = L.layerGroup().addTo(map);
-  }
-  mapLayer.clearLayers();
-  const pl = planFor(route);
-  const stops = validStops(route);
-  const st = startOf(route);
-  L.marker([st.lat, st.lng], { icon: L.divIcon({ className: 'pin pin-start', html: '<span>S</span>', iconSize: [30, 30], iconAnchor: [15, 15] }), title: 'Start', alt: 'Start' })
-    .bindPopup(`<strong>Start</strong><br>${esc(st.label)}`).addTo(mapLayer);
-  const bounds = [[st.lat, st.lng], ...stops.map((s) => [s.lat, s.lng])];
-  stops.forEach((s, i) => {
-    const late = pl && arrivalOf(pl, i) && arrivalOf(pl, i).late;
-    L.marker([s.lat, s.lng], {
-      icon: L.divIcon({ className: `pin pin-${late ? 'late' : 'stop'}`, html: `<span>${i + 1}</span>`, iconSize: [30, 30], iconAnchor: [15, 15] }),
-      title: `${i + 1}. ${stopName(s)}`, alt: stopName(s), keyboard: true,
-    }).bindPopup(`<strong>${esc(stopName(s))}</strong><br>${esc(s.label)}`).addTo(mapLayer);
+  const box = $('#map');
+  if (!box || !route) return;
+  const fold = box.closest('details'); // the older variants keep the map in a fold
+  if ($('#map-wrap') ? !mapTab() : fold && !fold.open) return;
+  try {
+    if (!routeMap) routeMap = createRouteMap(box, { onPick: (id) => pickHouse(id, 'map'), onNote: (t) => setText('#map-note', t) });
+    const track = runTrack(route);
+    const pl = track ? null : planFor(route);
+    const stops = validStops(route);
+    const byTok = new Map(stops.map((s) => [s.token, s]));
+    // Driving order: everything from the start, or from the last house on during a run.
+    const line = track ? [byTok.get(track.from) || startOf(route), byTok.get(track.cur), ...movableSlots(stops, track).map((i) => stops[i])].filter(Boolean) : [startOf(route), ...stops];
+    routeMap.render({
+      start: startOf(route),
+      stops: stops.map((s, i) => ({
+        id: s.id, n: route.stops.indexOf(s) + 1, lat: s.lat, lng: s.lng, name: stopName(s), late: !!(pl && arrivalOf(pl, i) && arrivalOf(pl, i).late),
+        state: !track ? 'todo' : track.cur === s.token ? 'now' : { visited: 'done', skipped: 'skipped' }[track.status[s.token]] || 'todo',
+      })),
+      line: line.map((p) => ({ lat: p.lat, lng: p.lng })),
+      provider: route.provider,
+      picked: pickedId,
+    });
+  } catch (e) { console.warn('Map:', e); }
+}
+
+/** The bar under the map: the picked house and its Earlier and Later buttons. */
+function renderPicked() {
+  const route = activeRoute();
+  if (!route || !$('#map-pick')) return;
+  const i = route.stops.findIndex((s) => s.id === pickedId);
+  const s = route.stops[i];
+  if (!s) pickedId = null;
+  $$('#stop-list li.stop').forEach((li) => {
+    const on = !!s && mapTab() && li.dataset.id === s.id;
+    li.classList.toggle('picked', on);
+    if (mapTab()) $('.stop-main', li).setAttribute('aria-pressed', String(on));
   });
-  if (stops.length) {
-    const key = bounds.map((b) => b.join(',')).join(';');
-    L.polyline(lineCache.key === key && lineCache.line ? lineCache.line : bounds, { className: 'route-line', weight: 5, opacity: 0.9 }).addTo(mapLayer);
-    if (lineCache.key !== key && lineCache.busy !== key) {
-      lineCache.busy = key;
-      getRouteLine(routePoints(route), { provider: route.provider === 'valhalla' ? 'valhalla' : 'osrm' })
-        .then((ln) => { lineCache = { key, line: ln, busy: '' }; renderMap(activeRoute()); })
-        .catch(() => { lineCache = { key, line: null, busy: '' }; });
-    }
+  const track = runTrack(route);
+  const slots = movableSlots(route.stops, track);
+  const at = slots.indexOf(i);
+  const time = s && $(`#stop-list li[data-id="${CSS.escape(s.id)}"] .stop-time`);
+  setText('#map-pick-name', s ? `${i + 1}. ${stopName(s)}` : 'Tap a house to move it');
+  setText('#map-pick-time', s ? (at < 0 ? { visited: 'Already sung', skipped: 'Skipped' }[track.status[s.token]] || 'Current house' : time ? time.textContent : '') : '');
+  for (const [sel, off] of [['#map-earlier', at <= 0], ['#map-later', at < 0 || at === slots.length - 1]]) {
+    const b = $(sel);
+    b.hidden = !s || at < 0;
+    b.setAttribute('aria-disabled', String(off)); // stays focusable, so repeated taps never land elsewhere
   }
-  if (bounds.length === 1) map.setView(bounds[0], 15);
-  else if (bounds.length > 1) map.fitBounds(bounds, { padding: [28, 28] });
+}
+
+function pickHouse(id, from) {
+  pickedId = pickedId === id && from === 'list' ? null : id;
+  renderPicked();
+  renderMap(activeRoute());
+  if (from === 'list' && routeMap) routeMap.show(id); else showPickedRow();
+}
+
+function showPickedRow() {
+  const li = pickedId && $(`#stop-list li[data-id="${CSS.escape(pickedId)}"]`);
+  if (!li) return;
+  const wrap = $('#map-wrap'), bar = $('#plan-bar');
+  const top = getComputedStyle(wrap).position === 'sticky' ? wrap.getBoundingClientRect().bottom : 0;
+  const bottom = bar ? bar.getBoundingClientRect().top : innerHeight;
+  const r = li.getBoundingClientRect();
+  if (r.top < top + 6) scrollBy(0, r.top - top - 6);
+  else if (r.bottom > bottom - 6) scrollBy(0, r.bottom - bottom + 6);
+}
+
+function movePicked(dir) {
+  const route = activeRoute();
+  if (!route || !pickedId) return;
+  if (reorder(route, moveBy(route.stops, runTrack(route), pickedId, dir), pickedId)) showPickedRow();
+}
+
+/** Use a new order from js/map.js (null: not allowed). */
+function reorder(route, stops, movedId) {
+  if (!stops || stops.every((s, i) => s === route.stops[i])) return false;
+  route.stops = stops;
+  afterReorder(route, movedId);
+  return true;
 }
 
 // ------------------------------------------------------------------ share sheet
@@ -1027,7 +1080,7 @@ async function runCompare() {
 // ================================================================== views
 
 const VIEWS = ['admin', 'run', 'compare'];
-const ALIASES = { plan: 'admin', go: 'run', track: 'run' };
+const ALIASES = { plan: 'admin', map: 'admin', go: 'run', track: 'run' };
 function currentView() {
   const raw = location.hash.replace('#', '');
   const v = ALIASES[raw] || raw;
@@ -1043,6 +1096,8 @@ function showView() {
   for (const name of VIEWS) { const n = $(`#view-${name}`); if (n) n.hidden = name !== v; }
   if (document.body.dataset.view && document.body.dataset.view !== v) { const t = $('#toast'); if (t) t.classList.remove('show'); }
   document.body.dataset.view = v;
+  document.body.dataset.tab = mapTab() ? 'map' : 'list';
+  $$('.tabs a').forEach((a) => { if ((a.hash === '#map') === mapTab()) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   if (v === 'admin') renderAdmin();
   if (v === 'run' && route) { ensureRun(route); syncRun(route); }
   if (v === 'compare') renderCompareHead();
@@ -1320,6 +1375,9 @@ function wire() {
   setupDrag();
   on('#run-compare', 'click', runCompare);
 
+  on('#map-earlier', 'click', () => movePicked(-1));
+  on('#map-later', 'click', () => movePicked(1));
+  on('#map-all', 'click', () => { if (routeMap) routeMap.showAll(); });
   on('#open-more', 'click', () => openDialog($('#more')));
   // Pasting a whole message (several lines, or text with more than one address) into the
   // address box lists the addresses found in it (intake.js), so no separators are needed.
@@ -1335,7 +1393,6 @@ function wire() {
   on('#map-box', 'toggle', () => {
     if (!$('#map-box').open) return;
     renderMap(activeRoute());
-    setTimeout(() => { if (map) { map.invalidateSize(); renderMap(activeRoute()); } }, 60);
   });
   const hdr = $('.site-header');
   const setHdr = () => { if (hdr) document.documentElement.style.setProperty('--hdr', `${hdr.offsetHeight}px`); };
@@ -1353,7 +1410,7 @@ function wire() {
   });
 
   // Plan times follow the clock ("if you start now").
-  setInterval(() => { if (!document.hidden && currentView() === 'admin' && !document.documentElement.classList.contains('is-sorting')) { planMemo = null; refreshPlan(); } }, 30000);
+  setInterval(() => { if (!document.hidden && currentView() === 'admin' && !document.documentElement.classList.contains('is-sorting')) { planMemo = null; refreshPlan(); renderPicked(); } }, 30000);
 
   // Settings (Google key, backup)
   const dlg = $('#settings');

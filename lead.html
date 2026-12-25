@@ -52,10 +52,17 @@
     <section id="route" hidden>
       <div class="lead-tabs" role="group" aria-label="Run or houses">
         <button type="button" id="tab-run" aria-pressed="true">Run</button>
-        <button type="button" id="tab-houses" aria-pressed="false">All houses</button>
+        <button type="button" id="tab-houses" aria-pressed="false">Map and houses</button>
       </div>
       <div class="run" id="run"></div>
       <div id="houses" hidden>
+        <div class="lead-map">
+          <div class="map-frame">
+            <div id="map" role="region" aria-label="Route map"></div>
+            <button type="button" class="btn map-all" id="map-all">Show all</button>
+          </div>
+          <p class="map-note" id="map-note" role="status"></p>
+        </div>
         <ol class="stop-list" id="lead-list" aria-label="Houses in visiting order"></ol>
         <div class="move-bar"><div class="move-in">
           <p id="move-name" aria-live="polite"></p>
