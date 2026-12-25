@@ -103,6 +103,9 @@ function followLink(url, now, memory) {
   return { ...say(null, 'follow'), url: `https://${m[1]}${m[2]}` };
 }
 
+/** A pass to write to the live service (live/server.mjs) for one topic; the "Sign pass" step signs it. */
+const livePass = (topic, now) => (text(topic, 43) && /^[A-Za-z0-9_-]{43}$/.test(topic) ? { ...say({ ok: true, state: 'approved', given: now }, 'sign'), sign: `carol-live.${now}.${topic}` } : no('bad request'));
+
 const lists = (rows) => rows.filter((r) => r && typeof r.rid === 'string' && r.rid.startsWith('v:')).sort((a, b) => b.ver - a.ver);
 const current = (rows) => lists(rows).find((r) => r.state === 'latest') || null;
 const opened = (r) => (r ? { id: Number(r.ver), savedAt: Number(r.ver), changedAt: Number(r.at), houses: Number(r.code), state: JSON.parse(r.body) } : null);
@@ -146,6 +149,7 @@ function decide({ owner, body, headers, rows, now, memory = {} }) {
     if (b.a === 'all') return say({ ok: true, rows: rows.filter((r) => r && r.rid).map((r) => row(r.rid, r.rid.startsWith('v:') ? { ...r, body: '' } : r)) });
     if (b.a === 'save') return saveList(rows, b, now, true); // David's houses never replace the leader's
     const rid = b.row && b.row.rid;
+    if (b.a === 'pass') return livePass(b.topic, now);
     if (b.a === 'link') return followLink(b.url, now, memory);
     if (b.a === 'read') return at[rid] ? say({ ok: true, row: row(rid, at[rid]) }) : no('not found');
     if (typeof rid !== 'string' || !/^(access|r:[0-9a-f]{64})$/.test(rid)) return no('bad row');
@@ -169,7 +173,7 @@ function decide({ owner, body, headers, rows, now, memory = {} }) {
       const lead = at.lead && at.lead.body ? JSON.parse(at.lead.body) : null;
       return say({ ok: true, state: 'approved', now, latest: opened(current(rows)), progress: lead ? { [lead.channelId]: { at: Number(at.lead.at), track: lead.track } } : {} }, ...sawHim(b, now, hash));
     }
-    if (b.a === 'pass') return typeof b.topic === 'string' && /^[A-Za-z0-9_-]{43}$/.test(b.topic) ? { ...say({ ok: true, state: 'approved', given: now }, 'sign'), sign: `carol-live.${now}.${b.topic}` } : no('bad request');
+    if (b.a === 'pass') return livePass(b.topic, now);
     if (b.a === 'link') return followLink(b.url, now, memory);
     if (b.a === 'seen') return say({ ok: true, state: 'approved' }, ...sawHim(b, now, hash));
     if (b.a === 'history') { const top = current(rows); return say({ ok: true, state: 'approved', versions: lists(rows).map((r) => ({ id: Number(r.ver), savedAt: Number(r.ver), houses: Number(r.code), latest: r === top })) }); }
