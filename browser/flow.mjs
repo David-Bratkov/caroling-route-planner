@@ -24,7 +24,7 @@ for (const k of ['A', 'B', 'C', 'D']) {
   mkdirSync(`${W}/${k}`); execSync(`node ${W}/src${k}/live/build.mjs ${W}/src${k} ${W}/${k}`); writeFileSync(`${W}/${k}/public-key.pem`, KEYS.publicKey);
 }
 const n = await fakeN8n('k').start(0), kids = [], signups = [], refused = new Set();
-let app = 0, pr = null, jitter = false, writes = 0, dropped = 0;
+let app = 0, pr = null, jitter = false, writes = 0, round = 0, dropped = 0, late = 0;
 const up = async (k) => { app = await free(); pr = spawn('node', ['server.mjs'], { cwd: `${W}/${k}`, env: { PATH: process.env.PATH, PORT: String(app), PAGES: 'on', STATE_FILE: W + '/last.json', SITES: O.slice(0, -1), HOME_URL: n.url }, stdio: 'ignore' }); kids.push(pr); await until(`http://127.0.0.1:${app}/`); };
 const down = async () => { pr.kill(); await sleep(300); };
 await up('A');
@@ -39,8 +39,8 @@ const pass = (q, r, port, path = q.url) => { const u = http.request({ port, host
 const web = https.createServer({ key: readFileSync(W + '/k.pem'), cert: readFileSync(W + '/c.pem') }, async (q, r) => {
   const u = new URL(q.url, 'https://' + q.headers.host), json = (o) => r.writeHead(200, { ...cors, 'content-type': 'application/json' }).end(JSON.stringify(o));
   if (u.hostname === 'carol.rfgce.org') {
-    // Slow phone signal: every third status takes longer than the ones after it. One the phone gave up on never arrives.
-    if (jitter && u.pathname === '/live/write') { writes++; let gone = false; r.on('close', () => { gone = true; }); await sleep(writes % 3 === 1 ? 1800 : 150); if (gone) { dropped++; return; } }
+    // Slow phone signal: the first status of a round takes longer than the ones after it. One the phone gave up on never arrives.
+    if (jitter && u.pathname === '/live/write') { const mine = ++writes, slowFirst = !round++; let gone = false; r.on('close', () => { gone = true; }); await sleep(slowFirst ? 1800 : 150); if (gone) { dropped++; return; } if (writes > mine) late++; }
     return pass(q, r, app);
   }
   if (q.method === 'OPTIONS') return r.writeHead(204, cors).end();
@@ -103,7 +103,7 @@ const setTime = async (x, box, hhmm) => {
 };
 let failed = 0;
 const ONLY = process.env.ONLY; // e.g. ONLY="sign-up form"; the later flows need the earlier ones
-const flow = async (name, f, p) => { if (ONLY && !name.includes(ONLY)) return; const t = Date.now(); try { await f(); console.log('ok  ', name, Date.now() - t, 'ms'); } catch (e) { failed++; console.log('FAIL', name, e.message.slice(0, 500), (e.stack.match(/flow\.mjs:\d+/g) || []).slice(0, 2).join()); if (p && p()) await shot(p(), 'FAIL-' + name.replace(/\W+/g, '-')).catch(() => {}); } };
+const flow = async (name, f, p) => { if ((ONLY && !name.includes(ONLY)) || (process.env.SKIP && new RegExp(process.env.SKIP).test(name))) return; const t = Date.now(); try { await f(); console.log('ok  ', name, Date.now() - t, 'ms'); } catch (e) { failed++; console.log('FAIL', name, e.message.slice(0, 500), (e.stack.match(/flow\.mjs:\d+/g) || []).slice(0, 2).join()); if (p && p()) await shot(p(), 'FAIL-' + name.replace(/\W+/g, '-')).catch(() => {}); } };
 
 let L = await phone('leader'), p = L.page, D = await phone('host'), d = D.page, C = await phone('caroler'), c = C.page, code = '';
 await flow('sign-up form', async () => {
@@ -184,11 +184,11 @@ await flow('quick taps on a slow signal', async () => {
     const name = await p.textContent('#run-name'), w = /Heading/.test(await p.textContent('.run-label')) ? 'on the way' : 'singing', ok = () => c.waitForFunction(([x, y]) => !document.querySelector('#d-now').hidden && document.querySelector('#d-now-label').textContent.includes(x) && document.querySelector('#d-now-name').textContent === y, [w, name], { timeout: 30000 });
     const t = Date.now(); await ok(); const ms = Date.now() - t; await sleep(5000); assert.equal(await c.textContent('#d-now-name'), name); assert.ok((await c.textContent('#d-now-label')).includes(w)); await c.reload(); await ok(); await sleep(1500); assert.equal(await c.textContent('#d-now-name'), name); console.log('      ' + what + ': carolers end on', w, name, 'after', ms, 'ms');
   };
-  jitter = true; writes = dropped = 0;
+  jitter = true; writes = dropped = late = 0;
   try {
     // Taps close together give up before sending; taps a little apart give up halfway. Both must end on the newest.
-    for (const [taps, gap, slow, what] of [[6, 40, 250, 'two houses in one go'], [4, 450, 20, 'half a second between taps'], [2, 450, 20, 'done here, next house']]) { n.delay = slow; for (let i = 0; i < taps; i++) { await p.tap('#run-main'); await sleep(gap); } await same(what); }
-    assert.ok(dropped > 0, 'no send was given up halfway: this did not test the race');
+    for (const [taps, gap, slow, what] of [[6, 40, 250, 'two houses in one go'], [4, 450, 20, 'half a second between taps'], [2, 450, 20, 'done here, next house']]) { n.delay = slow; round = 0; for (let i = 0; i < taps; i++) { await p.tap('#run-main'); await sleep(gap); } await same(what); }
+    console.log('      older statuses that came in late', late); assert.ok(dropped + late > 0, 'no status was overtaken: this did not test the race');
     console.log('      statuses sent', writes, 'given up for a newer one', dropped);
   } finally { jitter = false; n.delay = 0; }
 }, () => p);
