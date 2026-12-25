@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test, after, beforeEach } from 'node:test';
 import {
   newChannelId, newStopToken, buildStatus, publishStatus, subscribe,
-  viewForHousehold, viewForPublic, topicFor, closePublisher,
+  viewForHousehold, viewForPublic, channelFor, seal, unseal, isStale, closePublisher,
 } from '../js/live.js';
 
 const stops = [
@@ -26,8 +26,7 @@ test('ids are url-safe, right length, and unique', () => {
     ids.add(c);
   }
   assert.equal(ids.size, 500);
-  assert.equal(topicFor('abc'), 'carolroute/v1/abc');
-  assert.throws(() => topicFor('bad/id'));
+  assert.throws(() => channelFor('bad/id'));
 });
 
 // ---------------------------------------------------------- buildStatus
@@ -170,7 +169,7 @@ after(() => closePublisher());
 
 // ------------------------------------------------------------- publish
 
-test('publish sends retained QoS 1 JSON to carolroute/v1/<id>', async () => {
+test('publish sends a sealed, retained QoS 1 message', async () => {
   const lib = fakeMqtt();
   const id = newChannelId();
   const s = buildStatus({ routeName: 'r', stops, currentIndex: 0, state: 'at-stop', now: NOW });
@@ -179,9 +178,11 @@ test('publish sends retained QoS 1 JSON to carolroute/v1/<id>', async () => {
   assert.equal(lib.published.length, 1);
   const m = lib.published[0];
   assert.equal(m.url, B1);
-  assert.equal(m.topic, `carolroute/v1/${id}`);
+  const ch = await channelFor(id);
+  assert.equal(m.topic, ch.topic);
+  assert.ok(!m.topic.includes(id) && !m.payload.includes(id));
   assert.deepEqual(m.opts, { qos: 1, retain: true });
-  assert.deepEqual(JSON.parse(m.payload), s);
+  assert.deepEqual(JSON.parse(await unseal(ch, m.payload)), s);
   assert.equal(lib.broker(B1).retained.get(m.topic), m.payload);
   assert.equal(lib.connects.length, 1);
   await publishStatus(id, s, { mqttImpl: lib, brokers: [B1], coalesceMs: 0 });
@@ -196,8 +197,8 @@ test('publish coalesces rapid calls and sends only the latest', async () => {
   const ps = [0, 1, 2, 3].map((i) => publishStatus(id, mk(i), o));
   const [r0, r1, r2, r3] = await Promise.all(ps);
   assert.equal(lib.published.length, 2, 'leading send + one trailing send');
-  assert.equal(JSON.parse(lib.published[0].payload).current.token, stops[0].token);
-  assert.equal(JSON.parse(lib.published[1].payload).current.token, stops[3].token);
+  assert.equal(JSON.parse(await unseal(await channelFor(id), lib.published[0].payload)).current.token, stops[0].token);
+  assert.equal(JSON.parse(await unseal(await channelFor(id), lib.published[1].payload)).current.token, stops[3].token);
   assert.ok(r0.ok && r3.ok);
   assert.equal(r1, r3);
   assert.equal(r2, r3);
@@ -240,7 +241,7 @@ test('a newer status supersedes a failing one', async () => {
   const [ra, rb] = await Promise.all([pa, pb]);
   assert.equal(ra, rb);
   assert.ok(rb.ok);
-  assert.equal(JSON.parse(lib.published.at(-1).payload).current.token, stops[1].token);
+  assert.equal(JSON.parse(await unseal(await channelFor(id), lib.published.at(-1).payload)).current.token, stops[1].token);
   assert.equal(lib.published.length, 2);
 });
 
@@ -253,36 +254,79 @@ test('publish rejects oversize status and bad channel ids', async () => {
 
 // ----------------------------------------------------------- subscribe
 
-test('subscribe gets the retained status first, then live; ignores foreign, empty and older', async () => {
+const now = () => NOW;
+const st = (i, at, state = 'at-stop') => buildStatus({ routeName: 'r', stops, currentIndex: i, state, now: at });
+
+test('subscribe gets the retained status first, then live; ignores everything it should not trust', async () => {
   const lib = fakeMqtt();
   const id = 'chan123';
-  const topic = topicFor(id);
-  const s1 = buildStatus({ routeName: 'r', stops, currentIndex: 0, state: 'at-stop', now: NOW });
-  const s2 = buildStatus({ routeName: 'r', stops, currentIndex: 1, state: 'traveling', now: NOW + 10 });
-  const sOld = buildStatus({ routeName: 'r', stops, currentIndex: 3, state: 'at-stop', now: NOW - 10 });
-  lib.broker(B1).retained.set(topic, JSON.stringify(s1)); // leader published before we opened
-  const got = [];
-  const states = [];
-  const unsub = subscribe(id, (s) => got.push(s), { mqttImpl: lib, brokers: [B1], onState: (s) => states.push(s) });
-  await tick(15);
+  const ch = await channelFor(id);
+  const { topic } = ch;
+  const sealed = (x) => seal(ch, typeof x === 'string' ? x : JSON.stringify(x));
+  const s1 = st(0, NOW), s2 = st(1, NOW + 10, 'traveling');
+  lib.broker(B1).retained.set(topic, await sealed(s1)); // leader published before we opened
+  const got = [], states = [];
+  const unsub = subscribe(id, (s) => got.push(s), { mqttImpl: lib, brokers: [B1], now, onState: (s) => states.push(s) });
+  await tick(30);
   assert.deepEqual(got, [s1]);
   assert.deepEqual(states, ['connecting', 'live']);
   const c = lib.connects[0];
-  const pub = (payload, t = topic) => {
+  const pub = async (payload, t = topic) => {
     for (const cl of lib.broker(B1).clients) if (cl.subs.has(t)) cl.emit('message', t, new TextEncoder().encode(payload));
+    await tick(5);
   };
-  pub('hello, not ours');
-  pub(JSON.stringify({ v: 2, updatedAt: NOW + 99, state: 'at-stop', away: {} }));
-  pub('');
-  pub(JSON.stringify(s2), 'carolroute/v1/other');
-  pub(JSON.stringify(s1)); // duplicate (e.g. retained re-sent on reconnect)
-  pub(JSON.stringify(s2));
-  pub(JSON.stringify(sOld)); // out of order
+  await pub('hello, not ours');
+  await pub('');
+  await pub(JSON.stringify(st(3, NOW + 50))); // readable, the old way
+  await pub(await seal(await channelFor('chan124'), JSON.stringify(st(3, NOW + 50)))); // another link's key
+  await pub(await seal({ ...await channelFor('chan124'), topic }, JSON.stringify(st(3, NOW + 50))));
+  await pub('A'.repeat(20000));
+  await pub(await sealed({ v: 2, updatedAt: NOW + 99, state: 'at-stop', away: {} }));
+  await pub(await sealed(st(3, NOW + 10 * 60000))); // from the future
+  await pub(await sealed(st(3, NOW - 100 * 60000)));
+  await pub(await sealed(s2), 'carolroute/v2/other');
+  await pub(await sealed(s1)); // duplicate (e.g. retained re-sent on reconnect)
+  assert.deepEqual(got, [s1]);
+  await pub(await sealed(s2));
+  await pub(await sealed(st(3, NOW - 10))); // out of order, or an old one sent again
   assert.deepEqual(got, [s1, s2]);
   assert.equal(c.opts.reconnectPeriod > 0, true, 'auto-reconnect enabled');
   unsub();
-  pub(JSON.stringify({ ...s2, updatedAt: NOW + 1000 }));
+  await pub(await sealed({ ...s2, updatedAt: NOW + 1000 }));
   assert.equal(got.length, 2);
+});
+
+test('after a reload an older status sent again is refused, the newest still shows', async () => {
+  const mem = new Map();
+  globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  try {
+    const ch = await channelFor('chanReload');
+    const open = async (status) => {
+      const lib = fakeMqtt();
+      lib.broker(B1).retained.set(ch.topic, await seal(ch, JSON.stringify(status)));
+      const got = [];
+      const unsub = subscribe('chanReload', (s) => got.push(s.updatedAt - NOW), { mqttImpl: lib, brokers: [B1], now });
+      await tick(30);
+      unsub();
+      return got;
+    };
+    assert.deepEqual(await open(st(1, NOW)), [0]);
+    assert.deepEqual(await open(st(0, NOW - 60000)), []);
+    assert.deepEqual(await open(st(1, NOW)), [0]);
+    assert.ok(![...mem.keys()].join().includes('chanReload'));
+  } finally { delete globalThis.localStorage; }
+});
+
+test('what the broker sees says nothing: no code, no name, same size, never the same twice', async () => {
+  const ch = await channelFor('SecretLinkCode123456');
+  const msgs = [];
+  for (const s of [st(0, NOW), st(1, NOW, 'traveling'), st(1, NOW, 'finished'), st(0, NOW)]) msgs.push(await seal(ch, JSON.stringify(s)));
+  assert.equal(new Set(msgs).size, 4);
+  assert.equal(new Set(msgs.map((m) => m.length)).size, 1);
+  for (const m of msgs) assert.ok(!/Smith|Elm|SecretLink/.test(ch.topic + m + Buffer.from(m, 'base64url').toString('latin1')));
+  assert.equal(await unseal(await channelFor('other'), msgs[0]), null);
+  assert.equal(isStale(st(0, NOW), NOW + 91 * 60000), true);
+  assert.equal(isStale(st(0, NOW), NOW + 80 * 60000), false);
 });
 
 test('publisher and late subscriber meet through the retained message', async () => {
@@ -291,12 +335,12 @@ test('publisher and late subscriber meet through the retained message', async ()
   const s = buildStatus({ routeName: 'r', stops, currentIndex: 2, state: 'at-stop', now: NOW });
   assert.ok((await publishStatus(id, s, { mqttImpl: lib, brokers: [B1] })).ok);
   const got = [];
-  const unsub = subscribe(id, (x) => got.push(x), { mqttImpl: lib, brokers: [B1] });
-  await tick(15);
+  const unsub = subscribe(id, (x) => got.push(x), { mqttImpl: lib, brokers: [B1], now });
+  await tick(30);
   assert.deepEqual(got, [s]);
   const s2 = { ...s, updatedAt: NOW + 5, state: 'finished', current: null, next: null, away: {} };
   assert.ok((await publishStatus(id, s2, { mqttImpl: lib, brokers: [B1], coalesceMs: 0 })).ok);
-  await tick(5);
+  await tick(20);
   assert.deepEqual(got, [s, s2]);
   unsub();
 });
@@ -321,10 +365,10 @@ test('subscribe reconnects after a drop and goes offline after repeated failures
 test('subscribe fails over to the next broker when the first is dead', async () => {
   const lib = fakeMqtt({ dead: [B1] });
   const s = buildStatus({ routeName: 'r', stops, currentIndex: 0, state: 'at-stop', now: NOW });
-  lib.broker(B2).retained.set(topicFor('chan123'), JSON.stringify(s));
+  lib.broker(B2).retained.set((await channelFor('chan123')).topic, await seal(await channelFor('chan123'), JSON.stringify(s)));
   const got = [];
   const states = [];
-  const unsub = subscribe('chan123', (x) => got.push(x), { mqttImpl: lib, brokers: [B1, B2], onState: (x) => states.push(x), reconnectMs: 1 });
+  const unsub = subscribe('chan123', (x) => got.push(x), { mqttImpl: lib, brokers: [B1, B2], now, onState: (x) => states.push(x), reconnectMs: 1 });
   await tick(60);
   assert.ok(lib.connects.some((c) => c.url === B2));
   assert.deepEqual(got, [s]);

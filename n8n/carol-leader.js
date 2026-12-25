@@ -10,7 +10,7 @@
 // Public calls can only ask, and once approved read and save the list. Everything else needs the owner key and must come
 // straight from this server: a call through the Cloudflare tunnel is always refused.
 const KEY_HASH = '__KEY_HASH__';
-const END = Date.parse('2026-12-29T08:00:00Z'); // everything is deleted after this
+const END = Date.parse('2026-12-28T08:00:00Z'); // everything is deleted after this
 
 function sha256(text) {
   const K = [], H = [];

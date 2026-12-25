@@ -82,6 +82,13 @@ test('data/ is not served, however the path is spelled, and the old save address
   const raw = (path, method = 'GET') => new Promise((ok) => request(base + '/', { path, method }, (r) => { r.resume(); ok(r.statusCode); }).end());
   for (const p of ['/data/leader-key.txt', '/%64ata/leader-key.txt', '/./data/leader-key.txt', '/x/../data/leader-key.txt', '/%64ata/', '/data/planner/']) for (const m of ['GET', 'HEAD']) assert.equal(await raw(p, m), 404, p);
   assert.equal((await post('/api/planner', {})).status, 404);
+  for (const p of ['/data/starter.json', '/.git/config', '/%2egit/config', '/.gitignore']) assert.equal(await raw(p), 404, p);
+  for (const p of ['/api/people?q=a', '/api/signups', '/api/leader', '/api/resolve?u=x']) {
+    const code = (headers) => new Promise((ok) => request(base + p, { headers }, (r) => { r.resume(); ok(r.statusCode); }).end());
+    assert.equal(await code({ Host: 'evil.example' }), 403, p);
+    assert.equal(await code({ Origin: 'https://evil.example' }), 403, p);
+  }
+  assert.equal((await post('/api/parse', { text: 'x' }, { Origin: 'https://evil.example' })).status, 403);
   const rebind = await new Promise((ok) => request(base + '/api/leader', { headers: { Host: 'evil.example' } }, (r) => { r.resume(); ok(r.statusCode); }).end());
   assert.equal(rebind, 403);
   assert.equal((await post('/api/leader', { do: 'approve' }, { 'Content-Type': 'text/plain' })).status, 415);

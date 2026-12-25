@@ -409,14 +409,14 @@ leader = Leader(ROOT / "data" / "leader-key.txt", os.environ.get("CAROL_LEADER_U
 
 
 VIEWER_POLICY = "; ".join((
-    "default-src 'self'", "script-src 'self' 'unsafe-inline' https://unpkg.com", "img-src 'self' data: https:",
+    "default-src 'self'", "script-src 'self' 'unsafe-inline' https://unpkg.com/leaflet@1.9.4/", "img-src 'self' data: https:",
     "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com", "font-src https://fonts.gstatic.com",
     "connect-src https://router.project-osrm.org https://valhalla1.openstreetmap.de", "form-action 'none'", "frame-ancestors 'self'"))
 
 
 class Handler(SimpleHTTPRequestHandler):
     def _same_site(self, post):
-        """Only our own host page may use /api/leader: another website cannot read or change it."""
+        """Only our own pages may use /api/: another website cannot read or change it."""
         host = (self.headers.get("Host") or "").lower()
         if urllib.parse.urlsplit("//" + host).hostname not in PLANNER_HOSTS:
             return False
@@ -491,12 +491,13 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(500, {"error": "could not save"})
 
     def send_head(self):
-        """data/ is private however the path is spelled (%64ata, //data, ./data)."""
+        """data/ and hidden files are private however the path is spelled (%64ata, //data, ./data)."""
         try:
             real = Path(self.translate_path(self.path)).resolve()
         except (OSError, ValueError):
             return self.send_error(404)
-        if real.is_relative_to(ROOT / "data") and real != ROOT / "data" / "starter.json":
+        parts = real.relative_to(ROOT).parts if real.is_relative_to(ROOT) else (".",)
+        if parts[:1] == ("data",) or any(p.startswith(".") for p in parts):
             return self.send_error(404)
         return super().send_head()
 
@@ -506,6 +507,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._leader_post()
         if path != "/api/parse":
             return self._json(404, {"error": "not found"})
+        if not self._same_site(True):
+            return self._json(403, {"error": "not allowed"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
             if n <= 0 or n > 20000:
@@ -519,6 +522,8 @@ class Handler(SimpleHTTPRequestHandler):
         parts = urllib.parse.urlsplit(self.path)
         if parts.path in ("/approve", "/viewer", "/api/leader"):
             return self._leader_get(parts.path, parts.query)
+        if parts.path.startswith("/api/") and not self._same_site(False):
+            return self._json(403, {"error": "not allowed"})
         if parts.path == "/api/signups":
             try:
                 return self._json(200, {"rows": fetch_signups()})
@@ -527,8 +532,6 @@ class Handler(SimpleHTTPRequestHandler):
         if parts.path == "/api/people":
             q = urllib.parse.parse_qs(parts.query).get("q", [""])[0][:80]
             return self._json(200, {"results": search_people(q)})
-        if parts.path.startswith("/data/") and parts.path != "/data/starter.json":
-            return self._json(404, {"error": "not found"})
         if parts.path != "/api/resolve":
             return super().do_GET()
         u = urllib.parse.parse_qs(parts.query).get("u", [""])[0]

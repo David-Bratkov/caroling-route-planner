@@ -2,7 +2,7 @@
 
 The builder chat delegates each of these to a background helper; David only hears about big decisions.
 
-1. Private live channel. Live status runs on the public HiveMQ broker: anyone who guesses the channel id could read it or post fake status. Pick and build a leader-only write (e.g. a signed message the live page verifies, or a small relay in serve.py/n8n). Keep it free.
+1. Live status can still be faked by anyone who has the caroling link (accepted by David for 2026-12-25): the link's code both reads and writes. Strangers without the link can neither read nor fake it, but can blank the stored message until the leader's next update (within a minute). A leader-only signature would close both.
 2. Church directory refresh. Autofill uses an old Planning Center list (data/directory.json, 86 households) because the Timely Church connector gives no street addresses. Sign-ups from signup.html now add current addresses; consider merging new sign-ups into the directory. Ask David only if a Timely CSV export becomes available.
 3. "Home from" time is not applied: sign-ups have an earliest time, but the house card has no earliest-time field. Decide whether the optimizer should use it (keep the plan screen simple).
 4. Live page test script (/home/david/.claude/jobs/b771a59a/tmp/pw/live-one.mjs) still expects the next house; update it to the current-house-only page.

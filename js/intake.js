@@ -5,7 +5,7 @@ import { extractAddresses } from './extract.js';
 import { addHouses } from './app.js';
 import { el, openDialog, toast } from './ui.js';
 
-const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+const TESSERACT = new URL('../vendor/tesseract-5.1.1', import.meta.url).href; // our own copy: nothing about a picture leaves the phone
 
 const byId = (id) => document.getElementById(id);
 if (byId('upload-image') && byId('found-dlg')) init();
@@ -144,8 +144,7 @@ function loadTesseract() {
   if (window.Tesseract) return Promise.resolve(window.Tesseract);
   tessLoad ??= new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = TESSERACT_URL;
-    s.crossOrigin = 'anonymous';
+    s.src = `${TESSERACT}/tesseract.min.js`;
     s.onload = () => (window.Tesseract ? resolve(window.Tesseract) : reject(new Error('OCR library missing')));
     s.onerror = () => { tessLoad = null; reject(new Error('could not load the OCR library')); };
     document.head.append(s);
@@ -165,6 +164,7 @@ let onProgress = () => {};
 async function getWorker() {
   const T = await loadTesseract();
   workerP ??= T.createWorker('eng', 1, {
+    workerPath: `${TESSERACT}/worker.min.js`, corePath: TESSERACT, langPath: TESSERACT,
     logger: (m) => { if (typeof m.progress === 'number') onProgress(STATUS_LABEL[m.status] || 'Working', m.progress); },
   }).catch((e) => { workerP = null; throw e; });
   return workerP;

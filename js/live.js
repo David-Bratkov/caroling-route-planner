@@ -3,13 +3,18 @@
 // The leader's phone keeps the full route private. It publishes only a minimal
 // status (route name, state, the current and next house with their public
 // label, address and coordinates, and how many stops away each remaining house
-// is, keyed by an opaque per-house token) as a RETAINED MQTT message on
-// `carolroute/v1/<channelId>`, over secure WebSocket to a public broker.
-// Retained means a live page that opens later gets the latest status
-// immediately. Only the current house carries a name and address; the rest of
+// is, keyed by an opaque per-house token) as a RETAINED MQTT message over
+// secure WebSocket to a public broker. Retained means a live page that opens
+// later gets the latest status immediately.
+//
+// Anybody can list every topic on a public broker, so nothing readable goes
+// there: the topic is a hash of the code in the caroling link, the message is
+// encrypted (AES-GCM) with a key made from the same code, and padded so its
+// length says nothing. The code itself never leaves the phones. Whoever has the
+// link can read the status, and could also send a false one. Only the current house carries a name and address; the rest of
 // the route (other addresses, names, coordinates) is never published.
 //
-// Transport: mqtt.js v5, lazily imported from a CDN as an ES module. (ntfy.sh
+// Transport: mqtt.js v5, lazily imported from vendor/ as an ES module. (ntfy.sh
 // was dropped: it rejects publishes that carry an Origin header, so browsers
 // cannot publish.) Tests and Node inject a client library via opts.mqttImpl.
 //
@@ -21,7 +26,10 @@ const MAX_LABEL = 40;
 const MAX_ROUTE_NAME = 60;
 const MAX_ADDRESS = 120;
 export const MAX_MESSAGE_BYTES = 16384; // our status is tiny; guard against runaway input
-export const MQTT_CDN = 'https://unpkg.com/mqtt@5.10.1/dist/mqtt.esm.js';
+const MAX_PLAIN_BYTES = 10239; // sealed and padded, this still fits
+const MQTT_URL = new URL('../vendor/mqtt-5.10.1.esm.js', import.meta.url).href;
+export const CLOCK_ALLOWANCE_MS = 5 * 60000; // phones' clocks differ a little
+export const MAX_AGE_MS = 90 * 60000; // nobody finished the run: stop showing its last address after this
 // Tried in order; we rotate to the next one after repeated connect failures.
 // Checked 2026-12-25: HiveMQ keeps retained messages. test.mosquitto.org was
 // refusing connections that day. EMQX's public broker connects but did NOT
@@ -47,11 +55,53 @@ export function newChannelId() { return randomId(20); }
 /** 10 url-safe chars, used as a per-house id in household links. */
 export function newStopToken() { return randomId(10); }
 
-export function topicFor(channelId) {
-  if (typeof channelId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(channelId)) {
-    throw new Error('invalid channelId');
+function checkCode(code) {
+  if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(code)) throw new Error('invalid channelId');
+}
+
+const b64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64 = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const utf8 = (text) => new TextEncoder().encode(text);
+const PAD = 2048;
+
+const channels = new Map();
+/** The broker topic and the message key for a link's code: two separate, one-way values. */
+export function channelFor(code) {
+  checkCode(code);
+  if (!channels.has(code)) {
+    channels.set(code, (async () => {
+      const { subtle } = globalThis.crypto;
+      const secret = await subtle.importKey('raw', utf8(code), 'HKDF', false, ['deriveBits', 'deriveKey']);
+      const use = (info) => ({ name: 'HKDF', hash: 'SHA-256', salt: utf8('carol-route-v2'), info: utf8(info) });
+      const topic = 'carolroute/v2/' + b64(new Uint8Array(await subtle.deriveBits(use('topic'), secret, 256)));
+      const key = await subtle.deriveKey(use('message'), secret, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      return { topic, key };
+    })());
+    channels.get(code).catch(() => channels.delete(code));
   }
-  return 'carolroute/v1/' + channelId;
+  return channels.get(code);
+}
+
+export async function seal({ topic, key }, text) {
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12)); // new for every message
+  const plain = utf8(text);
+  const padded = new Uint8Array(Math.ceil((plain.length + 1) / PAD) * PAD).fill(32); // spaces: still JSON
+  padded.set(plain);
+  const sealed = new Uint8Array(await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8(topic) }, key, padded));
+  const out = new Uint8Array(iv.length + sealed.length);
+  out.set(iv);
+  out.set(sealed, iv.length);
+  return b64(out);
+}
+
+/** The text inside a message, or null for anything not sealed with this link's code. */
+export async function unseal({ topic, key }, message) {
+  if (typeof message !== 'string' || message.length < 40 || message.length > MAX_MESSAGE_BYTES || !/^[A-Za-z0-9_-]+$/.test(message)) return null;
+  try {
+    const raw = unb64(message);
+    const plain = await globalThis.crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.subarray(0, 12), additionalData: utf8(topic) }, key, raw.subarray(12));
+    return new TextDecoder().decode(plain).trimEnd();
+  } catch { return null; }
 }
 
 function cleanText(s, max) {
@@ -121,7 +171,7 @@ let mqttLibPromise = null;
 async function loadMqtt(opts) {
   if (opts.mqttImpl) return opts.mqttImpl;
   if (!mqttLibPromise) {
-    mqttLibPromise = import(/* @vite-ignore */ opts.mqttUrl || MQTT_CDN)
+    mqttLibPromise = import(/* @vite-ignore */ opts.mqttUrl || MQTT_URL)
       .then((m) => {
         const lib = m && typeof m.connect === 'function' ? m : m.default;
         if (!lib || typeof lib.connect !== 'function') throw new Error('mqtt library has no connect()');
@@ -202,7 +252,7 @@ function openConnection(lib, brokers, hooks, { reconnectMs = 3000, connectTimeou
 
 // ---------------------------------------------------------------- publish
 
-const publishers = new Map(); // key topic -> coalescing state
+const publishers = new Map(); // key channelId -> coalescing state
 const connections = new Map(); // key broker list -> shared publisher connection
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -244,8 +294,7 @@ export function closePublisher() {
 }
 
 /**
- * Publish the status JSON as a retained, QoS 1 message on
- * carolroute/v1/<channelId>. Calls within `coalesceMs` (2s) of the previous
+ * Publish the status, sealed, as a retained, QoS 1 message. Calls within `coalesceMs` (2s) of the previous
  * send are merged: only the latest status is sent, and every merged caller
  * gets that send's result. Failed sends retry with exponential backoff unless
  * a newer status supersedes. Resolves {ok:true, attempts} or
@@ -258,28 +307,29 @@ export function publishStatus(channelId, status, opts = {}) {
     retryBaseMs = 1000,
     sendTimeoutMs = 10000,
   } = opts;
-  let topic;
-  try { topic = topicFor(channelId); } catch (e) { return Promise.reject(e); }
+  try { checkCode(channelId); } catch (e) { return Promise.reject(e); }
   const body = JSON.stringify(status);
-  if (new TextEncoder().encode(body).length > MAX_MESSAGE_BYTES) {
+  if (utf8(body).length > MAX_PLAIN_BYTES) {
     return Promise.reject(new Error('status too large'));
   }
 
-  let p = publishers.get(topic);
+  let p = publishers.get(channelId);
   if (!p) {
     p = { lastSentAt: -Infinity, timer: null, pending: null, waiters: [], inFlight: false, opts };
-    publishers.set(topic, p);
+    publishers.set(channelId, p);
   }
   p.pending = body;
   p.opts = opts;
   const result = new Promise((resolve) => p.waiters.push(resolve));
 
-  const sendOnce = async (payload) => {
+  const sendOnce = async (text) => {
+    const channel = await channelFor(channelId);
+    const payload = await seal(channel, text);
     const entry = await publisherConnection(p.opts);
     const client = await waitConnected(entry, sendTimeoutMs);
     await new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error('publish timed out')), sendTimeoutMs);
-      client.publish(topic, payload, { qos: 1, retain: true }, (err) => {
+      client.publish(channel.topic, payload, { qos: 1, retain: true }, (err) => {
         clearTimeout(t);
         if (err) reject(err); else resolve();
       });
@@ -331,11 +381,14 @@ export function publishStatus(channelId, status, opts = {}) {
 
 // -------------------------------------------------------------- subscribe
 
+/** Too old to trust (nobody finished the run), or from the future. */
+export const isStale = (s, now = Date.now()) => !s || now - s.updatedAt > MAX_AGE_MS || s.updatedAt - now > CLOCK_ALLOWANCE_MS;
+
 export function parseStatus(text) {
   if (typeof text !== 'string' || !text) return null; // empty = retained message cleared
   let s;
   try { s = JSON.parse(text); } catch { return null; }
-  if (!s || s.v !== 1 || typeof s.updatedAt !== 'number' || !STATES.has(s.state)) return null;
+  if (!s || s.v !== 1 || !Number.isFinite(s.updatedAt) || !STATES.has(s.state)) return null;
   if (typeof s.away !== 'object' || s.away === null) return null;
   return s;
 }
@@ -343,22 +396,28 @@ export function parseStatus(text) {
 /**
  * Subscribe to a channel. The broker delivers the retained (latest) status
  * right after subscribing, then live updates. Older or duplicate updatedAt
- * values are ignored. onState gets 'connecting' | 'live' | 'offline'; the
+ * values are ignored, also after a reload, and so is anything not sealed with
+ * this link's code, too old, or from the future. onState gets 'connecting' | 'live' | 'offline'; the
  * connection auto-reconnects and fails over between brokers. Throws
  * synchronously for an invalid channelId. Returns unsubscribe().
  */
 export function subscribe(channelId, onStatus, opts = {}) {
   const { onState = () => {}, brokers = DEFAULT_BROKERS, offlineAfter = 2 } = opts;
-  const topic = topicFor(channelId);
+  checkCode(channelId);
+  const clock = opts.now || Date.now;
   let closed = false;
   let conn = null;
   let lastUpdatedAt = -Infinity;
+  let newest = -Infinity; // the newest this phone has ever shown, so an old message sent again cannot come back
   let state = null;
   const setState = (s) => { if (s !== state && !closed) { state = s; onState(s); } };
 
   let retryTimer = null;
-  const start = () => loadMqtt(opts).then((lib) => {
+  const start = () => Promise.all([loadMqtt(opts), channelFor(channelId)]).then(([lib, channel]) => {
     if (closed) return;
+    const { topic } = channel;
+    const seenKey = 'carolroute.seen.' + topic.slice(-16);
+    try { const v = Number(globalThis.localStorage.getItem(seenKey)); if (v > 0 && v - clock() <= CLOCK_ALLOWANCE_MS) newest = v; } catch { /* no storage */ }
     conn = openConnection(lib, brokers, {
       onConnect: (client) => {
         client.subscribe(topic, { qos: 1 }, (err) => {
@@ -367,11 +426,12 @@ export function subscribe(channelId, onStatus, opts = {}) {
         });
       },
       onDown: (fails) => setState(fails >= offlineAfter ? 'offline' : 'connecting'),
-      onMessage: (t, text) => {
+      onMessage: async (t, message) => {
         if (t !== topic) return;
-        const s = parseStatus(text);
-        if (!s || s.updatedAt <= lastUpdatedAt) return;
-        lastUpdatedAt = s.updatedAt;
+        const s = parseStatus(await unseal(channel, message));
+        if (closed || !s || isStale(s, clock()) || s.updatedAt <= lastUpdatedAt || s.updatedAt < newest) return;
+        lastUpdatedAt = newest = s.updatedAt;
+        try { globalThis.localStorage.setItem(seenKey, String(newest)); } catch { /* no storage */ }
         onStatus(s);
       },
     }, opts);

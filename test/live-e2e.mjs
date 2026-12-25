@@ -6,7 +6,7 @@
 // Optional: BROKER=wss://broker.emqx.io:8084/mqtt
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
-import { newChannelId, buildStatus, publishStatus, subscribe, closePublisher, topicFor, DEFAULT_BROKERS } from '../js/live.js';
+import { newChannelId, buildStatus, publishStatus, subscribe, closePublisher, channelFor, DEFAULT_BROKERS } from '../js/live.js';
 
 const modPath = process.env.MQTT_MODULE || 'mqtt';
 const mod = await import(modPath.startsWith('/') ? pathToFileURL(modPath).href : modPath);
@@ -24,7 +24,7 @@ const status = buildStatus({ routeName: 'E2E test', stops, currentIndex: 0, stat
 const t0 = Date.now();
 const res = await publishStatus(channelId, status, { mqttImpl, brokers, retries: 1 });
 assert.equal(res.ok, true, 'publish failed: ' + JSON.stringify(res));
-console.log(`published retained to ${topicFor(channelId)} via ${brokers[0]} in ${Date.now() - t0}ms`);
+console.log(`published retained to ${(await channelFor(channelId)).topic} via ${brokers[0]} in ${Date.now() - t0}ms`);
 
 // A brand new subscriber (separate connection) must get it from the retained store.
 const t1 = Date.now();
@@ -38,9 +38,10 @@ assert.ok(!JSON.stringify(got).includes('SHOULD NOT LEAK'));
 console.log(`fresh subscriber received retained status in ${Date.now() - t1}ms; states ${states.join(' > ')}`);
 
 // Clean up: an empty retained payload deletes the retained message.
+const { topic } = await channelFor(channelId);
 const c = mqttImpl.connect(brokers[0], { reconnectPeriod: 0, connectTimeout: 8000 });
 await new Promise((resolve) => {
-  c.on('connect', () => c.publish(topicFor(channelId), '', { qos: 1, retain: true }, () => resolve()));
+  c.on('connect', () => c.publish(topic, '', { qos: 1, retain: true }, () => resolve()));
   c.on('error', () => resolve());
   setTimeout(resolve, 8000);
 });

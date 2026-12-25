@@ -22,7 +22,7 @@ export function fakeN8n(key) {
     if (n.delay) await new Promise((r) => setTimeout(r, n.delay));
     let body = {};
     try { body = JSON.parse(text); } catch { /* bad json */ }
-    const d = decide({ owner, body, headers: req.headers, rows, now: n.now || Math.min(Date.now(), Date.parse('2026-12-28T00:00:00Z')) });
+    const d = decide({ owner, body, headers: req.headers, rows, now: n.now || Math.min(Date.now(), Date.parse('2026-12-27T00:00:00Z')) });
     if (d.op === 'set') n.table.set(d.row.rid, d.row);
     if (d.op === 'del') n.table.delete(d.row.rid);
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }).end(JSON.stringify(d.reply));

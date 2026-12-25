@@ -2,7 +2,7 @@
 // Shows only what live.js publishes: the current house and the next house, each with its
 // address. Never the full route. With an h param (old per-house links) a small line on top
 // says where that household stands ("You are next!"); the rest of the page is the same.
-import { subscribe, viewForHousehold } from './live.js';
+import { isStale, subscribe, viewForHousehold } from './live.js';
 import { NAV_APPS, navApp } from './run.js';
 import { fmtTime } from './tz.js';
 import { toast, copyText } from './ui.js';
@@ -32,6 +32,7 @@ function showEmpty(headline, detail) {
 }
 
 function render() {
+  if (last && isStale(last)) last = null; // nobody finished: do not leave an old address up
   const s = last;
   $('d-route').textContent = s && s.routeName ? s.routeName : 'Carolers live';
   $('d-updated').textContent = s ? `Updated ${ago(s.updatedAt)}` : '';
