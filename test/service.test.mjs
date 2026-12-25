@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, statSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, statSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { fakeN8n, KEYS } from './fake-n8n.mjs';
 import { passFor } from '../js/access.js';
@@ -191,6 +192,7 @@ test('a name that does not resolve: the backup is there within seconds, and no "
 
 test('with the pages on: only the site files, compressed, checked on every load', async (t) => {
   const dir = mkdtempSync(tmpdir() + '/carol-site-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   execFileSync(process.execPath, [fileURLToPath(new URL('../live/build.mjs', import.meta.url)), fileURLToPath(new URL('..', import.meta.url)), dir]);
   const { url } = await setup(t, { site: pages(dir) });
   const base = url.replace('/live', '');
@@ -260,4 +262,23 @@ test('health names the running commit for any page; the question about a run is 
   assert.equal(await (await fetch(`http://127.0.0.1:${port}/live/run`)).text(), 'no');
   const lan = Object.values(networkInterfaces()).flat().find((x) => x.family === 'IPv4' && !x.internal);
   if (lan) assert.equal((await fetch(`http://${lan.address}:${port}/live/run`)).status, 404);
+});
+
+test('the build gives every page one version, and a new one when a file changes', (t) => {
+  const root = fileURLToPath(new URL('..', import.meta.url)), src = mkdtempSync(join(tmpdir(), 'carol-src-'));
+  t.after(() => rmSync(src, { recursive: true, force: true }));
+  for (const f of ['index.html', 'display.html', 'go.html', 'lead.html', 'signup.html', 'qr.html', 'manifest.webmanifest', 'css', 'js', 'live']) cpSync(join(root, f), join(src, f), { recursive: true });
+  const build = () => {
+    const out = mkdtempSync(join(src, 'out-'));
+    execFileSync(process.execPath, [join(src, 'live/build.mjs'), src, out]);
+    const { version } = JSON.parse(readFileSync(join(out, 'site/version.json'), 'utf8'));
+    for (const p of ['index', 'display', 'signup']) assert.match(readFileSync(join(out, `site/${p}.html`), 'utf8'), new RegExp(`<meta name="carol-version" content="${version}"><script type="module" src="js/reload.js">`));
+    return version;
+  };
+  const one = build();
+  assert.match(one, /^[0-9a-f]{16}$/);
+  writeFileSync(join(src, 'live/README.md'), 'x');
+  assert.equal(build(), one, 'files phones never load do not count');
+  writeFileSync(join(src, 'js/order.js'), '// changed');
+  assert.notEqual(build(), one);
 });

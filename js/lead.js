@@ -3,6 +3,7 @@
 // open on his host page, every other phone gets the caroling page here and sees nothing about joining.
 import { ENDED, call, newSecret, readAccess, saveAccess } from './access.js';
 import { $, toCaroling } from './ui.js';
+import { holdReload } from './reload.js';
 
 const PLANNER = './';
 let me = null;
@@ -10,6 +11,7 @@ let timer = null;
 let fails = 0;
 let asking = false;
 let shown = '';
+holdReload(() => asking);
 
 function show(id) {
   shown = id;

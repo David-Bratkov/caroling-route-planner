@@ -303,6 +303,21 @@ async function signups() {
     $('signups').append(el('h2', '', 'Church sign-ups'), el('p', 'hint', 'The leader sees these by himself, in his list. You do not have to send them.'), houseList(rows.map((x) => ({ name: x.household || '', label: x.address })), count(rows.length)));
   } catch { /* not available */ }
 }
+// Does the church run the newest version that passed the tests? (live/update.sh there takes it by itself.)
+const REPO = 'https://api.github.com/repos/David-Bratkov/caroling-route-planner/commits/release';
+async function siteVersion() {
+  if (document.hidden) return;
+  const line = $('site-line'), get = async (u) => { const r = await fetch(u, { cache: 'no-store', signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(r.status); return r.json(); };
+  let here, want;
+  try { here = (await get(SITE + 'live/health')).commit; } catch { line.textContent = 'The public site at church does not answer right now.'; return; }
+  try { want = await get(REPO); } catch { line.textContent = 'Cannot check right now whether the public site has the newest version.'; return; }
+  if (here === want.sha) { line.textContent = 'The public site has the newest version.'; return; }
+  const t = now && now.track && now.track.track, late = Date.now() - Date.parse(want.commit.committer.date) > 20 * 60000;
+  line.textContent = t && /traveling|at-stop/.test(t.phase) ? 'A new version of the public site waits until the caroling run ends.'
+    : late ? 'The public site is behind: the newest version did not go in. It either failed there and the old one was kept, or a run was never finished. Nobody has to do anything for caroling to work.'
+    : 'A new version of the public site is on its way. This takes a few minutes.';
+}
+setTimeout(siteVersion, 2000); setInterval(siteVersion, 4 * 60000);
 $('link').textContent = SITE + 'lead';
 $('all-copy').onclick = () => copy($('all-link').textContent, $('all-copy'), 'Link copied');
 $('copy').onclick = () => copy($('link').textContent, $('copy'), 'Link copied');

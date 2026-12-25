@@ -4,8 +4,7 @@ One small container on port 8091, for https://carol.rfgce.org:
 - `/live/` the live status: phones following the carolers get the current house from here;
 - everything else: the pages, as plain files. `PAGES=off` in `.env` turns them off (404) and leaves only `/live/`.
 
-There is no Docker where this is written: changes are tested with plain Node 22 and first built on
-docker-01, where it has run since 2026-12-25. Check every new image as described below.
+There is no Docker where this is written: GitHub builds and tests every image (see Automatic updates).
 
 ## Run
 
@@ -39,12 +38,46 @@ Port 8091 should be reachable only from Caddy. The clock of docker-01 must be ri
     curl -sN --max-time 40 https://carol.rfgce.org/live/stream/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
                                                                    # {"message":null} at once, a ping every 15 seconds
 
-## Update and roll back
+## Automatic updates
 
-Update: put the new commit in `.env`, then `docker compose up -d --build`. Older images stay.
-Roll back: put the previous commit in `.env`, then `docker compose up -d` (no build, the image is there).
-Stop: `docker compose down`. Phones that have the caroling page open go to the encrypted backup within
-seconds.
+Push to `main` -> GitHub runs all tests and builds and starts this image with real Docker
+(`.github/workflows/release.yml`) -> only if everything passes, the branch `release` moves to that commit ->
+`update.sh` on docker-01, run by cron every minute, takes it -> open pages reload by themselves.
+
+**Whoever can push to `main` can run code in this container and in its image build.** That is all they can
+reach: nothing from the repo runs on the host, and `update.sh`, `Dockerfile`, `docker-compose.yml` and `.env`
+(except COMMIT) are never updated from the repo. Changes to those are copied by hand, after reading them.
+
+Install, as root (needs `git`; `wget`, `flock` and `timeout` are part of Alpine):
+
+    cp update.sh /root/carol-route/update.sh && chmod 700 /root/carol-route/update.sh
+    /root/carol-route/update.sh; cat /root/carol-route/update/log     # nothing or one line
+    echo '* * * * * /root/carol-route/update.sh' >> /etc/crontabs/root   # and crond must be running
+
+- It takes only a full commit of this repo's `release` that comes after the running one. The new image is first
+  tested in a container of its own (`127.0.0.1:18091`, throwaway state), then swapped in and tested again. If
+  that fails, the old one comes back and that commit is never tried again. A failed build is tried 3 times,
+  5 minutes apart. The next push is a new chance.
+- **Never during a run.** It asks `/live/run`, which answers only inside the container: "yes" from the leader's
+  first update until he finishes or ends the run, at most 90 minutes after his last update. Without a clear "no"
+  it waits.
+- Pause: `touch /root/carol-route/update/pause`, delete the file to go on. Off for good: remove the cron line.
+- Log: `update/log` (short), `update/build.log` (the last build). `update/failed` lists refused commits.
+- By hand: `update.sh now` (does not ask about a run, tries failed ones again), `update.sh try <branch>` (a test
+  branch of the repo), `update.sh rollback <full commit>` (an image still here, and it stays there until the
+  next push).
+- It keeps the last 3 images and deletes only `carol-route:<commit>` by exact name. Docker's own build cache is
+  not touched.
+- David's host page says whether the church runs the newest version.
+
+Stop: `docker compose down` (updates then leave it alone). Phones that have the caroling page open go to the
+encrypted backup within seconds.
+
+### Open pages
+
+`build.mjs` gives every page a version made from the site's files. Pages look at `/version.json` every 30
+seconds and reload once per version, up to 25 seconds apart, after checking that the new page loads. They wait
+while someone types, has something unsaved or open, or leads a run (`js/reload.js`).
 
 ## How it is locked down
 

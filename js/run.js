@@ -79,6 +79,8 @@ export function mountRun(root, opts = {}) {
   const sentAt = new Set();
   let lastSentAt = 0;
   let lastPub = 0;
+  let newestPub = 0;
+  let unsent = false; // the newest status has not reached the carolers yet
   let foreign = false;
   let watchId = null;
   let gps = typeof navigator !== 'undefined' && 'geolocation' in navigator ? 'unknown' : 'off'; // unknown | ok | off
@@ -223,13 +225,16 @@ export function mountRun(root, opts = {}) {
   async function publish() {
     if (viewOnly || !prog.leader || !prog.track) return;
     lastPub = Date.now();
+    unsent = true;
     setChan('connecting', 'Sending update...');
     try {
       const st = publicStatus();
       sentAt.add(st.updatedAt);
+      newestPub = st.updatedAt;
       const res = await publishStatus(trip.channelId, st, { getPass: leaderPass() });
       if (!res.ok) { setChan('offline', 'Update not sent yet. Retrying.'); return; }
       lastSentAt = Date.now();
+      if (st.updatedAt === newestPub) unsent = false;
       setChan('live', `Families updated ${fmtTime(lastSentAt)}`);
     } catch (e) {
       setChan('offline', 'Could not send: ' + e.message);
@@ -667,6 +672,7 @@ export function mountRun(root, opts = {}) {
     },
     restore(old) { prog = old; saveProgress(trip.channelId, prog); publish(); syncSensors(); render(); },
     progress: () => prog,
+    unsent: () => unsent,
     /** View only: show this progress, and the "Next" question if the leader is looking at it. */
     peek(track, step) {
       prog = { leader: !!track, track };

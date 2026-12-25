@@ -2,6 +2,7 @@
 // Four things only: address (autofill), home-from time, please-come-before time, optional name.
 // Sends JSON to the n8n webhook, which validates it and stores a row in the carol_signups data table.
 import { suggestHouses, findHouse } from './geo.js';
+import { holdReload } from './reload.js';
 
 const ENDPOINT = 'https://n8n.bratkov.digital/webhook/carol-signup';
 const BIAS = { lat: 45.52, lng: -122.68 }; // Portland area
@@ -74,6 +75,11 @@ const sure = $('su-sure');
 let lang = pickLang();
 let picked = null; // {label, lat, lng} from the suggestion list
 let busy = false;
+// A new version of the site never reloads this page once someone began: touched, focused or filled
+// anything in the form. That also covers the morning question, sending, and "Thank you" afterwards.
+let begun = false;
+for (const t of ['pointerdown', 'touchstart', 'click', 'focusin', 'keydown', 'input', 'change', 'submit']) form.addEventListener(t, () => { begun = true; }, { capture: true, passive: true });
+holdReload(() => begun || busy || form.hidden || !thanks.hidden || [addr, from, to, nameIn].some((x) => x.value !== x.defaultValue));
 
 function pickLang() {
   const q = new URLSearchParams(location.search).get('lang');
