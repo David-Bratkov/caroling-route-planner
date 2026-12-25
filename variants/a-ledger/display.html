@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Carolers on the way</title>
+  <meta name="robots" content="noindex">
+  <meta name="description" content="Live status of the carolers for your household.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f7f8f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c1410" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../../icons/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="../../js/display.js"></script>
+</head>
+<body class="display-page">
+  <main class="display" id="display" data-tone="waiting">
+    <header class="display-brand">
+      <span class="display-app">Carol Route</span>
+      <span class="display-route" id="d-route"></span>
+    </header>
+    <article class="status-card">
+      <img class="status-art" src="../../assets/carol-hero.webp" alt="" width="1024" height="576">
+      <div class="status-body">
+        <section class="display-main" aria-live="polite" aria-atomic="true">
+          <h1 class="display-headline" id="d-headline">Waiting for the carolers</h1>
+          <p class="display-detail" id="d-detail">This page updates by itself. Keep it open.</p>
+        </section>
+        <section class="display-public" id="d-public" hidden aria-live="polite">
+          <div class="dp-item">
+            <div class="dp-label" id="d-cur-label">Now</div>
+            <div class="dp-value" id="d-current">None</div>
+          </div>
+          <div class="dp-item">
+            <div class="dp-label">Next</div>
+            <div class="dp-value" id="d-next">None</div>
+          </div>
+        </section>
+      </div>
+      <footer class="display-foot">
+        <span class="chan" id="d-chan"><span class="dot" aria-hidden="true"></span><span class="chan-text">Connecting…</span></span>
+        <span id="d-updated"></span>
+      </footer>
+    </article>
+    <p class="made-by"><img src="mark.svg" alt="" width="18" height="18"> Made by Bratkov Digital</p>
+  </main>
+</body>
+</html>
