@@ -1,5 +1,5 @@
 // Sign-up form for families who want the carolers to visit (signup.html).
-// Address (autofill), home-from time, please-come-before time, and if they like a name and phone number.
+// Address (autofill), home-from time, please-come-before time, phone, and a name if they like.
 // Sends JSON to the n8n webhook, which validates it and stores a row in the carol_signups data table.
 import { suggestHouses, findHouse } from './geo.js';
 import { phoneField, readPhone } from './phone.js';
@@ -33,7 +33,8 @@ const T = {
     askMorning: 'You chose {time}. Is that right?',
     yes: 'Yes, send',
     change: 'Change',
-    errPhone: 'Please check the phone number. It should have 10 digits, or you can leave it empty.',
+    errPhone: 'Please check the phone number. It should have 10 digits.',
+    errNoPhone: 'Please add your phone number.',
     errSend: 'Could not send. Check your internet and try again.',
     lang: 'Русский',
     docTitle: 'Carolers at your home',
@@ -62,7 +63,8 @@ const T = {
     askMorning: 'Вы выбрали {time}. Всё верно?',
     yes: 'Да, отправить',
     change: 'Изменить',
-    errPhone: 'Пожалуйста, проверьте номер телефона: нужно 10 цифр. Или оставьте поле пустым.',
+    errPhone: 'Пожалуйста, проверьте номер телефона: нужно 10 цифр.',
+    errNoPhone: 'Укажите номер телефона.',
     errSend: 'Не удалось отправить. Проверьте интернет и попробуйте ещё раз.',
     lang: 'English',
     docTitle: 'Колядки у вашего дома',
@@ -79,10 +81,15 @@ const to = $('su-to');
 const nameIn = $('su-name');
 const phone = $('su-phone');
 const hp = $('su-website');
-const err = $('su-error');
 const send = $('su-send');
 const thanks = $('su-thanks');
 const sure = $('su-sure');
+const SPOTS = {
+  address: { p: $('su-address-error'), fields: [addr] },
+  times: { p: $('su-times-error'), fields: [from, to] },
+  phone: { p: $('su-phone-error'), fields: [phone] },
+  send: { p: $('su-error'), fields: [] },
+};
 
 let lang = pickLang();
 let picked = null; // {label, lat, lng} from the suggestion list
@@ -105,7 +112,7 @@ function pickLang() {
 // the box opens it.
 for (const box of [from, to]) {
   box.addEventListener('click', () => { try { box.showPicker(); } catch { /* the phone opens it itself */ } });
-  box.addEventListener('input', () => { showError(''); askSure(false); });
+  box.addEventListener('input', () => { clearError('times'); askSure(false); });
 }
 // Apple's picker shows 24-hour time when the phone's region does, so there we use our own 12-hour wheels.
 // Until they are loaded, or if they cannot be, the phone's own picker works.
@@ -152,7 +159,7 @@ function applyLang() {
   if (busy) send.textContent = t.sending;
   $('su-when').hidden = !t.when;
   if (!sure.hidden) askSure(true);
-  showError(err.dataset.key);
+  for (const s of Object.values(SPOTS)) s.p.textContent = s.p.dataset.key ? t[s.p.dataset.key] : '';
 }
 $('lang').addEventListener('click', () => {
   lang = lang === 'en' ? 'ru' : 'en';
@@ -160,9 +167,19 @@ $('lang').addEventListener('click', () => {
   applyLang();
 });
 
-function showError(key) {
-  err.dataset.key = key || '';
-  err.textContent = key ? T[lang][key] : '';
+// One message per field, right under it; "could not send" stands above the button.
+function setError(spot, key) {
+  const { p, fields } = SPOTS[spot];
+  p.dataset.key = key;
+  p.textContent = key ? T[lang][key] : '';
+  for (const x of fields) if (key) x.setAttribute('aria-invalid', 'true'); else x.removeAttribute('aria-invalid');
+}
+const showError = (key) => setError({ errAddress: 'address', errTime: 'times', errNoTime: 'times', errPhone: 'phone', errNoPhone: 'phone' }[key] || 'send', key);
+const clearError = (...spots) => spots.forEach((s) => setError(s, ''));
+const clearErrors = () => clearError(...Object.keys(SPOTS));
+function goTo(field) {
+  (field.closest('.su-field') || field).scrollIntoView({ block: 'center' });
+  field.focus({ preventScroll: true });
 }
 
 // ---------------------------------------------------------------- address autofill
@@ -189,9 +206,10 @@ function choose(i) {
   addr.value = r.label;
   picked = r.lat == null ? null : { label: r.label, lat: r.lat, lng: r.lng }; // null: looked up on send
   closeList();
-  showError('');
+  clearError('address');
 }
 addr.addEventListener('input', () => {
+  clearError('address');
   picked = null;
   clearTimeout(acTimer);
   const q = addr.value.trim();
@@ -217,9 +235,9 @@ addr.addEventListener('blur', () => setTimeout(closeList, 150));
 
 // ---------------------------------------------------------------- phone
 phoneField(phone);
-phone.addEventListener('input', () => { if (err.dataset.key === 'errPhone') showError(''); });
-// "Next" on the keyboard goes on to the phone number instead of sending without it.
-nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); phone.focus(); } });
+phone.addEventListener('input', () => clearError('phone'));
+// "Next" on the keyboard goes on to the name instead of sending.
+phone.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); nameIn.focus(); } });
 
 // ---------------------------------------------------------------- send
 async function locate(text) {
@@ -233,12 +251,10 @@ form.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (busy) return;
   const address = addr.value.replace(/\s+/g, ' ').trim();
-  if (address.length < 5) { showError('errAddress'); addr.focus(); return; }
-  const wrong = timeProblem();
-  if (wrong) { showError(wrong[0]); wrong[1].focus(); return; }
   const tel = readPhone(phone.value);
-  if (!tel.ok) { showError('errPhone'); phone.focus(); return; }
-  showError('');
+  const wrong = [address.length < 5 && ['errAddress', addr], timeProblem(), !(tel.ok && tel.text) && [tel.ok ? 'errNoPhone' : 'errPhone', phone]].filter(Boolean);
+  clearErrors();
+  if (wrong.length) { askSure(false); wrong.forEach(([key]) => showError(key)); goTo(wrong[0][1]); return; }
   if (sure.hidden && (isMorning(from) || isMorning(to))) { askSure(true); $('su-yes').focus(); return; }
   askSure(false);
   busy = true;
@@ -281,7 +297,7 @@ form.addEventListener('submit', async (e) => {
 $('su-again').addEventListener('click', () => {
   form.reset();
   picked = null;
-  showError('');
+  clearErrors();
   askSure(false);
   thanks.hidden = true;
   form.hidden = false;
