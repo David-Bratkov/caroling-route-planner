@@ -79,3 +79,6 @@ export function openDialog(d) {
 export const carolLink = (code) => (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname)
   ? new URL('display.html?c=' + encodeURIComponent(code), location.href).href
   : `${SITE}${WORD}#${code}`);
+
+/** From the planner to the caroling page, for a phone that is not the leader's. */
+export const toCaroling = () => location.replace(new URL(location.origin === new URL(SITE).origin ? WORD : 'display.html', new URL('./', location.href)));

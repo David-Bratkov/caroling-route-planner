@@ -226,7 +226,7 @@ test('the host sees which screen the leader is on, only from the approved phone'
 test('the viewer page cannot reach the live channel, n8n or this server', async () => {
   const r = await fetch(base + '/viewer');
   const html = await r.text();
-  assert.ok(html.indexOf('js/view-boot.js') > 0 && html.indexOf('js/view-boot.js') < html.indexOf('js/app.js'));
+  assert.ok(html.indexOf('js/view-boot.js') > 0 && html.indexOf('js/view-boot.js') < html.indexOf('js/home.js'));
   const connect = /connect-src ([^;]*)/.exec(r.headers.get('content-security-policy'))[1];
   assert.ok(!/self|\*|mqtt|hivemq|n8n|wss/.test(connect), connect);
 });

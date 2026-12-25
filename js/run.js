@@ -17,6 +17,7 @@ import { readAccess, passFor } from './access.js';
 import { buildStatus, publishStatus, subscribe } from './live.js';
 import * as store from './store.js';
 import { el, fmtTime, fmtMin, toast, copyText, metersBetween, carolLink } from './ui.js';
+import { PRIVATE } from './config.js';
 
 const ARRIVE_M = 80;
 const FIRST_LEG_SEC = 600; // drive to a first house when neither the start nor location is known
@@ -216,6 +217,8 @@ export function mountRun(root, opts = {}) {
   }
 
   const leaderPass = () => { const a = readAccess(); return a && a.state === 'approved' ? passFor(a.secret) : null; };
+
+  const mayLead = () => PRIVATE || !!leaderPass(); // on the public address only the approved leader's phone
 
   async function publish() {
     if (viewOnly || !prog.leader || !prog.track) return;
@@ -526,7 +529,7 @@ export function mountRun(root, opts = {}) {
     ui.main.hidden = !leading;
     if (leading) {
       addLinks(t.history.length ? link('Undo', () => act('undo'), 'run-undo') : null, t.phase === 'traveling' ? link('Skip this house', () => openConfirm('skipped'), 'run-skip') : null, foreign ? link('Let the other phone lead', stepDown) : null);
-    } else addLinks(link('Lead from this phone', takeOver, 'run-lead'));
+    } else addLinks(mayLead() ? link('Lead from this phone', takeOver, 'run-lead') : null);
   }
 
   /** "Next: <name>" with the drive time. Name only: the address shows after "Go to". */
@@ -577,7 +580,7 @@ export function mountRun(root, opts = {}) {
     const left = Object.keys(s.away || {}).length;
     ui.top.textContent = `${trip.name}, ${left} to go`;
     ui.main.hidden = true;
-    ui.links.append(link('Lead from this phone', takeOver, 'run-lead'));
+    if (mayLead()) ui.links.append(link('Lead from this phone', takeOver, 'run-lead'));
     if (s.state === 'finished') {
       ui.label.textContent = 'All done';
       ui.name.textContent = 'Route complete';

@@ -1,11 +1,14 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
-  <title>Carolers at your home</title>
-  <meta name="description" content="Tell the carolers where you live and when to come.">
+  <title>Колядки у вашего дома</title>
+  <meta name="description" content="Напишите, где вы живёте и когда к вам прийти.">
+  <meta property="og:title" content="Колядки у вашего дома">
+  <meta property="og:description" content="Напишите, где вы живёте и когда к вам прийти.">
+  <meta property="og:locale" content="ru_RU">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#12352b">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -25,36 +28,37 @@
       <img class="brand-mark" src="icons/icon.svg" alt="" width="32" height="32">
       <span class="brand-name">Carol Route</span>
     </span>
-    <button type="button" class="lang-link" id="lang" lang="ru">Русский</button>
+    <button type="button" class="lang-link" id="lang" lang="en">English</button>
   </header>
 
   <main id="main" class="su">
     <form id="su-form" novalidate>
-      <h1 class="su-title" data-t="title">Carolers at your home</h1>
+      <h1 class="su-title" data-t="title">Колядки у вашего дома</h1>
 
       <div class="field su-field ac">
-        <label for="su-address" data-t="address">Your address</label>
+        <label for="su-address" data-t="address">Ваш адрес</label>
         <input id="su-address" name="address" type="text" class="su-input" required maxlength="200"
-          autocomplete="off" autocapitalize="words" enterkeyhint="next" data-ph="addressPh" placeholder="Start typing your street"
+          autocomplete="off" autocapitalize="words" enterkeyhint="next" data-ph="addressPh" placeholder="Начните вводить улицу"
           role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="su-address-list">
         <ul class="ac-list" id="su-address-list" role="listbox" hidden></ul>
       </div>
 
-      <div class="su-times">
+      <p class="su-when" id="su-when" data-t="when">Когда к вам прийти?</p>
+      <div class="su-times" role="group" aria-labelledby="su-when">
         <div class="field su-field">
-          <label for="su-from" data-t="from">Home from</label>
+          <label for="su-from" data-t="from">С какого времени</label>
           <input id="su-from" name="ready_from" type="time" class="su-input" value="18:00" required>
         </div>
         <div class="field su-field">
-          <label for="su-to" data-t="to">Please come before</label>
+          <label for="su-to" data-t="to">До какого времени</label>
           <input id="su-to" name="no_after" type="time" class="su-input" value="21:00" required>
         </div>
       </div>
 
       <div class="field su-field">
-        <label for="su-name"><span data-t="name">Name</span> <span class="opt" data-t="optional">(optional)</span></label>
+        <label for="su-name"><span data-t="name">Фамилия</span> <span class="opt" data-t="optional">(необязательно)</span></label>
         <input id="su-name" name="household" type="text" class="su-input" maxlength="80" autocomplete="family-name"
-          autocapitalize="words" enterkeyhint="send" data-ph="namePh" placeholder="The Petrov family">
+          autocapitalize="words" enterkeyhint="send" data-ph="namePh" placeholder="Семья Братковых">
       </div>
 
       <div class="su-hp" aria-hidden="true">
@@ -63,13 +67,18 @@
       </div>
 
       <p class="form-error" id="su-error" role="alert"></p>
-      <button type="submit" class="btn btn-primary btn-huge su-send" id="su-send" data-t="send">Send</button>
+      <div class="su-sure" id="su-sure" role="group" aria-labelledby="su-sure-text" hidden>
+        <p id="su-sure-text"></p>
+        <button type="submit" class="btn btn-primary" id="su-yes" data-t="yes">Да, отправить</button>
+        <button type="button" class="btn" id="su-change" data-t="change">Изменить</button>
+      </div>
+      <button type="submit" class="btn btn-primary btn-huge su-send" id="su-send" data-t="send">Отправить</button>
     </form>
 
     <section id="su-thanks" class="su-thanks" hidden tabindex="-1" aria-live="polite">
       <div class="su-star" aria-hidden="true">&#10022;</div>
-      <h1 class="su-title" data-t="thanks">Thank you! We'll see you soon.</h1>
-      <button type="button" class="linklike su-again" id="su-again" data-t="again">Send another</button>
+      <h1 class="su-title" data-t="thanks">Спасибо! До скорой встречи.</h1>
+      <button type="button" class="linklike su-again" id="su-again" data-t="again">Заполнить ещё раз</button>
     </section>
   </main>
 </body>

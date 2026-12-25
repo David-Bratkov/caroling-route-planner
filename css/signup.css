@@ -9,6 +9,11 @@ input[type="time"].su-input { appearance: none; -webkit-appearance: none; displa
 input[type="time"].su-input::-webkit-date-and-time-value { text-align: left; }
 input[type="time"].su-input::-webkit-calendar-picker-indicator { margin-left: 4px; opacity: 0.8; }
 .su-times { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.su-when { margin: 0 0 8px; font-size: 1.1rem; font-weight: 600; }
+.su-when:not([hidden]) + .su-times label { font-size: 1rem; font-weight: 500; }
+.su-sure { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+.su-sure p { grid-column: 1 / -1; margin: 0; font-size: 1.15rem; font-weight: 600; }
+.su-sure .btn { min-height: 58px; }
 .su-send { margin-top: 8px; min-height: 64px; font-size: 1.35rem; }
 .su .form-error { font-size: 1.05rem; margin: 0 0 10px; }
 .su .ac-list [role="option"] { font-size: 1.05rem; padding: 12px 14px; }

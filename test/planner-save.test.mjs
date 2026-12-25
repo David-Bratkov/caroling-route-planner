@@ -34,7 +34,7 @@ function phone(state = EMPTY(), storage = new Map()) {
     set(ns) { p.state = listOf(ns); p.sync.changed(); return p.sync.sync(); },
   };
   p.sync = createSync({
-    transport: leaderTransport(secret, (why) => { p.ended = why; }, async (body) => { if (p.net === 'down') throw new TypeError('no network'); return send(body); }),
+    transport: leaderTransport(secret, (why) => { p.ended = why; }, async (body) => { if (p.net === 'down') throw new TypeError('no network'); return p.odd ? p.odd(body) : send(body); }),
     storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) },
     getState: () => p.state, running: () => p.isRunning, busy: () => p.isBusy,
     adopt: (s) => { p.adopted++; p.state = { ...EMPTY(), ...structuredClone(s) }; p.sync.changed(); },
@@ -263,7 +263,28 @@ test('phone: access removed stops the phone, and a server that only forgot does 
   assert.equal(a.ended, '', 'no clear no: keep going');
   n8n.table.set('access', { ...row, hash: '' });
   await a.set([1, 2]);
-  assert.equal(a.ended, 'closed');
+  assert.equal(a.ended, '', '"someone else leads" is not "removed"');
+  const mine = 'r:' + row.hash;
+  n8n.table.set(mine, { ...row, rid: mine, state: 'removed' });
+  await a.sync.sync();
+  assert.equal(a.ended, 'removed');
   assert.equal(a.sync.clean(), false, 'house 2 is only here');
   assert.equal(a.ids(), 's1,s2');
+});
+
+test('phone: odd answers never end the access, lose the list or count as saved', async () => {
+  const a = phone();
+  await a.set([1]);
+  for (const odd of [null, '', 'removed', [], {}, { state: 'removed' }, { ok: 'yes', state: 'removed' }, { ok: false, state: 'removed' }, { ok: true }, { ok: true, state: 'none' }, { ok: true, state: 'closed' },
+    { ok: true, state: 'over' }, { ok: true, state: 'waiting' }, { ok: true, state: 'approved' }, { ok: true, state: 'approved', accepted: true, latest: {} }, { ok: true, state: 'approved', now: 1, latest: { id: 9, state: { routes: [] } } }]) {
+    a.odd = () => odd;
+    await a.set([1, 2]);
+    await a.sync.sync();
+    assert.equal(a.ended, '', JSON.stringify(odd));
+    assert.equal(a.ids(), 's1,s2');
+    assert.equal(a.sync.clean(), false, JSON.stringify(odd));
+  }
+  a.odd = null;
+  await a.sync.sync();
+  assert.equal(a.sync.clean(), true);
 });

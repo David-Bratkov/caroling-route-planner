@@ -22,11 +22,13 @@ if (!channel) {
     channel = old.code;
     history.replaceState(null, '', '#' + channel); // so reload, bookmarks and sharing keep working
   }
-  if (channel) { try { localStorage.setItem(LINK, JSON.stringify({ code: channel, at: Date.now() })); } catch { /* not kept */ } }
 }
+if (CODE.test('#' + channel)) { try { localStorage.setItem(LINK, JSON.stringify({ code: channel, at: Date.now() })); } catch { /* not kept */ } }
 addEventListener('hashchange', () => location.reload()); // another link opened in the same tab
 const token = params.get('h');
 
+const STANDBY = 'The next house is not selected yet.';
+const BY_ITSELF = 'This page updates by itself. Keep it open.';
 let last = null;
 let seen = false; // this page has shown a status
 let reached = false; // the live status answered at least once
@@ -74,10 +76,10 @@ function render() {
   $('d-now').hidden = !cur;
   $('d-empty').hidden = true;
   if (!s && offline) showEmpty("Can't get live updates here", 'Turn off WiFi and try again.');
-  else if (!s && reached && !seen) showEmpty('Caroling has not started yet', 'This page updates by itself. Keep it open. If the carolers are already out, open the full link you were sent again.');
-  else if (!s) showEmpty('Waiting for the carolers', 'This page updates by itself. Keep it open.');
+  else if (!s && reached && !seen) showEmpty(STANDBY, BY_ITSELF + ' If nothing changes, open the caroling link from your group again.');
+  else if (!s) showEmpty('Waiting for the carolers', BY_ITSELF);
   else if (s.state === 'finished') showEmpty('Caroling is done for tonight', 'Thank you, and merry Christmas!');
-  else if (s.state === 'not-started') showEmpty('Carolers have not started yet', 'This page updates by itself. Keep it open.');
+  else if (s.state === 'not-started') showEmpty(STANDBY, BY_ITSELF);
   if (cur) {
     $('d-now-label').textContent = s.state === 'traveling' ? 'Now: on the way to' : 'Now: singing at';
     $('d-now-name').textContent = cur.label || 'Next house';
@@ -112,9 +114,9 @@ function setChan(state) {
   if (state !== 'offline' && offline) { offline = false; render(); }
   if ((state === 'live' || state === 'polling') && !reached) setTimeout(() => { reached = true; render(); }, 1200); // the status itself comes a moment later
   if (state === 'offline' && !offline) offlineTimer = setTimeout(() => { offlineTimer = null; offline = true; render(); setChan('offline'); }, OFFLINE_WAIT);
-  const text = { live: 'Live', polling: 'Live (slow mode)', connecting: 'Connecting...', none: 'Not connected', offline: !offline || !last ? 'Offline, retrying' : "Can't get live updates here. Turn off WiFi and try again." }[state] || state;
+  const text = { live: 'Live', polling: 'Live (slow mode)', connecting: 'Connecting...', offline: !offline || !last ? 'Offline, retrying' : "Can't get live updates here. Turn off WiFi and try again." }[state] || state;
   const el = $('d-chan');
-  el.dataset.state = { polling: 'live', none: 'offline' }[state] || state;
+  el.dataset.state = state === 'polling' ? 'live' : state;
   el.querySelector('.chan-text').textContent = text;
 }
 
@@ -140,18 +142,21 @@ async function wake() {
   } catch { lock = null; }
 }
 
-if (!channel) {
-  showEmpty('Please open the full link you were sent', 'This one is not complete.');
-  setChan('none');
-} else {
+/** No link, or a cut-off one: only this message. */
+function standby() {
+  $('d-route').textContent = 'Carolers live';
+  showEmpty(STANDBY, 'To follow along, open the caroling link from your group.');
+  $('d-chan').hidden = true;
+  document.body.classList.add('standby'); // nothing to tap
+}
+
+if (!channel) standby();
+else {
   try {
     subscribe(channel, (s) => { last = s; seen = true; render(); }, { onState: setChan });
     render();
     setInterval(() => { if (!document.hidden) render(); }, 15000); // keep ETA minutes and "updated" fresh
     wake();
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); render(); } });
-  } catch {
-    showEmpty('This link does not look right', 'Ask the organizer to send the link again.');
-    setChan('none');
-  }
+  } catch { standby(); }
 }

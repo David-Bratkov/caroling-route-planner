@@ -62,7 +62,7 @@ function handCard(houses, where, body) {
 }
 function draw(d) {
   const L = d.leader;
-  $('say').textContent = L && d.locked ? 'Locked. Nobody else can ask.' : d.locked ? 'Locked. Nobody has access.' : L ? 'Waiting for the new phone. The old one works until you approve.' : d.requests.length ? 'Someone is asking to join.' : 'Nobody has asked yet. This page updates by itself.';
+  $('say').textContent = d.locked ? (L ? 'Locked: only ' + L.name : 'Locked: nobody has access') : 'Open: someone can ask' + (L ? '. ' + L.name + ' stays in until you approve a new phone.' : '');
   const same = (a, b) => JSON.stringify(a.map((h) => h.label).sort()) === JSON.stringify(b.map((h) => h.label).sort());
   const cards = [], has = d.list ? d.list.houses : [];
   if (handed) cards.push(el('p', 'card', handed));

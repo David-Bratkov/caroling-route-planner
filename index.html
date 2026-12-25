@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="deciding">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
-  <title>Leader: plan the route (Carol Route)</title>
-  <meta name="description" content="Plan the best caroling route, then share one live page with carolers and families.">
+  <title>Carol Route</title>
+  <meta name="description" content="Where the carolers are now.">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#12352b">
   <link rel="manifest" href="manifest.webmanifest">
@@ -18,7 +18,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vollkorn:wght@600;700&display=swap">
   <link rel="stylesheet" href="css/style.css">
-  <script type="module" src="js/app.js"></script>
+  <script>addEventListener("error",function(e){if(e.target.tagName==="SCRIPT"&&document.documentElement.className==="deciding")setTimeout(function(){location.reload()},3000)},true)</script>
+  <script type="module" src="js/home.js"></script>
   <script>try{document.documentElement.dataset.theme=localStorage.getItem("carol-theme")==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
   <script type="module" src="js/theme.js"></script>
 </head>
@@ -38,14 +39,13 @@
       <h1 id="admin-title" class="sr-only">Plan the caroling route</h1>
       <p class="page-role" id="page-role"></p>
       <section class="gate" id="gate" hidden>
-        <h1 id="gate-title"></h1>
-        <p id="gate-text"></p>
-        <a class="btn btn-primary btn-huge" id="gate-btn"></a>
+        <h1>You are the host</h1>
+        <p>The leader adds and arranges the houses. You let him in.</p>
+        <a class="btn btn-primary btn-huge" id="gate-btn" href="approve">Approve the leader</a>
       </section>
       <section class="card only-here" id="only-here" hidden>
         <p id="only-text"></p>
-        <a class="btn btn-primary" id="only-ask" href="lead.html">Ask to join as the leader</a>
-        <a class="btn" id="only-host">David: hand them to the leader</a>
+        <a class="btn btn-primary" id="only-host">Hand them to the leader</a>
       </section>
       <section class="card only-here" id="bring" hidden>
         <p id="bring-text"></p>

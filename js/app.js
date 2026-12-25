@@ -12,12 +12,12 @@ import './intake.js';
 import { SAMPLE_ROUTE } from './sample.js';
 import { mountRun, runActive, loadProgress } from './run.js';
 import { createSync, packState, versionDate } from './sync.js';
-import { ENDED, HOST, call, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
+import { call, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
 import { createRouteMap } from './map.js';
 import { movableSlots, moveBy, moveTo } from './order.js';
 import { PRIVATE } from './config.js';
 import { qrCode } from './qr.js';
-import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, carolLink } from './ui.js';
+import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, carolLink, toCaroling } from './ui.js';
 
 const fmtMiles = (m) => (m == null || !Number.isFinite(m) ? 'n/a' : `${(m / 1609.344).toFixed(1)} mi`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1166,50 +1166,40 @@ function endRun() {
 // The leader's approved phone plans here and saves to the server. On any other phone this page only
 // points the way in, except that houses already on a phone are always shown and never thrown away.
 
-const PUBLIC = !PRIVATE;
 
 function renderWho() {
   const route = activeRoute();
   const n = route ? route.stops.length : 0;
   const leads = sync || VIEW;
   document.body.dataset.who = leads ? 'leader' : n ? 'here' : 'nobody';
-  const said = (readAccess() || {}).said;
-  setText('#page-role', leads ? 'Leader: plan the route' : n ? 'Houses on this phone' : PUBLIC ? 'Leader page' : 'Host');
-  const gate = $('#gate'), only = $('#only-here'), btn = $('#gate-btn');
+  setText('#page-role', leads ? 'Leader: plan the route' : n ? 'Houses on this phone' : 'Host');
+  const gate = $('#gate'), only = $('#only-here');
   if (!gate || !only) return;
   gate.hidden = !!leads || n > 0;
   only.hidden = !!leads || !n;
-  setText('#gate-title', PUBLIC ? 'Are you leading the caroling?' : 'You are the host');
-  setText('#gate-text', PUBLIC ? ENDED[said] || 'Ask to join and David lets you in. Then you add and arrange the houses here. Coming along to sing? Use the caroling link you were sent.' : 'The leader adds and arranges the houses. You let him in.');
-  btn.textContent = PUBLIC ? 'Ask to join' : 'Approve the leader';
-  btn.href = PUBLIC ? 'lead.html' : 'approve';
   if (only.hidden) return;
-  setText('#only-text', `${ENDED[said] ? ENDED[said] + ' ' : ''}${n === 1 ? 'This house is' : `These ${n} houses are`} only on this phone. The leader does not see ${n === 1 ? 'it' : 'them'} yet.`);
-  $('#only-ask').hidden = !PUBLIC;
-  const link = $('#only-host');
-  link.textContent = PUBLIC ? 'David: hand them to the leader' : 'Hand them to the leader';
-  link.classList.toggle('btn-primary', !PUBLIC);
-  const base = PUBLIC ? HOST : new URL('./', location.href).href;
+  setText('#only-text', `${n === 1 ? 'This house is' : `These ${n} houses are`} only on this phone. The leader does not see ${n === 1 ? 'it' : 'them'} yet.`);
+  const link = $('#only-host'), base = new URL('./', location.href).href;
   packLink(packState(state)).then((x) => { link.href = `${base}approve#houses=${x}`; }).catch(() => { link.href = `${base}approve`; });
 }
 
 /** The server said this phone is no longer the leader's. Houses it does not have yet stay here. */
-function accessEnded(why) {
+/** David removed the phone with this secret. */
+function accessEnded(why, secret) {
   if (!sync) return;
+  const now = readAccess();
+  if (now && now.secret !== secret) { location.reload(); return; } // let in again meanwhile, in another tab
   const saved = sync.clean();
   sync.stop();
   sync = null;
   if (activity) { activity.stop(); activity = null; }
-  const a = readAccess();
-  if (a) saveAccess({ ...a, state: 'new', said: why });
+  if (now) saveAccess({ ...now, state: 'new', said: why });
   if (run) { run.destroy(); run = null; const root = $('#run'); if (root) root.innerHTML = ''; }
   const route = activeRoute();
   if (route) { try { localStorage.removeItem('carolroute.go.' + route.channelId); } catch { /* ignore */ } }
   if (saved) { state = store.emptyState(); theRoute(); try { localStorage.removeItem('carolroute.sync'); } catch { /* ignore */ } }
-  for (const id of ['#save-status', '#run-offer', '#open-versions', '#bring']) { const n = $(id); if (n) n.hidden = true; }
-  setText('#where-saved', 'Your route stays on this device.');
-  history.replaceState(null, '', '#admin');
-  showView();
+  persist();
+  toCaroling(); // asking again is at /lead, which also says why it ended
 }
 
 /** Houses that were on this phone before it became the leader's: offer them, never drop them silently. */
@@ -1336,7 +1326,7 @@ function tellSeen(ms = 1200) {
     const seen = whereNow();
     if (!sync || JSON.stringify(seen) === lastSeen) return;
     lastSeen = JSON.stringify(seen);
-    call({ a: 'seen', secret: readAccess().secret, seen }, { keepalive: true }).catch(() => { lastSeen = ''; });
+    call({ a: 'seen', secret: (readAccess() || {}).secret, seen }, { keepalive: true }).catch(() => { lastSeen = ''; });
   }, ms);
 }
 /** David switches the debugging log on his host page. If it cannot load or run, nothing else notices. */
@@ -1395,9 +1385,10 @@ function showFrom(v) {
 
 function startSync() {
   const a = readAccess();
-  if (VIEW || !PUBLIC || !a || a.state !== 'approved') return;
+  if (VIEW || PRIVATE || !a || a.state !== 'approved') return;
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   sync = createSync({
-    transport: leaderTransport(a.secret, accessEnded, call, whereNow, (d) => { if (typeof d.log === 'boolean') logSwitch(d.log, a.secret); }),
+    transport: leaderTransport(a.secret, (why) => accessEnded(why, a.secret), call, whereNow, (d) => { if (typeof d.log === 'boolean') logSwitch(d.log, a.secret); }),
     getState: () => state,
     running: () => isRunning(activeRoute()),
     busy: midEdit,

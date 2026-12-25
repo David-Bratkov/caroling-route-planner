@@ -12,11 +12,12 @@ const T = {
     title: 'Carolers at your home',
     address: 'Your address',
     addressPh: 'Start typing your street',
+    when: '',
     from: 'Home from',
     to: 'Please come before',
     name: 'Name',
     optional: '(optional)',
-    namePh: 'The Petrov family',
+    namePh: 'The Bratkov family',
     send: 'Send',
     sending: 'Sending...',
     thanks: "Thank you! We'll see you soon.",
@@ -24,7 +25,9 @@ const T = {
     errAddress: 'Please write your address.',
     errTime: 'The second time should be later than the first.',
     errNoTime: 'Please choose both times.',
-    errMorning: '{time} is in the morning. Please choose a time after noon (PM).',
+    askMorning: 'You chose {time}. Is that right?',
+    yes: 'Yes, send',
+    change: 'Change',
     errSend: 'Could not send. Check your internet and try again.',
     lang: 'Русский',
     docTitle: 'Carolers at your home',
@@ -33,19 +36,22 @@ const T = {
     title: 'Колядки у вашего дома',
     address: 'Ваш адрес',
     addressPh: 'Начните вводить улицу',
-    from: 'Мы дома с',
-    to: 'Приходите до',
+    when: 'Когда к вам прийти?',
+    from: 'С какого времени',
+    to: 'До какого времени',
     name: 'Фамилия',
     optional: '(необязательно)',
-    namePh: 'Семья Петровых',
+    namePh: 'Семья Братковых',
     send: 'Отправить',
     sending: 'Отправляем...',
     thanks: 'Спасибо! До скорой встречи.',
-    again: 'Отправить ещё',
-    errAddress: 'Пожалуйста, напишите ваш адрес.',
+    again: 'Заполнить ещё раз',
+    errAddress: 'Пожалуйста, укажите ваш адрес.',
     errTime: 'Второе время должно быть позже первого.',
-    errNoTime: 'Пожалуйста, выберите оба времени.',
-    errMorning: '{time} это утро. Пожалуйста, выберите время после полудня (PM).',
+    errNoTime: 'Пожалуйста, укажите время в обоих полях.',
+    askMorning: 'Вы выбрали {time}. Всё верно?',
+    yes: 'Да, отправить',
+    change: 'Изменить',
     errSend: 'Не удалось отправить. Проверьте интернет и попробуйте ещё раз.',
     lang: 'English',
     docTitle: 'Колядки у вашего дома',
@@ -63,6 +69,7 @@ const hp = $('su-website');
 const err = $('su-error');
 const send = $('su-send');
 const thanks = $('su-thanks');
+const sure = $('su-sure');
 
 let lang = pickLang();
 let picked = null; // {label, lat, lng} from the suggestion list
@@ -72,7 +79,7 @@ function pickLang() {
   const q = new URLSearchParams(location.search).get('lang');
   if (q === 'ru' || q === 'en') return q;
   try { const s = localStorage.getItem(LANG_KEY); if (s === 'ru' || s === 'en') return s; } catch { /* ignore */ }
-  return /^ru\b/i.test(navigator.language || '') ? 'ru' : 'en';
+  return 'ru'; // for everyone, whatever the phone's language; signup.html itself is written in Russian too
 }
 
 // ---------------------------------------------------------------- times
@@ -80,21 +87,28 @@ function pickLang() {
 // the box opens it.
 for (const box of [from, to]) {
   box.addEventListener('click', () => { try { box.showPicker(); } catch { /* the phone opens it itself */ } });
-  box.addEventListener('input', () => showError(''));
+  box.addEventListener('input', () => { showError(''); askSure(false); });
 }
 const show = (hhmm) => {
-  if (lang === 'ru') return hhmm;
   const [h, mm] = hhmm.split(':').map(Number);
+  if (lang === 'ru') return `${h}:${String(mm).padStart(2, '0')}${h < 4 ? ' ночи' : h < 12 ? ' утра' : ''}`;
   return `${((h + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 };
-/** The first thing wrong with the times: [message, field, the time it is about], or null. */
+/** The first thing wrong with the times: [message, field], or null. */
 function timeProblem() {
-  for (const box of [from, to]) {
-    if (!box.value) return ['errNoTime', box];
-    if (box.value < '12:00') return ['errMorning', box, box.value]; // almost always AM picked instead of PM
-  }
+  for (const box of [from, to]) if (!box.value) return ['errNoTime', box];
   return to.value <= from.value ? ['errTime', to] : null;
 }
+// A morning time is fine, but it is often AM picked instead of PM: ask once, then send.
+const isMorning = (box) => box.value !== '' && box.value < '12:00';
+function askSure(on) {
+  sure.hidden = !on;
+  send.hidden = on;
+  if (!on) return;
+  const times = [from, to].filter(isMorning).map((b) => show(b.value));
+  $('su-sure-text').textContent = T[lang].askMorning.replace('{time}', times.length < 2 ? times[0] : lang === 'ru' ? `время с ${times[0]} до ${times[1]}` : `${times[0]} to ${times[1]}`);
+}
+$('su-change').addEventListener('click', () => { askSure(false); from.focus(); });
 
 // ---------------------------------------------------------------- language
 function applyLang() {
@@ -107,7 +121,9 @@ function applyLang() {
   b.textContent = t.lang;
   b.lang = lang === 'en' ? 'ru' : 'en';
   if (busy) send.textContent = t.sending;
-  showError(err.dataset.key, err.dataset.time);
+  $('su-when').hidden = !t.when;
+  if (!sure.hidden) askSure(true);
+  showError(err.dataset.key);
 }
 $('lang').addEventListener('click', () => {
   lang = lang === 'en' ? 'ru' : 'en';
@@ -115,10 +131,9 @@ $('lang').addEventListener('click', () => {
   applyLang();
 });
 
-function showError(key, time) {
+function showError(key) {
   err.dataset.key = key || '';
-  err.dataset.time = time || '';
-  err.textContent = key ? T[lang][key].replace('{time}', time ? show(time) : '') : '';
+  err.textContent = key ? T[lang][key] : '';
 }
 
 // ---------------------------------------------------------------- address autofill
@@ -185,8 +200,10 @@ form.addEventListener('submit', async (e) => {
   const address = addr.value.replace(/\s+/g, ' ').trim();
   if (address.length < 5) { showError('errAddress'); addr.focus(); return; }
   const wrong = timeProblem();
-  if (wrong) { showError(wrong[0], wrong[2]); wrong[1].focus(); return; }
+  if (wrong) { showError(wrong[0]); wrong[1].focus(); return; }
   showError('');
+  if (sure.hidden && (isMorning(from) || isMorning(to))) { askSure(true); $('su-yes').focus(); return; }
+  askSure(false);
   busy = true;
   send.disabled = true;
   send.textContent = T[lang].sending;
@@ -225,6 +242,7 @@ $('su-again').addEventListener('click', () => {
   form.reset();
   picked = null;
   showError('');
+  askSure(false);
   thanks.hidden = true;
   form.hidden = false;
   addr.focus();
