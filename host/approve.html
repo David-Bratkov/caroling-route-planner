@@ -9,6 +9,7 @@
   <button type="button" role="tab" id="tab-map" aria-controls="p-view" aria-selected="false">Map</button>
   <button type="button" role="tab" id="tab-his" aria-controls="p-view" aria-selected="false">His view</button>
   <button type="button" role="tab" id="tab-all" aria-controls="p-all" aria-selected="false">Carolers</button>
+  <button type="button" role="tab" id="tab-chat" aria-controls="p-chat" aria-selected="false">Chat</button>
 </nav>
 <p class="form-error" id="err" role="alert"></p>
 <section id="p-my" role="tabpanel" aria-labelledby="tab-my">
@@ -32,6 +33,13 @@
   <p id="rp-more" hidden><a class="btn" id="rp-text" target="_blank" rel="noopener">Open as text</a></p>
 </section>
 <section id="p-all" role="tabpanel" aria-labelledby="tab-all" hidden><p class="view-line">What everyone sees with the caroling link</p><div id="all-share" hidden><code class="share-url" id="all-link"></code><button type="button" class="btn btn-big" id="all-copy">Copy caroling link</button><button type="button" class="btn btn-big" id="all-send" hidden>Send link</button><div class="share-qr" id="all-qr"></div></div><p class="hint" id="all-none">There is no route yet.</p></section>
+<section id="p-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
+  <div class="chat-bar"><select id="chat-pick" aria-label="Past chats"></select><button type="button" class="btn" id="chat-new">New chat</button></div>
+  <div id="chat-log" aria-live="polite"></div>
+  <p class="hint" id="chat-state" role="status"></p>
+  <div id="chat-ask" hidden><p>Run this command?</p><code id="chat-cmd"></code><div class="chat-ask-btns"><button type="button" class="btn btn-primary" id="chat-yes">Approve</button><button type="button" class="btn" id="chat-no">Deny</button></div></div>
+  <form id="chat-form"><label class="sr-only" for="chat-text">Message</label><textarea id="chat-text" rows="2" placeholder="Tell DeepSeek what to build or fix"></textarea><div class="chat-send-row"><button type="submit" class="btn btn-primary" id="chat-send">Send</button><button type="button" class="btn" id="chat-stop" hidden>Stop</button></div></form>
+</section>
 <section id="p-more">
 <div id="old"></div>
 <h2>Link for the leader</h2><p class="hint">He opens it, types his name and taps Ask to join. Check that the code on his phone matches. Then he adds and arranges the houses.</p>
@@ -40,4 +48,4 @@
 <h2>Activity log</h2><p class="hint">For fixing problems: the leader's taps, screens, changes and errors, without typed text. Watch it under His view, Replay. It is deleted January 1.</p>
 <button type="button" class="btn btn-big" id="log-switch" role="switch" aria-checked="true" hidden>Log is on</button>
 </section>
-</main><script type="module" src="host/approve.js"></script></body></html>
+</main><script type="module" src="host/approve.js"></script><script type="module" src="host/chat.js"></script></body></html>

@@ -1,5 +1,5 @@
 /* David's host page (approve.html) */
-.host-tabs { grid-template-columns: repeat(4, 1fr); position: sticky; top: 0; z-index: 10; }
+.host-tabs { grid-template-columns: repeat(5, 1fr); position: sticky; top: 0; z-index: 10; }
 .host-tabs button { min-height: 44px; padding: 0 2px; border: 0; border-radius: 8px; background: none; color: var(--c-text-muted); font: inherit; font-weight: 600; font-size: 0.95rem; }
 .host-tabs button[aria-selected="true"] { background: var(--c-surface-2); color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-border); }
 .host iframe { display: block; width: 100%; border: 0; background: var(--c-bg); }
@@ -21,3 +21,28 @@
 #taps i { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 4px solid #ffd166; background: rgb(255 209 102 / 35%); animation: tap 1.2s ease-out forwards; }
 #rp-more { margin: 12px 0; }
 @keyframes tap { 70% { opacity: 1; } to { opacity: 0; } }
+
+/* Chat tab (host/chat.js): DeepSeek builds the app */
+main.chatting > section:not(#p-chat), main.chatting > #err { display: none !important; }
+.chat-bar { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 8px 0 12px; }
+.chat-bar select { min-height: 44px; min-width: 0; font: inherit; background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border); border-radius: 8px; padding: 0 8px; }
+#chat-log { display: flex; flex-direction: column; gap: 10px; }
+.msg { padding: 10px 12px; border-radius: 12px; overflow-wrap: anywhere; line-height: 1.45; }
+.msg-user { align-self: flex-end; max-width: 88%; background: var(--c-surface-2); white-space: pre-wrap; }
+.msg-ai { background: var(--c-surface); border: 1px solid var(--c-border); }
+.msg-ai > :first-child { margin-top: 0; } .msg-ai > :last-child { margin-bottom: 0; }
+.msg-ai h1, .msg-ai h2, .msg-ai h3 { font-size: 1.05rem; margin: 12px 0 6px; }
+.msg-ai ul, .msg-ai ol { padding-left: 22px; margin: 6px 0; }
+.msg pre, #chat-log details pre { overflow-x: auto; background: var(--c-bg); border: 1px solid var(--c-border); border-radius: 8px; padding: 8px; font-size: 0.8rem; white-space: pre; margin: 6px 0; }
+.msg code, #chat-cmd { font-size: 0.85em; background: var(--c-bg); padding: 1px 4px; border-radius: 4px; }
+.msg pre code { background: none; padding: 0; }
+#chat-log details { font-size: 0.85rem; color: var(--c-text-muted); border-left: 3px solid var(--c-border); padding: 2px 0 2px 8px; }
+#chat-log summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chat-log details pre { max-height: 50vh; overflow-y: auto; white-space: pre-wrap; }
+#chat-state { min-height: 1.4em; margin: 10px 2px; }
+#chat-ask { border: 1px solid var(--c-warn-border); background: var(--c-warn-bg); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+#chat-ask p { margin: 0 0 6px; font-weight: 600; } #chat-cmd { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px; }
+.chat-ask-btns, .chat-send-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+#chat-form { position: sticky; bottom: 0; background: var(--c-bg); padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); }
+#chat-text { width: 100%; box-sizing: border-box; font-size: 16px; min-height: 64px; max-height: 40vh; resize: vertical; background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border); border-radius: 10px; padding: 10px; font-family: inherit; }
+.chat-send-row button[hidden] { display: none; } .chat-send-row:has(#chat-stop[hidden]) { grid-template-columns: 1fr; }

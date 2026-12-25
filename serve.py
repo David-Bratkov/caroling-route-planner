@@ -16,6 +16,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import chat
+
 ROOT = Path(__file__).resolve().parent
 ALLOWED = {"maps.app.goo.gl", "goo.gl"}
 FINAL_OK = ("google.com", "google.", "goo.gl", "apple.com")
@@ -627,10 +629,38 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error(404)
         return super().send_head()
 
+    def _chat_post(self):
+        """The Chat tab: send, stop, approve, deny, new, delete (chat.py runs the DeepSeek loop)."""
+        if not self._same_site(True):
+            return self._json(403, {"error": "not allowed"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 100000:
+                return self._json(400, {"error": "empty or too long"})
+            d = json.loads(self.rfile.read(n))
+            do, cid = d.get("do"), d.get("id") or ""
+            if do == "send":
+                return self._json(200, {"ok": True, "id": chat.send(cid, d.get("text"))})
+            if do == "new":
+                return self._json(200, {"ok": True, "id": chat.new_chat()})
+            if do == "stop":
+                chat.stop(cid)
+            elif do in ("approve", "deny"):
+                chat.answer(cid, do == "approve")
+            elif do == "delete":
+                chat.delete_chat(cid)
+            else:
+                return self._json(400, {"error": "unknown action"})
+            return self._json(200, {"ok": True})
+        except (ValueError, OSError) as e:
+            return self._json(400, {"error": str(e)[:200]})
+
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/leader":
             return self._leader_post()
+        if path == "/api/chat":
+            return self._chat_post()
         if path != "/api/parse":
             return self._json(404, {"error": "not found"})
         if not self._same_site(True):
@@ -655,6 +685,15 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(200, {"rows": fetch_signups()})
             except Exception:  # noqa: BLE001
                 return self._json(502, {"error": "could not load sign-ups"})
+        if parts.path == "/api/chat":
+            q = urllib.parse.parse_qs(parts.query)
+            cid = q.get("id", [""])[0]
+            try:
+                if not cid:
+                    return self._json(200, {"chats": chat.list_chats()})
+                return self._json(200, chat.get_chat(cid, int(q.get("since", ["0"])[0] or 0)))
+            except (ValueError, OSError):
+                return self._json(404, {"error": "no such chat"})
         if parts.path == "/api/people":
             q = urllib.parse.parse_qs(parts.query).get("q", [""])[0][:80]
             return self._json(200, {"results": search_people(q)})
@@ -690,4 +729,5 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8797
     threading.Thread(target=leader.keep_fresh, daemon=True).start()
+    chat.setup(deepseek_key)
     ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(ROOT))).serve_forever()
