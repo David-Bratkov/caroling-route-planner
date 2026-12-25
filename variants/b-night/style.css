@@ -1,4 +1,4 @@
-/* Hallmark · checked: 2026-12-25 · genre: atmospheric (inferred) · shape: app screen · modes: dark+light · theme: Bratkov Digital (by request), Night shift
+/* Hallmark · checked: 2026-12-25 · genre: atmospheric (inferred) · shape: app screen · modes: dark+light · theme: Night shift
  * floor: see NOTES.md · signature: the Go view, a giant Navigate and Arrived/Done reachable by thumb on a dark street
  * built: Carol Route base + b-night variant · redesign: variant · v2.0.0 */
 
@@ -8,7 +8,7 @@
 :root {
   color-scheme: dark light;
 
-  /* ground and surfaces (green-black, derived from Bratkov green #15803d) */
+  /* ground and surfaces (green-black, derived from green #15803d) */
   --c-bg: #0c1a13;
   --c-bg-2: #12261c;
   --c-surface: #163023;
@@ -20,7 +20,7 @@
   --c-text-muted: #c4c2b4;
   --c-text-soft: #a7ab9e;
 
-  /* Bratkov green: #15803d for fills, brightened for text and lines on the dark ground */
+  /* Green #15803d for fills, brightened for text and lines on the dark ground */
   --c-accent: #15803d;
   --c-accent-hover: #18924a;
   --c-accent-ink: #fbfdfb;

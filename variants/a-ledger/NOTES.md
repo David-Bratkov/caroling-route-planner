@@ -1,6 +1,6 @@
 # Variant a-ledger ("Ledger")
 
-Bratkov Digital light palette, calm and precise. Green only for primary actions and on-time state.
+Light palette, calm and precise. Green only for primary actions and on-time state.
 
 - Admin: Houses card (big address box) comes first, "Start and timing" second. Right column is
   Optimize, then the arrival timeline (times in a left rail, dotted drive legs, green node = on time,

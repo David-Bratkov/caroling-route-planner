@@ -4,14 +4,14 @@
  * waive 38iii: the whole household headline turns green with the tone, never one word
  * dismissed 41 (cards are light; dark mode swaps text via tokens), 49 (labels wrap cleanly at 360)
  * signature: the arrival timeline, times in a left rail with drive legs between stops
- * built: the project (variant a-ledger, Bratkov Digital light) · redesign: polish · v2.0.0 */
+ * built: the project (variant a-ledger, light) · redesign: polish · v2.0.0 */
 
 /* Carol Route, variant "Ledger".
    Calm, precise, light. Green only for primary actions and on-time state.
    Every colour and font goes through the tokens below. */
 
 :root {
-  /* Bratkov Digital palette */
+  /* palette */
   --c-bg: #f7f8f9;
   --c-surface: #ffffff;
   --c-surface-2: #eef0f2;

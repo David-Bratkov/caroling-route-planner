@@ -1,4 +1,4 @@
-/* Hallmark · checked: 2026-12-25 · genre: editorial (household poster), app screens (admin, compare, go) · shape: app screen · theme: brand (Bratkov Digital, Space Grotesk, green #15803d, one amber #e8c178 from carol-door.webp) · signature: the porch light on carol-door.webp turns on as the carolers get closer
+/* Hallmark · checked: 2026-12-25 · genre: editorial (household poster), app screens (admin, compare, go) · shape: app screen · theme: own (Space Grotesk, green #15803d, one amber #e8c178 from carol-door.webp) · signature: the porch light on carol-door.webp turns on as the carolers get closer
  * built: variant c-porch · redesign: restyle (shared JS wiring kept; admin order and household poster recomposed) · copy: verbatim (state strings come from the shared JS) */
 /* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V4 · weakest: P, admin is still a form-first tool; kept it plain on purpose and spent the character on the household poster */
 /* Hallmark · waive 24b · 6px and 10px steps on stops, timeline and controls · the restyle keeps the base app spacing so rows the shared JS builds (stops, timeline, share list) line up unchanged */
@@ -6,7 +6,7 @@
 /* Hallmark · dismissed 49 · the leader and import buttons sit in full-width rows and wrap cleanly at 360px */
 
 /* Carol Route, variant "Porch light".
-   Bratkov green leads; one warm accent, the window-light amber sampled from the
+   Green leads; one warm accent, the window-light amber sampled from the
    illustrations, marks only the "you are next / on the way / at your door" moments.
    Every colour and font is a token in this block. */
 

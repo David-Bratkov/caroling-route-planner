@@ -1,9 +1,9 @@
 # b-night: Night shift
 
 Built for standing outside on a dark December evening. Green-black ground derived from
-Bratkov green (#0c1a13 / #12261c), cream text (#f3eedf), #15803d for fills and a brightened
+Green-black (#0c1a13 / #12261c), cream text (#f3eedf), #15803d for fills and a brightened
 #5fd38a / #3fbf6e for green text and the map route line. Light mode is the daytime twin
-(Bratkov light tokens: #f7f8f9, #1a1d21, #126b33 green text). Space Grotesk only.
+(light tokens: #f7f8f9, #1a1d21, #126b33 green text). Space Grotesk only.
 
 - Go view (the star): state chip, giant house name, large tabular ETA line, 84px Navigate,
   84px Arrived / Done buttons in a sticky bottom thumb zone, Skip/Undo side by side.

@@ -1,6 +1,6 @@
 # Variant c-porch: "Porch light"
 
-Bratkov green leads; the window-light amber from the illustrations (#e8c178) is the one
+Green leads; the window-light amber from the illustrations (#e8c178) is the one
 accent, used only for "you're next / on the way / at your door" moments (household light
 bar and porch glow, the Go next-card top edge and status pill, the arrival prompt).
 
@@ -13,7 +13,7 @@ bar and porch glow, the Go next-card top edge and status pill, the arrival promp
 - Admin: title, compact carol-hero.webp band, flat route switcher, then the Houses card
   (big address box) first, Route details after it. Results column unchanged.
 - Go view: practical card, 72px Navigate, status pill moved under the address.
-- Space Grotesk only, Bratkov tokens, mark.svg in header and "Made by Bratkov Digital"
+- Space Grotesk only, shared green tokens, app icon in header (owner branding removed 2026-12-25)
   footers. Light default, green-black dark mode.
 
 ## Hallmark pass (sloplint, app scope)
