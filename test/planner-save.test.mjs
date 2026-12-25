@@ -249,6 +249,23 @@ test('phone: run progress is saved, offered on an empty phone, and older progres
   assert.equal((await api('progress', { channelId: 'chan1', track: { phase: 'x' }, changedAgoMs: 0 })).ok, false);
 });
 
+test('phone: an old finished run is never offered or brought back, and does not hide one that is on', async () => {
+  const track = (phase, hours) => ({ phase, cur: 'tok1', from: null, since: Date.now() - hours * 3600e3, status: { tok1: 'visited' }, history: [] });
+  const a = phone();
+  await a.set([1, 2]);
+  await api('progress', { channelId: 'chan1', track: track('finished', 16), changedAgoMs: 0 });
+  const b = phone();
+  await b.sync.sync();
+  assert.equal(b.run, null);
+  assert.equal(await b.sync.continueRun(), false);
+  assert.equal(b.storage.get('carolroute.go.chan1'), undefined);
+  // This phone ran the test at noon; another one is caroling now.
+  b.storage.set('carolroute.go.chan1', JSON.stringify({ leader: false, track: track('finished', 5) }));
+  await api('progress', { channelId: 'chan1', track: track('traveling', 0), changedAgoMs: 0 });
+  await b.sync.sync();
+  assert.deepEqual(b.run, { sung: 1, houses: 2 });
+});
+
 test('dates in the list are Pacific', () => {
   assert.equal(versionDate(Date.UTC(2026, 11, 26, 4, 5)), 'Fri, Dec 25, 8:05 PM');
 });

@@ -11,15 +11,15 @@ import { newChannelId, newStopToken } from './live.js';
 import * as store from './store.js';
 import './intake.js';
 import { SAMPLE_ROUTE } from './sample.js';
-import { mountRun, runActive, loadProgress, canCarryOn } from './run.js';
+import { mountRun, runActive, loadProgress } from './run.js';
 import { holdReload } from './reload.js';
 import { createSync, packState, versionDate } from './sync.js';
 import { call, fetchSignups, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
 import { callBox, createPhonebook, showCalls } from './phonebook.js';
 import { mergeSignups, sameHome } from './signups.js';
-import { createInbox, homeText, keepDecisions } from './signup-inbox.js';
+import { createInbox, homeText, keepDecisions, waitingText } from './signup-inbox.js';
 import { createRouteMap } from './map.js';
-import { movableSlots, moveBy, moveTo } from './order.js';
+import { canCarryOn, movableSlots, moveBy, moveFirst, moveTo } from './order.js';
 import { PRIVATE } from './config.js';
 import { qrCode } from './qr.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, carolLink, toCaroling } from './ui.js';
@@ -45,7 +45,6 @@ const VIEW = window.CAROL_VIEW || null; // David's host page is only looking (js
 let activity = null; // debugging log (js/activity.js), leader's phone only, switched by David
 let phonebook = null; // the families' numbers (js/phonebook.js), leader's phone only
 let inbox = null; // church sign-ups in the list view (js/signup-inbox.js), leader's phone only
-let step = null; // the "Next house" question on the run screen, if it is open
 
 const activeRoute = () => state.routes.find((r) => r.id === state.activeRouteId) || null;
 
@@ -227,19 +226,8 @@ function buildTrip(route) {
 function ensureRun(route) {
   const root = $('#run');
   if (!root) return null;
-  if (!run) run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, phones: (tok) => { const r = activeRoute(); return phonesOf(r && r.stops.find((s) => s.token === tok)); }, onStep: noteStep, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); if (activity) activity.look(); }, onReorder: reorderFromRun });
+  if (!run) run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, phones: (tok) => { const r = activeRoute(); return phonesOf(r && r.stops.find((s) => s.token === tok)); }, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); if (activity) activity.look(); } });
   return run;
-}
-
-/** The leader picked a different next house on the run screen: save that order to the plan. */
-function reorderFromRun(tokens) {
-  const route = activeRoute();
-  if (!route) return;
-  const rank = new Map(tokens.map((t, i) => [t, i]));
-  const placed = route.stops.filter((s) => rank.has(s.token)).sort((a, b) => rank.get(a.token) - rank.get(b.token));
-  let k = 0;
-  route.stops = route.stops.map((s) => (rank.has(s.token) ? placed[k++] : s));
-  persist();
 }
 
 const isRunning = (route) => !!(route && route.channelId && runActive(route.channelId));
@@ -715,7 +703,7 @@ function renderStops() {
   if (!route || !list) return;
   list.innerHTML = '';
   const track = runTrack(route);
-  const free = new Set(movableSlots(route.stops, track));
+  const slots = movableSlots(route.stops, track), free = new Set(slots);
   const empty = $('#houses-empty');
   if (empty) empty.hidden = !!route.stops.length;
   route.stops.forEach((s, i) => {
@@ -737,6 +725,7 @@ function renderStops() {
         free.has(i) ? handle : null,
       ),
       el('div', { class: 'stop-panel', id: `sp-${s.id}`, hidden: !open },
+        track && slots.indexOf(i) > 0 ? el('button', { type: 'button', class: 'btn go-next', dataset: { act: 'next' } }, 'Go here next') : null,
         el('div', { class: 'stop-fields' },
           fieldInline(`sn-${s.id}`, 'Family name', 'text', s.publicName, 'publicName', 'The Garcias'),
           fieldInline(`se-${s.id}`, 'Home from', 'time', s.earliest, 'earliest'),
@@ -850,6 +839,18 @@ function afterReorder(route, movedId) {
   if (i >= 0) announce(`Moved ${stopName(route.stops[i])} to number ${i + 1}.`);
 }
 
+/** During a run: this house comes right after the current one. */
+function goHereNext(route, stop) {
+  const before = route.stops.slice();
+  expandedId = null;
+  if (!reorder(route, moveFirst(route.stops, runTrack(route), stop.id), stop.id)) { renderStops(); refreshPlan(); return; }
+  toast(`Next: ${stopName(stop)}`, { action: 'Undo', onAction: () => {
+    const r = activeRoute();
+    r.stops = [...before.filter((s) => r.stops.includes(s)), ...r.stops.filter((s) => !before.includes(s))];
+    afterChange(r);
+  } });
+}
+
 function deleteStop(route, idx) {
   const [gone] = route.stops.splice(idx, 1);
   if (expandedId === gone.id) expandedId = null;
@@ -877,6 +878,7 @@ function onStopListEvent(e) {
         if (m) m.setAttribute('aria-expanded', String(o));
       });
     } else if (act === 'copy') copyText(route.stops[idx].label).then((ok) => toast(ok ? 'Address copied' : 'Could not copy'));
+    else if (act === 'next') goHereNext(route, route.stops[idx]);
     else if (act === 'del') deleteStop(route, idx);
     return;
   }
@@ -1323,7 +1325,7 @@ function offerBring(before) {
 }
 
 /** Someone is in the middle of something: do not swap the list under them. */
-const midEdit = () => !!(adding || bulkBusy || placing || (step && run) || (currentView() === 'run' && isRunning(activeRoute())) || document.querySelector('dialog[open]')
+const midEdit = () => !!(adding || bulkBusy || placing || (currentView() === 'run' && isRunning(activeRoute())) || document.querySelector('dialog[open]')
   || document.documentElement.classList.contains('is-sorting') || (document.activeElement && document.activeElement.matches('#stop-list input')));
 
 /** Show a list that came from the server. Drive time source stays this phone's own choice. */
@@ -1411,7 +1413,7 @@ async function useVersion(v, btn) {
 }
 
 // David's host page shows the screen the leader is on.
-const whereNow = () => ({ screen: document.hidden ? 'away' : mapTab() ? 'map' : { admin: 'list' }[currentView()] || currentView(), sheet: (document.querySelector('dialog[open]') || {}).id || '', step: currentView() === 'run' ? step : null });
+const whereNow = () => ({ screen: document.hidden ? 'away' : mapTab() ? 'map' : { admin: 'list' }[currentView()] || currentView(), sheet: (document.querySelector('dialog[open]') || {}).id || '', step: null });
 let seenTimer = null;
 let lastSeen = '';
 function tellSeen(ms = 1200) {
@@ -1442,13 +1444,6 @@ async function logSwitch(on, secret) {
     activity.allow(true);
   } catch { activity = null; }
 }
-function noteStep(now) {
-  if (JSON.stringify(now) === JSON.stringify(step)) return;
-  step = now;
-  tellSeen();
-  if (activity) activity.look();
-}
-
 /** Host page: show this list, run and screen. v: { list, track, screen, step, sheet, mode, offset } */
 function showFrom(v) {
   VIEW.offset = v.offset || 0;
@@ -1466,16 +1461,29 @@ function showFrom(v) {
   document.documentElement.dataset.mode = v.mode;
   const ran = ensureRun(r);
   ran.update(buildTrip(r));
-  ran.peek(track, v.screen === 'run' ? v.step : null);
+  ran.peek(track);
   const y = scrollY;
   const same = location.hash === { map: '#map', run: '#run' }[v.screen] || (v.screen === 'list' && location.hash === '#admin');
   history.replaceState(null, '', { map: '#map', run: '#run' }[v.screen] || '#admin');
   showView();
-  if (v.screen === 'run') ran.peek(track, v.step);
+  if (v.screen === 'run') ran.peek(track);
   if (same) scrollTo(0, y);
   $$('dialog[open]').forEach((d) => { if (d.id !== v.sheet) d.close(); });
   const sheet = v.sheet && document.getElementById(v.sheet);
   if (sheet && sheet.matches('dialog') && !sheet.open) openDialog(sheet);
+}
+
+/** New sign-ups: a count on the Houses tab, and a line at the top of Houses that goes to them. */
+function showWaiting(n) {
+  const text = waitingText(n), badge = $('#signup-count'), line = $('#signup-jump');
+  badge.hidden = line.hidden = !n;
+  if (line.textContent === text) return;
+  badge.replaceChildren(...(n ? [el('span', { 'aria-hidden': 'true' }, String(n)), el('span', { class: 'sr-only' }, `, ${text}`)] : []));
+  line.textContent = text;
+}
+function goToSignups() {
+  const h = $('#signup-box h2');
+  if (h) scrollBy(0, h.getBoundingClientRect().top - $('#add-stop').getBoundingClientRect().bottom - 8);
 }
 
 function startSync() {
@@ -1501,6 +1509,7 @@ function startSync() {
     inbox = createInbox({
       before: $('.houses'), route: activeRoute, fetchRows: () => fetchSignups(a.secret), merge: mergeSignups, find: (a) => lookupAny(a, biasPoint()),
       add: addSignups, busy: () => adding || bulkBusy, sorting: () => document.documentElement.classList.contains('is-sorting'), changed: afterChange, stopName,
+      waiting: showWaiting,
       gotRows: (rows) => { if (phonebook && phonebook.keep(rows)) { paintCalls(); syncRun(activeRoute()); } },
     });
   }
@@ -1525,6 +1534,7 @@ function wire() {
   on('#clear-houses', 'click', clearHouses);
   on('#end-run', 'click', endRun);
   on('#share-btn', 'click', openShare);
+  on('#signup-jump', 'click', goToSignups);
   on('#best-order', 'click', applyBest);
 
   on('#route-name', 'input', (e) => { const r = activeRoute(); r.name = e.target.value.trim() || 'Caroling'; persist(); });
@@ -1554,7 +1564,7 @@ function wire() {
   on('#map-later', 'click', () => movePicked(1));
   on('#map-close', 'click', () => pickHouse(null));
   on('#map-all', 'click', () => { if (routeMap) routeMap.showAll(); });
-  on('#open-more', 'click', () => openDialog($('#more')));
+  on('#open-more', 'click', () => { renderAdmin(); openDialog($('#more')); }); // its fields are filled on every tab
   $$('dialog.sheet').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
   $$('[data-close]').forEach((b) => b.addEventListener('click', () => { const d = b.closest('dialog'); if (d) d.close(); }));
   on('#more', 'click', (e) => { if (e.target.closest('a[href^="#"], [data-then-close]')) $('#more').close(); });
@@ -1616,7 +1626,7 @@ function wire() {
 }
 
 // A new version of the site reloads this page by itself (js/reload.js), but not in the middle of these.
-holdReload(() => notKept || expandedId || $('#stop-address').value.trim() || (sync && sync.unsent()) || (run && run.unsent()) || (inbox && inbox.working()) || adding || bulkBusy || placing || step || isRunning(activeRoute()) || currentView() === 'compare' || !$('#bring').hidden);
+holdReload(() => notKept || expandedId || $('#stop-address').value.trim() || (sync && sync.unsent()) || (run && run.unsent()) || (inbox && inbox.working()) || adding || bulkBusy || placing || isRunning(activeRoute()) || currentView() === 'compare' || !$('#bring').hidden);
 
 function init() {
   state.routes.forEach(ensureIds);

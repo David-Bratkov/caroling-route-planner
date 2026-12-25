@@ -48,6 +48,7 @@
   --radius-sm: 10px;
   --radius-pill: 10px;
   --space: 16px;
+  --stack: 12px; /* between buttons and lines that stand under each other */
   --tap: 48px;
   --tap-huge: 60px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
@@ -233,6 +234,8 @@ details.more > summary, .stop-more > summary {
 .btn-danger-ghost { background: transparent; color: var(--c-bad); border-color: transparent; }
 .btn-small { min-height: var(--tap); padding: 6px 12px; font-size: var(--fs-small); }
 .btn-big { width: 100%; min-height: 56px; font-size: 1.1rem; }
+/* Stacked buttons never touch. In sheets and dialogs one gap spaces everything (.sheet-inner). */
+.btn-big + .btn-big { margin-top: var(--stack); }
 .btn-huge { width: 100%; min-height: var(--tap-huge); font-size: 1.25rem; border-radius: var(--radius); }
 .icon-btn { width: var(--tap); padding: 0; flex: none; font-size: 1.2rem; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -371,20 +374,23 @@ html.is-sorting, html.is-sorting body { -webkit-user-select: none; user-select: 
   border-top: 4px solid transparent; touch-action: manipulation;
 }
 .tabbar a[aria-current] { color: var(--c-text); font-weight: 700; border-top-color: var(--c-accent); background: var(--c-surface-2); }
+.tabbar a { position: relative; }
+.tab-count { position: absolute; top: 3px; left: calc(50% + 12px); min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--c-focus); color: var(--c-bg); font-weight: 700; line-height: 24px; text-align: center; }
+.signup-jump { display: block; width: 100%; text-align: left; color: var(--c-focus); font-weight: 600; }
 .tabbar a:focus-visible { outline-offset: -4px; }
 body[data-tab="map"] .notices, body[data-view="compare"] .notices { display: none; }
 
 /* church sign-ups above the houses (js/signup-inbox.js) */
 .signups { margin: 12px 0 16px; }
 .signups h2 { margin: 0 2px 8px; }
-.signups ul { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 10px; }
+.signups ul { list-style: none; margin: 0 0 var(--stack); padding: 0; display: grid; gap: var(--stack); }
 .signup { padding: 12px; border: 1px solid var(--c-warn-border); border-radius: var(--radius); background: var(--c-surface); }
 .signup-text { display: grid; gap: 2px; overflow-wrap: anywhere; }
 .signup-text strong { font-size: 1.05rem; }
 .signup-text span:empty, .stop-home:empty { display: none; }
 .signup-note { color: var(--c-focus); font-weight: 600; }
 .signup-bad { color: var(--c-bad); }
-.signup-acts { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+.signup-acts { display: flex; align-items: center; gap: 14px; margin-top: var(--stack); }
 .signup-acts .btn { flex: 1; min-height: 54px; }
 .signup-acts .linklike { color: var(--c-text-muted); padding: 0 8px; }
 .signup-all { width: 100%; min-height: 54px; }
@@ -397,7 +403,7 @@ body[data-tab="map"] .notices, body[data-view="compare"] .notices { display: non
 .gate .btn, .only-here .btn { width: 100%; }
 .only-here { margin-bottom: 12px; box-shadow: none; }
 .only-here p { margin: 0 0 10px; }
-.only-here .btn + .btn, .gate .btn + .btn { margin-top: 10px; }
+.only-here .btn + .btn, .gate .btn + .btn { margin-top: var(--stack); }
 body[data-who="nobody"] :is(.tabbar, #admin-body, #open-more, #share-btn) { display: none; }
 
 /* tabs on David's host page */
@@ -446,10 +452,12 @@ dialog.sheet {
   overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
 }
 .sheet-inner { padding: 16px max(16px, env(safe-area-inset-right)) max(20px, calc(env(safe-area-inset-bottom) + 12px)) max(16px, env(safe-area-inset-left)); }
-.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.sheet-inner.sheet-inner, .dialog-inner.dialog-inner { display: flex; flex-direction: column; gap: var(--stack); }
+.sheet-inner.sheet-inner > *, .dialog-inner.dialog-inner > * { margin: 0; }
+.sheet-inner.sheet-inner > .btn + .hint { margin-top: 8px; }
+.sheet-inner.sheet-inner > .share-qr { align-self: center; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sheet-title { margin: 0; font-size: 1.2rem; }
-.sheet .field { margin-bottom: 12px; }
-.sheet .sub:first-of-type { margin-top: 4px; }
 .small-link { font-size: var(--fs-small); color: var(--c-text-muted); min-height: 44px; align-self: flex-start; padding: 0; }
 .btn-left { justify-content: flex-start; text-align: left; }
 .more-links { display: grid; gap: 2px; margin-top: 4px; border-top: 1px solid var(--c-border); padding-top: 8px; }
@@ -460,11 +468,8 @@ dialog.sheet {
 
 .share-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--c-border); }
 .share-row > code { flex: 1; min-width: 0; }
-.share-url { display: block; color: var(--c-text-muted); font-size: 0.75rem; overflow-wrap: anywhere; }
-.sheet .share-url { margin: 8px 0; }
-.sheet .hint + .btn-big, .sheet code + .btn-big { margin-top: 10px; }
-.sheet .btn-big + .sub { margin-top: 26px; }
-.share-url.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* one line, cut with ...; Copy and Send use the whole link */
+.share-url { display: block; color: var(--c-text-muted); font-size: 1rem; white-space: nowrap; word-break: normal; overflow: hidden; text-overflow: ellipsis; }
 
 /* map pins (Leaflet divIcons) */
 .pin span {
@@ -503,8 +508,16 @@ table.data td.muted { background: var(--c-surface-2); }
 .run-top { color: var(--c-text-muted); font-size: var(--fs-small); margin: 8px 2px 8px; overflow-wrap: anywhere; }
 #view-run .run-top { margin-top: 0; }
 .run-top:empty { display: none; }
-/* the next step stays in reach above the tab bar, whatever is open above it */
-#view-run .run-main { position: sticky; bottom: calc(var(--tabbar) + 8px); z-index: 5; }
+@media (max-height: 740px) { /* small phones: Call and Undo still fit without scrolling */
+  #view-run .run-card { padding-top: 10px; }
+  #view-run .run-name { font-size: 1.7rem; margin: 2px 0 4px; }
+  #view-run .run-addr { font-size: 1.05rem; margin-bottom: 4px; }
+  #view-run .run-eta { font-size: 1.05rem; margin-bottom: 8px; }
+  #view-run .run-dir { min-height: 50px; }
+  #view-run .run-call { margin-top: 8px; }
+}
+/* the next step and Undo stay in reach above the tab bar, whatever is open above them */
+#view-run .run-do { position: sticky; bottom: var(--tabbar); z-index: 5; margin: 0 -12px; padding: 2px 12px 8px; background: var(--c-bg); }
 .run-card {
   background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
   padding: 18px var(--space) 16px; margin: 0 0 12px;
@@ -514,7 +527,7 @@ table.data td.muted { background: var(--c-surface-2); }
 .run-addr { font-size: 1.15rem; line-height: 1.4; overflow-wrap: anywhere; margin-bottom: 6px; }
 .run-addr:empty { display: none; }
 /* Call buttons for the leader (js/phonebook.js) */
-.calls, .run-call { display: grid; gap: 10px; }
+.calls, .run-call { display: grid; gap: var(--stack); }
 .calls { justify-items: start; margin-top: 8px; }
 .stop-acts .calls { width: 100%; margin: 0; }
 .calls:empty { display: none; }
@@ -526,13 +539,15 @@ table.data td.muted { background: var(--c-surface-2); }
 .copy-row .btn { background: transparent; padding: 8px 10px; }
 .run-alt { display: flex; justify-content: center; gap: 24px; font-size: var(--fs-small); color: var(--c-text-muted); margin: 6px 0 0; }
 .run-alt a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
-.run-call { margin: 10px 0 6px; }
+.run-call { margin: var(--stack) 0 6px; }
 .run-call:empty { display: none; }
 .run-more > summary { min-height: 44px; display: flex; align-items: center; justify-content: center; margin-top: 8px; color: var(--c-text-muted); text-decoration: underline; cursor: pointer; list-style: none; }
 .run-more > summary::-webkit-details-marker { display: none; }
 .run-then { text-align: center; color: var(--c-text-muted); margin: 0 0 12px; }
 .run-then:empty { display: none; }
 .run-main { min-height: 68px; font-size: 1.4rem; }
+.run-undo { display: flex; width: 100%; min-height: 52px; margin-top: 20px; background: transparent; overflow-wrap: anywhere; }
+.go-next { width: 100%; min-height: 52px; margin-top: 8px; }
 .run-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; margin: 8px 0 0; font-size: var(--fs-small); color: var(--c-text-muted); }
 .run-links .linklike { color: var(--c-text-muted); font-size: var(--fs-small); }
 .run-links:empty { display: none; }
@@ -623,16 +638,11 @@ body:not([data-view]) .toast { bottom: calc(24px + env(safe-area-inset-bottom));
 .live-next-eta:empty { display: none; }
 .live-foot { margin-top: auto; display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; align-items: center; color: var(--c-text-muted); font-size: var(--fs-small); padding-top: 8px; }
 
-/* run screen: pick a different next house */
-.run-pick { display: grid; gap: 6px; margin: 0 0 12px; }
-.run-pick-item { width: 100%; justify-content: flex-start; text-align: left; }
-.run-pick-item.is-current { border-color: var(--c-accent); font-weight: 700; }
-
 .advanced-in { padding: 4px 14px 10px; display: grid; gap: 2px; }
 .advanced-in .btn { border-color: transparent; padding-left: 0; }
 
 /* QR code of the caroling link: always dark on white, so every camera reads it */
-.share-qr { background: #fff; border-radius: 12px; width: min(240px, 70vw); aspect-ratio: 1; margin: 8px auto 4px; padding: 8px; box-sizing: border-box; }
+.share-qr { background: #fff; border-radius: 12px; width: min(240px, 70vw, 30vh); aspect-ratio: 1; margin: 8px auto 4px; padding: 8px; box-sizing: border-box; }
 .share-qr svg { display: block; width: 100%; height: 100%; }
 
 /* index.html until js/home.js knows who this is */

@@ -27,6 +27,16 @@ export function moveBy(stops, track, id, dir) {
   return fill(stops, slots, houses);
 }
 
+/** The new list with house `id` as the first one still to go, or null if it cannot move. */
+export function moveFirst(stops, track, id) {
+  const slots = movableSlots(stops, track);
+  const houses = slots.map((i) => stops[i]);
+  const from = houses.findIndex((s) => s.id === id);
+  if (from < 1) return null;
+  houses.unshift(...houses.splice(from, 1));
+  return fill(stops, slots, houses);
+}
+
 /** The new list after a drag that left the rows in the order `ids`. */
 export function moveTo(stops, track, ids, draggedId) {
   const rank = new Map(ids.map((id, i) => [id, i]));
@@ -42,3 +52,10 @@ export function moveTo(stops, track, ids, draggedId) {
   const houses = slots.map((i) => stops[i]).sort((a, b) => first(b) - first(a) || wraps(a) - wraps(b) || rank.get(a.id) - rank.get(b.id));
   return fill(stops, slots, houses);
 }
+
+// ---- a finished run and houses added after it
+export const CARRY_ON_MS = 2 * 3600e3;
+/** A run that finished longer ago than this (a test run at noon) counts as not started. An unfinished run never does. */
+export const isOldRun = (track, now = Date.now()) => !!track && track.phase === 'finished' && !(now - track.since <= CARRY_ON_MS);
+/** Finished just now, with houses that are neither sung nor skipped: the run can carry on. */
+export const canCarryOn = (track, stops, now = Date.now()) => !!track && track.phase === 'finished' && !isOldRun(track, now) && stops.some((s) => !track.status[s.token]);
