@@ -75,5 +75,5 @@ export function openDialog(d) {
   if (typeof d.showModal === 'function') { if (!d.open) d.showModal(); } else d.setAttribute('open', '');
 }
 
-/** Where shared links point: the private self-hosted copy hands out the public site, which anyone can open. */
-export const shareBase = () => (/\.ts\.net$/i.test(location.hostname) ? SITE : location.href);
+/** Where shared links point: the one public address in js/config.js, wherever this page was opened. A test copy on this computer shares itself. */
+export const shareBase = () => (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) ? location.href : SITE);

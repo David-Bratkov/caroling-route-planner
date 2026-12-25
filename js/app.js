@@ -1178,7 +1178,7 @@ function renderWho() {
   setText('#gate-title', PUBLIC ? 'Are you leading the caroling?' : 'You are the host');
   setText('#gate-text', PUBLIC ? ENDED[said] || 'Ask to join and David lets you in. Then you add and arrange the houses here. Coming along to sing? Use the caroling link you were sent.' : 'The leader adds and arranges the houses. You let him in.');
   btn.textContent = PUBLIC ? 'Ask to join' : 'Approve the leader';
-  btn.href = PUBLIC ? 'lead' : 'approve';
+  btn.href = PUBLIC ? 'lead.html' : 'approve';
   if (only.hidden) return;
   setText('#only-text', `${ENDED[said] ? ENDED[said] + ' ' : ''}${n === 1 ? 'This house is' : `These ${n} houses are`} only on this phone. The leader does not see ${n === 1 ? 'it' : 'them'} yet.`);
   $('#only-ask').hidden = !PUBLIC;

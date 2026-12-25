@@ -25,6 +25,10 @@ function ago(ms) {
 const mins = (eta) => Math.max(1, Math.ceil((eta - Date.now()) / 60000));
 const hasPlace = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng);
 
+let offline = false; // no way to the live status at all, until it is back
+let offlineTimer = null;
+const OFFLINE_WAIT = 5000; // a short reconnect must not show the WiFi message
+
 function showEmpty(headline, detail) {
   $('d-empty').hidden = false;
   $('d-headline').textContent = headline;
@@ -52,7 +56,8 @@ function render() {
   // Now
   $('d-now').hidden = !cur;
   $('d-empty').hidden = true;
-  if (!s) showEmpty('Waiting for the carolers', 'This page updates by itself. Keep it open.');
+  if (!s && offline) showEmpty("Can't get live updates here", 'Turn off WiFi and try again.');
+  else if (!s) showEmpty('Waiting for the carolers', 'This page updates by itself. Keep it open.');
   else if (s.state === 'finished') showEmpty('Caroling is done for tonight', 'Thank you, and merry Christmas!');
   else if (s.state === 'not-started') showEmpty('Carolers have not started yet', 'This page updates by itself. Keep it open.');
   if (cur) {
@@ -83,9 +88,14 @@ function render() {
 }
 
 function setChan(state) {
-  const text = { live: 'Live', polling: 'Live (slow mode)', connecting: 'Connecting...', offline: 'Offline, retrying' }[state] || state;
+  if ((offline || offlineTimer) && state === 'connecting') return;
+  clearTimeout(offlineTimer);
+  offlineTimer = null;
+  if (state !== 'offline' && offline) { offline = false; render(); }
+  if (state === 'offline' && !offline) offlineTimer = setTimeout(() => { offlineTimer = null; offline = true; render(); setChan('offline'); }, OFFLINE_WAIT);
+  const text = { live: 'Live', polling: 'Live (slow mode)', connecting: 'Connecting...', none: 'Not connected', offline: !offline || !last ? 'Offline, retrying' : "Can't get live updates here. Turn off WiFi and try again." }[state] || state;
   const el = $('d-chan');
-  el.dataset.state = state === 'polling' ? 'live' : state;
+  el.dataset.state = { polling: 'live', none: 'offline' }[state] || state;
   el.querySelector('.chan-text').textContent = text;
 }
 
@@ -113,7 +123,7 @@ async function wake() {
 
 if (!channel) {
   showEmpty('This link is missing its code', 'Ask the organizer to send the link again.');
-  setChan('offline');
+  setChan('none');
 } else {
   try {
     subscribe(channel, (s) => { last = s; render(); }, { onState: setChan });
@@ -123,6 +133,6 @@ if (!channel) {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); render(); } });
   } catch {
     showEmpty('This link does not look right', 'Ask the organizer to send the link again.');
-    setChan('offline');
+    setChan('none');
   }
 }
