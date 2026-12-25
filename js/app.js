@@ -431,6 +431,7 @@ async function placeFromMapsLink(text, bias) {
     let found = null;
     try { found = await findHouse(hit.text, { bias }); } catch (e) { if (!hit.pin) throw e; }
     if (found && (!found.approx || !hit.pin)) return found;
+    if (!hit.pin) return null; // not on the map: without a point it would be on the list but never on the route
     if (/[a-z]{3}/i.test(hit.text)) return { label: hit.text, ...hit.pin, source: 'link' }; // a place Google knows by name
     Object.assign(hit, hit.pin);
   }
@@ -604,6 +605,7 @@ export async function addHouses(houses, onProgress = () => {}) {
       else if (place) {
         stops.push(pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '' }));
         added.push(x);
+        notKept = !store.save(state); // on this phone right away, in case it closes the page before the last one
         renderStops();
       } else failed.push(x);
       const wait = 1000 - (Date.now() - t0);
