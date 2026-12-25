@@ -199,8 +199,8 @@ test('every version the leader saves is copied to this server', async () => {
   await sleep(100);
   proc = start();
   let files = [];
-  for (let i = 0; i < 60 && files.length < 2; i++) { await sleep(50); try { files = readdirSync(join(dir, 'data', 'planner')); } catch { /* not yet */ } }
-  assert.equal(files.filter((f) => /^v\d+\.json$/.test(f)).length, 2);
+  for (let i = 0; i < 60 && files.length < 2; i++) { await sleep(50); try { files = readdirSync(join(dir, 'data', 'planner')).filter((f) => /^v\d+\.json$/.test(f)); } catch { /* not yet */ } }
+  assert.equal(files.length, 2);
   n8n.table.clear();
   assert.equal((await view()).saved.houses.length, 2, 'and can be handed over again');
   assert.equal((await hand(null)).accepted, true);

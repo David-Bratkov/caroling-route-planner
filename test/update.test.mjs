@@ -12,12 +12,12 @@ last() { for x; do :; done; echo "$x"; }
 case "$1 $2" in
   "inspect -f") [ -s $D/running ] && echo "running carol-route:$(cat $D/running)" ;;
   "image inspect") [ -f "$D/images/\${3#carol-route:}" ] ;;
-  "image ls") ls -t $D/images ;;
+  "image ls") for f in $(tac $D/built); do [ -f $D/images/$f ] && echo $f; done ;;
   "image rm") rm "$D/images/\${3#carol-route:}" ;;
   "info -f") echo / ;;
   "rm -f") rm -f $D/test ;;
   "run -d") x=$(last "$@"); x=\${x#carol-route:}; [ "$(cat $D/images/$x)" != nostart ] && echo $x > $D/test ;;
-  "compose build") sleep "$(cat $D/slow 2>/dev/null || echo 0)"; k=$(cat $D/kind/$COMMIT 2>/dev/null || echo good); [ $k != nobuild ] && echo $k > $D/images/$COMMIT ;;
+  "compose build") sleep "$(cat $D/slow 2>/dev/null || echo 0)"; k=$(cat $D/kind/$COMMIT 2>/dev/null || echo good); [ $k != nobuild ] && echo $k > $D/images/$COMMIT && echo $COMMIT >> $D/built ;;
   "compose up") [ -f $D/crash ] && { rm $D/crash; kill -9 $(cat $D/pid); }; x=$(sed -n s/^COMMIT=//p .env); [ -f $D/images/$x ] && echo $x > $D/running ;;
   "port carol-route") echo 10.10.10.21:8091 ;;
   "exec carol-route") [ -f $D/run ] && cat $D/run ;;
@@ -58,6 +58,7 @@ function setup(t) {
   };
   h.first = h.commit();
   h.set('images/' + h.first, 'good');
+  h.set('built', 'latest\n' + h.first + '\n'); // oldest first
   h.set('running', h.first);
   h.set('run', 'no\n');
   writeFileSync(join(host, '.env'), `COMMIT=${h.first}\nPAGES=on\n`);
@@ -213,7 +214,7 @@ test('by hand: now, try a branch, rollback; and only 3 images stay', async (t) =
   const h = setup(t);
   const all = [h.first];
   h.set('images/latest', 'good');
-  for (let i = 0; i < 4; i++) { all.push(h.commit()); assert.equal(await h.run(), 0); await new Promise((r) => setTimeout(r, 20)); }
+  for (let i = 0; i < 4; i++) { all.push(h.commit()); assert.equal(await h.run(), 0); }
   assert.deepEqual(h.images().sort(), [...all.slice(-3), 'latest'].sort());
   assert.equal(await h.run(['rollback', all[3]]), 0);
   assert.equal(h.running(), all[3]);

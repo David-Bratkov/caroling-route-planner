@@ -34,13 +34,27 @@ sleep 3
 ./update.sh || { cat update/log update/build.log; exit 1; }
 [ "$(running)" = "carol-route:$SHA running" ]
 
+next() { # a commit after $1, released
+  c=$(git -C "$H/repo.git" -c user.name=ci -c user.email=ci@example.org commit-tree -p "$1" -m "$2" "$SHA^{tree}")
+  git -C "$H/repo.git" update-ref refs/heads/release "$c"
+  echo "$c"
+}
+# A version that does not work at all: refused in the test container, the real one is never touched.
+WRONG=$(next "$SHA" wrong)
+since=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' carol-route)
+docker tag "carol-route:$SHA" "carol-route:$WRONG" # says it is another commit
+if ./update.sh; then exit 1; fi
+grep -q "FAILED $(echo "$WRONG" | cut -c1-10) in the test container" update/log
+[ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' carol-route)" = "$since" ]
+if docker image inspect "carol-route:$WRONG" >/dev/null 2>&1; then exit 1; fi
+
 # A version that is fine on its own and fails where the real one runs (only there HOME_URL is set).
-BAD=$(git -C "$H/repo.git" -c user.name=ci -c user.email=ci@example.org commit-tree -p "$SHA" -m bad "$SHA^{tree}")
-git -C "$H/repo.git" update-ref refs/heads/release "$BAD"
+BAD=$(next "$SHA" bad)
 printf 'FROM carol-route:%s\nUSER root\nRUN echo %s > commit\nUSER node\nCMD ["sh", "-c", "[ -z \\"$HOME_URL\\" ] && exec node server.mjs; sleep 1000"]\n' "$SHA" "$BAD" | docker build -t "carol-route:$BAD" -
 if ./update.sh; then exit 1; fi
 cat update/log
-grep -q "after the swap" update/log
+grep -q "FAILED $(echo "$BAD" | cut -c1-10) after the swap" update/log
+grep -q "back on $(echo "$SHA" | cut -c1-10)" update/log
 [ "$(running)" = "carol-route:$SHA running" ]
 curl -fsS http://10.10.10.21:8091/live/health
 [ -z "$(docker ps -aq -f name=carol-route-check)" ]
