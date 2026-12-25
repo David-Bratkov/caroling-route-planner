@@ -5,6 +5,7 @@
 // Optional elements are null-checked so the older design variants (variants/*) do not throw.
 import { solveRoute, evaluateOrder, suggestInsertion, compareMatrices, haversineMatrix } from './optimize.js';
 import { pacificTimeToMs, pacificToday } from './tz.js';
+import { extractAddresses } from './extract.js';
 import { autocomplete, suggestHouses, findHouse, pickGooglePlace, loadGoogle, getMatrix } from './geo.js';
 import { newChannelId, newStopToken } from './live.js';
 import * as store from './store.js';
@@ -341,6 +342,7 @@ function attachAutocomplete(input, onPick, opts = {}) {
   };
   const search = async () => {
     const q = input.value.trim();
+    if (/\n/.test(q)) { close(); return; }
     if (q.length < (opts.people ? 2 : 3)) { close(); return; }
     if (ctrl) ctrl.abort();
     ctrl = new AbortController();
@@ -518,9 +520,10 @@ async function addStopFromPlace(place, anyway = false) {
     ask.replaceChildren(`This may be ${stopName(near)}, ${near.label}, already on the list.`, el('button', { type: 'button', class: 'btn', onclick: () => { ask.textContent = ''; addStopFromPlace(place, true); } }, 'Add it anyway'));
     return;
   }
-  const s = pushStop(route, place, place.publicName ? { publicName: place.publicName } : {});
+  const { publicName = '', earliest = '', latest = '' } = place;
+  const s = pushStop(route, place, { publicName, earliest, latest });
   const input = $('#stop-address');
-  if (input) input.value = '';
+  setAddressBox('');
   setText('#add-stop-error', '');
   persist();
   renderAdmin();
@@ -553,11 +556,63 @@ async function onAddSubmit(e) {
   // A name picks the first church list match; a typed address is always looked up as typed.
   const list = $('#stop-address-list');
   if (!MAPS_LINK.test(text) && !/\d/.test(text) && list && !list.hidden && await stopAc.pickFirst()) return;
-  await addTyped(text);
+  const found = extractAddresses(text), one = found[0];
+  if (found.length > 1 || (!one && /\n/.test(text))) { readBox(text); return; }
+  // "Zimin- 12 Fake St": look up the address alone and keep the name.
+  if (one && one.kind === 'address' && (one.name || !/^\d/.test(text) || /\n/.test(text) || one.time)) await addTyped(one.text, { publicName: one.name || '', ...one.time });
+  else await addTyped(text);
+}
+
+/** Several addresses in the box: the check list of intake.js reads them. */
+function readBox(text) {
+  stopAc.cancel();
+  document.dispatchEvent(new CustomEvent('carol:paste-text', { detail: text }));
+}
+
+let boxLength = 0;
+/** The box grows with its text, so line breaks in a pasted message are kept and seen. */
+function growBox() {
+  const box = $('#stop-address');
+  if (!box) return;
+  boxLength = box.value.length;
+  box.style.height = '';
+  if (box.value && box.scrollHeight > box.clientHeight) box.style.height = `${box.scrollHeight + 2}px`;
+}
+
+export function setAddressBox(text) {
+  const box = $('#stop-address');
+  if (!box) return;
+  box.value = text;
+  growBox();
+}
+
+/**
+ * Enter adds; a message put in at once (pasted, or inserted by the keyboard, which sends no paste
+ * event) opens the check list when it has more than one address.
+ */
+function setupAddressBox(box) {
+  let timer = null, bulk = false, bulkAt = 0;
+  box.addEventListener('beforeinput', (e) => {
+    if (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph') return;
+    if (Date.now() - bulkAt < 80) return; // a keyboard putting in a message line by line
+    clearTimeout(timer);
+    onAddSubmit(e);
+  });
+  box.addEventListener('input', () => {
+    if (box.value.length - boxLength > 5) { bulk = true; bulkAt = Date.now(); }
+    growBox();
+    clearTimeout(timer);
+    if (!bulk) return;
+    timer = setTimeout(() => {
+      bulk = false;
+      if (!adding && extractAddresses(box.value).length > 1) readBox(box.value);
+    }, 200);
+  });
+  box.form.addEventListener('submit', () => { clearTimeout(timer); bulk = false; });
 }
 
 /** Look up a typed address and add it. If only the street is known, offer to add it anyway. */
-async function addTyped(text) {
+async function addTyped(text, extra = {}) {
   if (adding) return;
   const err = $('#add-stop-error');
   const btn = $('#add-stop-btn');
@@ -570,6 +625,7 @@ async function addTyped(text) {
   try { place = await lookupAny(text, biasPoint()); } catch (ex) { why = ex.message; }
   adding = false;
   if (btn) { btn.removeAttribute('aria-disabled'); btn.textContent = 'Add'; }
+  if (place) place = { ...place, ...extra };
   if (place && !place.approx) { await addStopFromPlace(place); return; }
   if (!err) return;
   if (!place) { err.textContent = why || 'Address not found. Check the number, street and city.'; return; }
@@ -1487,7 +1543,7 @@ function wire() {
   if (startInput) attachAutocomplete(startInput, setStart);
   on('#reset-start', 'click', () => setStart({ ...store.DEFAULT_START }));
   const addr = $('#stop-address');
-  if (addr) stopAc = attachAutocomplete(addr, addStopFromPlace, { people: true });
+  if (addr) { stopAc = attachAutocomplete(addr, addStopFromPlace, { people: true }); setupAddressBox(addr); }
   on('#add-stop', 'submit', onAddSubmit);
   on('#stop-list', 'click', onStopListEvent);
   on('#stop-list', 'change', onStopListEvent);
@@ -1499,14 +1555,6 @@ function wire() {
   on('#map-close', 'click', () => pickHouse(null));
   on('#map-all', 'click', () => { if (routeMap) routeMap.showAll(); });
   on('#open-more', 'click', () => openDialog($('#more')));
-  // Pasting a whole message (several lines, or text with more than one address) into the
-  // address box lists the addresses found in it (intake.js), so no separators are needed.
-  on('#stop-address', 'paste', (e) => {
-    const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
-    if (!/\n/.test(text.trim()) && text.length < 120) return;
-    e.preventDefault();
-    document.dispatchEvent(new CustomEvent('carol:paste-text', { detail: text }));
-  });
   $$('dialog.sheet').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
   $$('[data-close]').forEach((b) => b.addEventListener('click', () => { const d = b.closest('dialog'); if (d) d.close(); }));
   on('#more', 'click', (e) => { if (e.target.closest('a[href^="#"], [data-then-close]')) $('#more').close(); });

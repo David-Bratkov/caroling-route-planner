@@ -273,7 +273,9 @@ body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); 
   margin: -12px -12px 4px; padding: 10px 12px 4px;
   background: var(--c-bg);
 }
-.add-row { display: flex; gap: 8px; }
+.add-row { display: flex; align-items: flex-start; gap: 8px; }
+#stop-address { display: block; height: 58px; max-height: 32vh; padding-block: 14px; line-height: 28px; resize: none; overflow-y: auto; }
+#stop-address:placeholder-shown { overflow: hidden; }
 .add-row .btn { flex: none; min-height: 58px; min-width: 84px; font-size: 1.1rem; }
 .btn[aria-disabled="true"] { opacity: 0.6; }
 .plan-line { display: flex; align-items: center; gap: 12px; margin: 4px 0; }
