@@ -18,9 +18,9 @@ const free = () => new Promise((r) => { const s = net.createServer().listen(0, '
 const until = async (url) => { for (let i = 0; i < 60; i++) { try { await fetch(url); return; } catch { await sleep(150); } } throw new Error('not up: ' + url); };
 
 // ---- servers: the package in versions A and B, n8n, David's host page
-for (const k of ['A', 'B']) {
+for (const k of ['A', 'B', 'C', 'D']) {
   cpSync(ROOT, `${W}/src${k}`, { recursive: true, filter: (f) => !/\/(\.git|node_modules|shots|data)(\/|$)/.test(f) });
-  if (k === 'B') for (const f of ['app', 'home', 'access', 'sync', 'run', 'live', 'ui', 'display']) appendFileSync(`${W}/srcB/js/${f}.js`, "\nglobalThis.__ver = 'B';\n");
+  if (k !== 'A') for (const f of ['app', 'home', 'access', 'sync', 'run', 'live', 'ui', 'display']) appendFileSync(`${W}/src${k}/js/${f}.js`, `\nglobalThis.__ver = '${k}';\n`);
   mkdirSync(`${W}/${k}`); execSync(`node ${W}/src${k}/live/build.mjs ${W}/src${k} ${W}/${k}`); writeFileSync(`${W}/${k}/public-key.pem`, KEYS.publicKey);
 }
 const n = await fakeN8n('k').start(0), kids = [], signups = [], refused = new Set();
@@ -150,6 +150,31 @@ await flow('run: start, arrive, next house', async () => {
 await flow('new version mid-run', async () => { const at = await p.textContent('#run-name'); await down(); await up('B'); await p.reload(); await p.waitForSelector('#run-main:visible'); assert.equal(await p.evaluate(() => window.__ver), 'B'); assert.equal(await p.textContent('#run-name'), at); await p.close(); p = await L.ctx.newPage(); await p.goto(O); await p.waitForSelector('#run-main:visible'); assert.equal(await p.textContent('#run-name'), at); await p.tap('#run-main'); await label('singing'); }, () => p);
 await flow('church service down and back', async () => { await down(); await sleep(800); const t = Date.now(); await p.tap('#run-main'); await p.tap('#run-main'); await label('on the way'); console.log('      by the backup after', Date.now() - t, 'ms'); await up('B'); await p.reload(); await p.waitForSelector('#run-main:visible'); await sleep(9000); await p.tap('#run-main'); await label('singing'); await c.reload(); await label('singing'); }, () => p);
 await flow('home server down', async () => { n.down = true; try { await p.reload(); await p.waitForSelector('#run-main:visible'); await p.tap('#run-main'); await p.tap('#run-main'); await label('on the way'); } finally { n.down = false; } }, () => p);
+// Open pages find a new version by themselves: up to about a minute and a half, once, and never over someone's work.
+const ver = (x) => x.evaluate(() => document.querySelector('meta[name="carol-version"]').content), counts = new Map();
+const count = (x) => { counts.set(x, 0); x.on('load', () => counts.set(x, counts.get(x) + 1)); };
+const renewed = async (x, want, what) => { await x.waitForFunction((v) => document.querySelector('meta[name="carol-version"]')?.content === v, want, { timeout: 110000 }); await x.waitForLoadState(); console.log('      reloaded by itself:', what); };
+const live = async () => (await (await fetch(`http://127.0.0.1:${app}/version.json`)).json()).version;
+await flow('hot reload mid-run', async () => {
+  const { page: s } = await phone('stranger'), { page: f1 } = await phone('family untouched'), { page: f2 } = await phone('family typing');
+  await s.goto(O); await text(s, '#d-headline', M); await f1.goto(O + 'signup'); await f2.goto(O + 'signup'); await f2.fill('#su-address', '104 Fa'); await f2.fill('#su-from', '17:15'); await c.goto(O + '2026#' + code); await label('on the way');
+  const house = await c.textContent('#d-now-name'), at = await p.textContent('#run-name'), old = await ver(p); assert.equal(await ver(c), old);
+  for (const x of [s, f1, f2, c, p]) count(x);
+  await down(); await up('C'); const now = await live(); assert.notEqual(now, old); const t = Date.now();
+  await Promise.all([renewed(s, now, 'standby page'), renewed(f1, now, 'untouched sign-up form'), renewed(c, now, 'caroling page')]); console.log('      all three after', Math.round((Date.now() - t) / 1000), 's');
+  await label('on the way'); assert.equal(await c.textContent('#d-now-name'), house); await text(s, '#d-headline', M);
+  await sleep(Math.max(0, 95000 - (Date.now() - t)));
+  assert.deepEqual([s, f1, f2, c, p].map((x) => counts.get(x)), [1, 1, 0, 1, 0], 'reloads: standby, untouched form, typing, caroler, leader mid-run');
+  assert.deepEqual([await f2.inputValue('#su-address'), await f2.inputValue('#su-from')], ['104 Fa', '17:15']); assert.equal(await ver(p), old); assert.equal(await p.textContent('#run-name'), at);
+  await p.tap('#run-main'); await label('singing');
+}, () => p);
 await flow('finish', async () => { for (let i = 0; i < 40 && !/Back to plan/.test(await p.textContent('#run-main')); i++) { await p.tap('#run-main'); await sleep(500); } await text(c, '#d-headline', 'done for tonight', 30000); await shot(c, '15-done'); await shot(p, '16-finished'); }, () => p);
+await flow('hot reload on the finished list', async () => {
+  await p.tap('#run-main'); await p.waitForSelector('#stop-list li.stop:visible'); const was = await houses(p);
+  const t2 = await L.ctx.newPage(); await t2.goto(O); await t2.waitForSelector('#stop-list li.stop:visible'); await t2.fill('#stop-address', '150 Fa');
+  for (const x of [p, t2]) count(x);
+  await down(); await up('D'); const now = await live(), t = Date.now(); await renewed(p, now, 'leader, list untouched'); await sleep(Math.max(0, 95000 - (Date.now() - t)));
+  assert.deepEqual([counts.get(p), counts.get(t2)], [1, 0], 'reloads: list untouched, leader typing'); await p.waitForSelector('#stop-list li.stop:visible'); assert.deepEqual(await houses(p), was); assert.equal(await t2.inputValue('#stop-address'), '150 Fa'); await shot(p, '17-reloaded');
+}, () => p);
 console.log('refused hosts', [...refused].join(' ') || 'none'); console.log('errors said by pages:'); for (const x of new Set(said)) console.log('  ', x);
 console.log(failed ? `${failed} FAILED` : 'ALL OK'); await b.close(); kids.forEach((k) => k.kill()); process.exit(failed ? 1 : 0);
