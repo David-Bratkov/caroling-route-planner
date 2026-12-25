@@ -5,3 +5,6 @@ carol_leader also signs passes for the live service: Decide (op `sign`) -> `Sign
 
 Church sign-ups for the leader: Decide (op `signups`) -> `Signups?` -> `Sign-up rows` (reads table `carol_signups`, never writes)
 -> `Read sign-ups` (`carol-signups.js`) -> Reply. Only the approved phone's secret gets there.
+
+`carol-signup-form.js` is the "Validate" node of "Carol Route - sign-up form" (webhook `carol-signup`). It cleans the optional phone
+number like `js/phone.js` does and never refuses a sign-up because of it. `carol-signups.js` passes `phone` on to the approved leader only.

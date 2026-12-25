@@ -3,12 +3,14 @@
 // ever sent in a request body. Everything the server allows is decided in n8n/carol-leader.js.
 const API = 'https://n8n.bratkov.digital/webhook/carol-leader';
 const KEY = 'carolroute.lead';
+export const PHONES_KEY = 'carolroute.phones'; // families' numbers (js/phonebook.js), gone when the access ends
 
 /** { secret, name, state: 'new'|'waiting'|'approved', code, said } or null. */
 export function readAccess() {
   try { const a = JSON.parse(localStorage.getItem(KEY)); return a && typeof a.secret === 'string' ? a : null; } catch { return null; }
 }
 export function saveAccess(a) {
+  if (a.state !== 'approved') { try { localStorage.removeItem(PHONES_KEY); } catch { /* nothing kept */ } }
   try { localStorage.setItem(KEY, JSON.stringify(a)); return true; } catch { return false; }
 }
 export const newSecret = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

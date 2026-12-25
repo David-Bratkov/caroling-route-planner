@@ -1,6 +1,7 @@
 // Church sign-ups turned into homes: one entry per house, however often and however it was typed.
 // Pure (no DOM, no network). When it is not sure that two sign-ups are the same home it keeps both
 // and flags them `maybe`: a missed house is worse than a house listed twice.
+import { readPhone, telOf } from './phone.js';
 import { DIR_WORDS, SUFFIX_WORDS, haversineMeters, parseHouse, words } from './geo.js';
 
 const NEAR_M = 60; // the same door, found by two different address searches
@@ -132,7 +133,7 @@ const nameKey = (s) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+
 
 /**
  * rows: sign-ups as fetchSignups() gives them. stops: the route's stops (js/store.js newStop).
- * One entry per home, oldest first: { key, ids, address, lat, lng, from, to, names, createdLatest,
+ * One entry per home, oldest first: { key, ids, address, lat, lng, from, to, names, phones, createdLatest,
  *   onRoute: stop id or null, changed: on the route with other times than these, maybe: look at it }.
  * key stays the same when the home signs up again. Do not save it: ids are used again after a deletion. Show names with names.join(' / ').
  */
@@ -189,14 +190,17 @@ export function mergeSignups(rows, stops) {
     const from = timed ? timed.r.ready_from : '';
     const to = timed ? timed.r.no_after : '';
     const names = new Map();
+    const phones = new Map(); // every different number, however it was typed; never used to tell homes apart
     for (const { r } of mine) {
+      const tel = telOf(r.phone);
+      if (tel && !phones.has(tel)) phones.set(tel, readPhone(r.phone).text);
       const n = String(r.household || '').replace(/\s+/g, ' ').trim();
       const k = nameKey(n) || n;
       if (n && !names.has(k)) names.set(k, n);
     }
     return {
       key: `signup-${mine[0].r.id}-${when(mine[0].r)}`, ids: mine.map((x) => x.r.id), address: String(best.r.address || '').replace(/\s+/g, ' ').trim(),
-      lat: p ? p.lat : null, lng: p ? p.lng : null, from, to, names: [...names.values()], createdLatest: newest[0].r.created,
+      lat: p ? p.lat : null, lng: p ? p.lng : null, from, to, names: [...names.values()], phones: [...phones.values()], createdLatest: newest[0].r.created,
       onRoute: on ? on.id : null, changed: !!on && !!timed && (from !== (on.earliest || '') || to !== (on.latest || '')), maybe: maybe || !!shared,
       order: sorted.indexOf(mine[0].r),
     };

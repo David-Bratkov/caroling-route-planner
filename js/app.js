@@ -14,6 +14,7 @@ import { mountRun, runActive, loadProgress, canCarryOn } from './run.js';
 import { holdReload } from './reload.js';
 import { createSync, packState, versionDate } from './sync.js';
 import { call, fetchSignups, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
+import { callBox, createPhonebook, showCalls } from './phonebook.js';
 import { mergeSignups, sameHome } from './signups.js';
 import { createInbox, homeText, keepDecisions } from './signup-inbox.js';
 import { createRouteMap } from './map.js';
@@ -41,6 +42,7 @@ let sync = null; // the leader's copy on the server (js/sync.js); null when this
 
 const VIEW = window.CAROL_VIEW || null; // David's host page is only looking (js/view-boot.js)
 let activity = null; // debugging log (js/activity.js), leader's phone only, switched by David
+let phonebook = null; // the families' numbers (js/phonebook.js), leader's phone only
 let inbox = null; // church sign-ups in the list view (js/signup-inbox.js), leader's phone only
 let step = null; // the "Next house" question on the run screen, if it is open
 
@@ -224,7 +226,7 @@ function buildTrip(route) {
 function ensureRun(route) {
   const root = $('#run');
   if (!root) return null;
-  if (!run) run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, onStep: noteStep, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); if (activity) activity.look(); }, onReorder: reorderFromRun });
+  if (!run) run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, phones: (tok) => { const r = activeRoute(); return phonesOf(r && r.stops.find((s) => s.token === tok)); }, onStep: noteStep, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); if (activity) activity.look(); }, onReorder: reorderFromRun });
   return run;
 }
 
@@ -240,6 +242,13 @@ function reorderFromRun(tokens) {
 }
 
 const isRunning = (route) => !!(route && route.channelId && runActive(route.channelId));
+
+const phonesOf = (stop) => (phonebook && stop ? phonebook.of(stop, activeRoute().stops) : []);
+/** The Call buttons in the houses' details, without touching what he is typing there. */
+function paintCalls() {
+  const route = activeRoute();
+  if (route) $$('#stop-list li.stop').forEach((li) => showCalls($('.calls', li), phonesOf(route.stops.find((s) => s.id === li.dataset.id))));
+}
 
 /** After the houses or their order changed: keep a running trip in step. */
 function syncRun(route) {
@@ -678,6 +687,7 @@ function renderStops() {
           fieldInline(`sl-${s.id}`, 'Come before', 'time', s.latest, 'latest'),
         ),
         el('div', { class: 'stop-acts' },
+          callBox(phonesOf(s)),
           el('button', { type: 'button', class: 'btn', dataset: { act: 'copy' } }, 'Copy address'),
           el('button', { type: 'button', class: 'btn btn-danger-ghost', 'aria-label': `Delete ${nm}`, dataset: { act: 'del' } }, 'Delete house'),
         ),
@@ -1220,6 +1230,7 @@ function accessEnded(why, secret) {
   sync.stop();
   sync = null;
   if (inbox) { inbox.stop(); inbox = null; }
+  phonebook = null;
   if (activity) { activity.stop(); activity = null; }
   if (now) saveAccess({ ...now, state: 'new', said: why });
   if (run) { run.destroy(); run = null; const root = $('#run'); if (root) root.innerHTML = ''; }
@@ -1428,10 +1439,13 @@ function startSync() {
       if (replaced && first) offerBring(before);
     },
   });
+  phonebook = createPhonebook();
+  paintCalls();
   if ($('.houses')) {
     inbox = createInbox({
       before: $('.houses'), route: activeRoute, fetchRows: () => fetchSignups(a.secret), merge: mergeSignups, find: (a) => lookupAny(a, biasPoint()),
       add: addSignups, busy: () => adding || bulkBusy, sorting: () => document.documentElement.classList.contains('is-sorting'), changed: afterChange, stopName,
+      gotRows: (rows) => { if (phonebook && phonebook.keep(rows)) { paintCalls(); syncRun(activeRoute()); } },
     });
   }
   on('#open-versions', 'click', openVersions);

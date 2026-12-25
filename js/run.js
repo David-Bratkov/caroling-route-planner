@@ -19,6 +19,7 @@ import { buildStatus, publishStatus, subscribe } from './live.js';
 import * as store from './store.js';
 import { el, fmtTime, fmtMin, toast, copyText, metersBetween, carolLink } from './ui.js';
 import { PRIVATE } from './config.js';
+import { showCalls } from './phonebook.js';
 
 const ARRIVE_M = 80;
 const FIRST_LEG_SEC = 600; // drive to a first house when neither the start nor location is known
@@ -125,7 +126,10 @@ export function mountRun(root, opts = {}) {
     ui.links,
     ui.chan,
   );
+  /** opts.phones: only the leader's planner has it. */
+  const showPhones = (s) => showCalls(ui.call, (s && opts.phones && opts.phones(s.token)) || []);
   ui.main.addEventListener('click', () => {
+    ui.call.callsAt = Date.now(); // a double tap on the big button must never call: the screen moves under the finger
     const k = ui.main.dataset.act;
     if (k === 'plan') { if (opts.onPlan) opts.onPlan(); return; }
     if (k === 'start') { openConfirm(null); return; }
@@ -478,6 +482,8 @@ export function mountRun(root, opts = {}) {
 
   function render() {
     draw();
+    const t = prog.track;
+    showPhones(byTok(confirm ? confirm.tok : t && (t.phase === 'traveling' || t.phase === 'at-stop') ? t.cur : null));
     if (opts.onStep) opts.onStep(confirm ? { tok: confirm.tok, picking: confirm.picking } : null);
     copyRow.hidden = !/\d/.test(ui.addr.textContent);
     moreRow.hidden = dirAlt.hidden && copyRow.hidden;

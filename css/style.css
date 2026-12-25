@@ -508,6 +508,12 @@ table.data td.muted { background: var(--c-surface-2); }
 .run-name { font-size: clamp(1.9rem, 9vw, 2.6rem); margin: 4px 0 6px; overflow-wrap: anywhere; }
 .run-addr { font-size: 1.15rem; line-height: 1.4; overflow-wrap: anywhere; margin-bottom: 6px; }
 .run-addr:empty { display: none; }
+/* Call buttons for the leader (js/phonebook.js) */
+.calls, .run-call { display: grid; gap: 10px; }
+.calls { justify-items: start; margin-top: 8px; }
+.stop-acts .calls { width: 100%; margin: 0; }
+.calls:empty { display: none; }
+.call-btn { min-height: 52px; font-weight: 700; white-space: nowrap; touch-action: manipulation; }
 .run-eta { font-weight: 700; font-size: 1.15rem; margin-bottom: 12px; }
 .run-eta:empty { display: none; }
 .run-dir { width: 100%; min-height: 56px; font-size: 1.15rem; }
@@ -515,7 +521,7 @@ table.data td.muted { background: var(--c-surface-2); }
 .copy-row .btn { background: transparent; padding: 8px 10px; }
 .run-alt { display: flex; justify-content: center; gap: 24px; font-size: var(--fs-small); color: var(--c-text-muted); margin: 6px 0 0; }
 .run-alt a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
-.run-call { margin-top: 10px; }
+.run-call { margin: 10px 0 6px; }
 .run-call:empty { display: none; }
 .run-more > summary { min-height: 44px; display: flex; align-items: center; justify-content: center; margin-top: 8px; color: var(--c-text-muted); text-decoration: underline; cursor: pointer; list-style: none; }
 .run-more > summary::-webkit-details-marker { display: none; }
