@@ -410,7 +410,7 @@ async function publishOwn(service, channelId, status, opts, onTry) {
       if (!pass || ownSends.get(channelId) !== me) break;
       const ctrl = me.ctrl = new AbortController();
       timer = setTimeout(() => ctrl.abort(), 8000);
-      const r = await fetch(service + '/write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pass, topic, message, at: status.updatedAt, done: status.state === 'finished' || status.state === 'not-started' }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true, signal: ctrl.signal });
+      const r = await fetch(service + '/write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pass, topic, message, done: status.state === 'finished' || status.state === 'not-started' }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true, signal: ctrl.signal });
       onTry(r.ok);
       if (r.ok || r.status === 400) return;
     } catch { onTry(false); } finally { clearTimeout(timer); }

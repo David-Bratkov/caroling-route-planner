@@ -331,25 +331,6 @@ test('an older status that arrives after a newer one is dropped', async (t) => {
   assert.equal(await now(), three.message);
 });
 
-test('with one pass for all, while the home server is down, the time of the tap keeps the order', async (t) => {
-  const { url, write, pass } = await setup(t);
-  const one = await sealed('codeA', status('One')), two = await sealed('codeA', status('Two')), three = await sealed('codeA', status('Three'));
-  const now = async () => (await (await fetch(`${url}/now/${one.topic}`)).json()).message;
-  const same = await pass(one.topic), at = Date.now();
-  await write({ ...two, pass: same, at });
-  assert.equal((await write({ ...one, pass: same, at: at - 1500 })).status, 200, 'the phone need not try again');
-  assert.equal(await now(), two.message);
-  assert.equal((await write({ ...three, pass: same, at: at + 1 })).status, 200);
-  assert.equal(await now(), three.message);
-  await write({ ...one, pass: same, at: at - 40000 });
-  assert.equal(await now(), one.message, 'a corrected clock never shuts the leader out');
-  await write({ ...two, pass: same });
-  assert.equal(await now(), two.message, 'a page of the version before sends no time');
-  await new Promise((r) => setTimeout(r, 5));
-  await write({ ...three, pass: await pass(one.topic), at: at - 1500 });
-  assert.equal(await now(), three.message, 'a newer pass always counts');
-});
-
 test('every status asks for its own pass, also two taps at once; the same pass twice keeps the order they arrive in', async (t) => {
   const { n8n, url, write, pass } = await setup(t);
   let asked = 0;

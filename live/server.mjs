@@ -104,11 +104,8 @@ export function liveService({ publicKey, homeUrl = '', file = null, origins = ne
     // (Chrome does not cancel a send that must outlive the page): it is dropped. Only within 30 seconds, so a corrected clock never shuts the leader out.
     const given = Number(b.pass.split('.')[0]), last = kept.get(b.topic);
     if (last && last.given > given && last.given - given < 30000) return reply(200, null);
-    // With the home server down every status goes out with the last pass again: then the time the phone wrote it counts, in the same way.
-    const sent = Number.isFinite(b.at) ? b.at : 0;
-    if (last && last.given === given && sent && last.sent > sent && last.sent - sent < 30000) return reply(200, null);
     kept.delete(b.topic);
-    kept.set(b.topic, { message: b.message, at: now(), done: b.done === true, given, sent });
+    kept.set(b.topic, { message: b.message, at: now(), done: b.done === true, given });
     while (kept.size > 5) kept.delete(kept.keys().next().value);
     save();
     tell(b.topic);
