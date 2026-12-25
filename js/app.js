@@ -5,7 +5,7 @@
 // Optional elements are null-checked so the older design variants (variants/*) do not throw.
 import { solveRoute, evaluateOrder, suggestInsertion, compareMatrices, haversineMatrix } from './optimize.js';
 import { pacificTimeToMs, pacificToday } from './tz.js';
-import { autocomplete, pickGooglePlace, geocode, loadGoogle, getMatrix, getRouteLine } from './geo.js';
+import { autocomplete, suggestHouses, findHouse, pickGooglePlace, loadGoogle, getMatrix, getRouteLine } from './geo.js';
 import { newChannelId, newStopToken } from './live.js';
 import * as store from './store.js';
 import './intake.js';
@@ -13,7 +13,7 @@ import './signups.js';
 import { SAMPLE_ROUTE } from './sample.js';
 import { groupLinkUrl } from './go-page.js';
 import { mountRun, runActive, loadProgress } from './run.js';
-import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog } from './ui.js';
+import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, shareBase } from './ui.js';
 
 const fmtMiles = (m) => (m == null || !Number.isFinite(m) ? 'n/a' : `${(m / 1609.344).toFixed(1)} mi`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -69,6 +69,7 @@ async function ensureGoogle() {
 }
 
 const stopName = (s) => s.publicName || s.label.split(',')[0];
+const subOf = (s) => (s.publicName ? s.label : s.label.split(', ').slice(1).join(', '));
 const validStops = (route) => route.stops.filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lng));
 const minuteNow = () => Math.ceil(Date.now() / 60000) * 60000;
 
@@ -286,12 +287,15 @@ function attachAutocomplete(input, onPick, opts = {}) {
     input.value = it.label;
     try {
       if (it.source === 'people') {
-        const place = await geocode(it.address, { provider: 'photon', bias: biasPoint() });
+        const place = await findHouse(it.address, { bias: biasPoint() });
         if (!place) throw new Error(`could not find ${it.address}`);
         await onPick({ label: place.label || it.address, lat: place.lat, lng: place.lng, publicName: it.label });
         return true;
       }
       let place = it;
+      if (it.source === 'street') { // the map knows the street; look the house itself up
+        if (!opts.people) { place = await findHouse(it.label, { bias: biasPoint() }); if (!place) throw new Error('not found'); } else { await addTyped(it.label); return true; }
+      }
       if (it.source === 'google' && (it.lat == null || it.lng == null)) place = await pickGooglePlace(it);
       await onPick({ label: place.label || it.label, lat: place.lat, lng: place.lng });
     } catch (e) {
@@ -305,7 +309,7 @@ function attachAutocomplete(input, onPick, opts = {}) {
       const li = it.source === 'people'
         ? el('li', { role: 'option', id: `${list.id}-${i}`, 'aria-selected': 'false', class: 'ac-person' },
           el('span', { class: 'ac-top' }, it.label, el('span', { class: 'ac-tag' }, 'Church list')),
-          el('span', { class: 'ac-sub' }, [it.people, it.address].filter(Boolean).join(' · ')))
+          el('span', { class: 'ac-sub' }, [it.people, it.address].filter(Boolean).join(', ')))
         : el('li', { role: 'option', id: `${list.id}-${i}`, 'aria-selected': 'false' }, it.label);
       li.addEventListener('mousedown', (e) => { e.preventDefault(); choose(items[i]); });
       list.append(li);
@@ -326,7 +330,7 @@ function attachAutocomplete(input, onPick, opts = {}) {
     if (googleKey && q.length >= 3) { try { await ensureGoogle(); provider = 'google'; } catch { provider = 'photon'; } }
     try {
       const people = opts.people ? searchPeople(q, signal) : Promise.resolve([]);
-      const addrs = q.length >= 3 ? autocomplete(q, { provider, bias: biasPoint(), signal }).catch((e) => { if (e.name === 'AbortError') throw e; return []; }) : Promise.resolve([]);
+      const addrs = q.length >= 3 ? (provider === 'google' ? autocomplete(q, { provider, bias: biasPoint(), signal }) : suggestHouses(q, { bias: biasPoint(), signal })).catch((e) => { if (e.name === 'AbortError') throw e; return []; }) : Promise.resolve([]);
       const [pp, aa] = await Promise.all([people, addrs]);
       if (mine !== seq || document.activeElement !== input) return;
       items = [...pp, ...aa];
@@ -387,13 +391,13 @@ async function placeFromMapsLink(text, bias) {
   }
   const hit = parseMapsUrl(url);
   if (!hit) throw new Error('Could not read an address from that map link. Paste the address text instead.');
-  if (hit.text) return geocode(hit.text, { provider: 'photon', bias });
+  if (hit.text) return findHouse(hit.text, { bias });
   return { label: `Pin at ${hit.lat.toFixed(5)}, ${hit.lng.toFixed(5)}`, lat: hit.lat, lng: hit.lng, source: 'link' };
 }
 
 async function lookupAny(text, bias) {
   if (MAPS_LINK.test(text.trim())) return placeFromMapsLink(text, bias);
-  return geocode(text, { provider: 'photon', bias });
+  return findHouse(text, { bias });
 }
 
 // ================================================================== adding houses (auto-placed)
@@ -435,8 +439,6 @@ function autoPlace(route, stop) {
   return { prev: prevIdx ? stops[prevIdx - 1] : null, addedSec: best.addedSec, atEnd: best.position === best.order.length - 1 };
 }
 
-const addsText = (sec) => (sec < 30 ? 'adds under 1 min' : `adds ${fmtMin(sec)}`);
-
 async function addStopFromPlace(place) {
   const route = activeRoute();
   if (!route || !place || !Number.isFinite(place.lat)) return;
@@ -448,20 +450,16 @@ async function addStopFromPlace(place) {
   renderAdmin();
   if (input) input.focus({ preventScroll: true });
   await ensureMatrix(route).catch(() => {});
-  const res = autoPlace(route, s);
+  autoPlace(route, s);
   afterChange(route);
-  const label = stopName(s);
-  if (!res) { toast(`Added ${label}`); return; }
-  if (res.atEnd) { toast(`Added ${label} at the end, ${addsText(res.addedSec)}`); return; }
-  toast(res.prev ? `Placed after ${stopName(res.prev)}, ${addsText(res.addedSec)}` : `Placed first, ${addsText(res.addedSec)}`, {
+  toast(`Added ${stopName(s)}`, {
     action: 'Undo',
+    ms: 5000,
     onAction: () => {
       const i = route.stops.indexOf(s);
       if (i < 0) return;
       route.stops.splice(i, 1);
-      route.stops.push(s);
       afterChange(route);
-      toast(`Moved ${label} to the end`);
     },
   });
 }
@@ -475,20 +473,32 @@ async function onAddSubmit(e) {
   if (err) err.textContent = '';
   const text = field.value.trim();
   if (!text) { if (err) err.textContent = 'Type an address first.'; field.focus(); return; }
-  const isLink = MAPS_LINK.test(text);
+  // A name picks the first church list match; a typed address is always looked up as typed.
   const list = $('#stop-address-list');
-  if (!isLink && list && !list.hidden && await stopAc.pickFirst()) return;
-  adding = true;
+  if (!MAPS_LINK.test(text) && !/\d/.test(text) && list && !list.hidden && await stopAc.pickFirst()) return;
+  await addTyped(text);
+}
+
+/** Look up a typed address and add it. If only the street is known, offer to add it anyway. */
+async function addTyped(text) {
+  if (adding) return;
+  const err = $('#add-stop-error');
   const btn = $('#add-stop-btn');
-  if (btn) btn.disabled = true;
+  adding = true;
+  if (err) err.textContent = '';
+  if (btn) { btn.setAttribute('aria-disabled', 'true'); btn.textContent = 'Adding'; }
   stopAc.cancel();
   let place = null;
   let why = '';
-  try { place = await lookupAny(text, biasPoint()); } catch (ex) { place = null; why = isLink ? ex.message : ''; }
+  try { place = await lookupAny(text, biasPoint()); } catch (ex) { why = ex.message; }
   adding = false;
-  if (btn) btn.disabled = false;
-  if (!place) { if (err) err.textContent = why || 'Could not find that address. Try adding the city, or pick a suggestion.'; return; }
-  await addStopFromPlace(place);
+  if (btn) { btn.removeAttribute('aria-disabled'); btn.textContent = 'Add'; }
+  if (place && !place.approx) { await addStopFromPlace(place); return; }
+  if (!err) return;
+  if (!place) { err.textContent = why || 'Address not found. Check the number, street and city.'; return; }
+  err.append('House number not found on this street. Is it right?', el('button', {
+    type: 'button', class: 'btn', id: 'add-anyway', onclick: () => { err.textContent = ''; addStopFromPlace(place); },
+  }, 'Add it anyway'));
 }
 
 /** Put several new houses at their best spots, one at a time (one drive-time fetch). */
@@ -498,36 +508,36 @@ async function placeMany(route, added) {
   afterChange(route);
 }
 
-async function bulkAdd() {
+/**
+ * Look up several houses and put each at its best spot (used by intake.js and signups.js).
+ * houses: [{ address, name, latest, anyway }]. Returns { added, failed }, both lists of those same
+ * objects. A house whose number is not on the map fails once, then goes in when sent again (anyway).
+ */
+export async function addHouses(houses, onProgress = () => {}) {
   const route = activeRoute();
-  const box = $('#bulk-text');
-  const status = $('#bulk-status');
-  if (!route || !box) return;
-  const say = (t) => { if (status) status.textContent = t; };
-  const lines = box.value.split('\n').map((l) => l.trim()).filter(Boolean);
-  if (!lines.length) { say('Paste at least one address.'); return; }
-  const btn = $('#bulk-go');
-  if (btn) btn.disabled = true;
+  const added = [], failed = [], stops = [];
+  if (!route || bulkBusy) return { added, failed: houses.slice(), busy: bulkBusy };
   bulkBusy = true;
-  const failed = [];
-  const added = [];
-  for (let i = 0; i < lines.length; i++) {
-    const [addr, name] = lines[i].split('|').map((x) => x.trim());
-    say(`Looking up ${i + 1} of ${lines.length}: ${addr}`);
-    const t0 = Date.now();
-    try {
-      const place = await lookupAny(addr, biasPoint());
-      if (place) { added.push(pushStop(route, place, { publicName: name || '' })); renderStops(); } else failed.push(lines[i]);
-    } catch { failed.push(lines[i]); }
-    const wait = 1000 - (Date.now() - t0);
-    if (i < lines.length - 1 && wait > 0) await sleep(wait); // one lookup per second
-  }
-  persist();
-  if (added.length) await placeMany(route, added);
-  if (btn) btn.disabled = false;
-  bulkBusy = false;
-  box.value = failed.join('\n');
-  say(`Added ${added.length} of ${lines.length}, each at its best spot.` + (failed.length ? ` ${failed.length} not found, left in the box to fix.` : ''));
+  try {
+    for (let i = 0; i < houses.length; i++) {
+      const x = houses[i];
+      onProgress(i, houses.length);
+      const t0 = Date.now();
+      let place = null;
+      try { place = await lookupAny(x.address, biasPoint()); } catch { /* counted as not found */ }
+      if (place && place.approx && !x.anyway) { x.anyway = x.address; place = null; }
+      if (place) {
+        stops.push(pushStop(route, place, { publicName: x.name || '', latest: x.latest || '' }));
+        added.push(x);
+        renderStops();
+      } else failed.push(x);
+      const wait = 1000 - (Date.now() - t0);
+      if (i < houses.length - 1 && wait > 0) await sleep(wait); // one lookup per second
+    }
+    persist();
+    if (stops.length) await placeMany(route, stops);
+  } finally { bulkBusy = false; }
+  return { added, failed };
 }
 
 // ================================================================== plan screen
@@ -575,21 +585,25 @@ function renderStops() {
     handle.innerHTML = GRIP;
     list.append(el('li', { class: `stop${open ? ' open' : ''}`, dataset: { id: s.id } },
       el('div', { class: 'stop-row' },
-        handle,
         el('button', { type: 'button', class: 'stop-main', 'aria-expanded': String(open), 'aria-controls': `sp-${s.id}`, dataset: { act: 'toggle' } },
+          el('span', { class: 'stop-n' }, `${i + 1}`),
           el('span', { class: 'stop-text' },
-            el('span', { class: 'stop-name' }, el('span', { class: 'stop-n' }, `${i + 1}`), nm),
-            el('span', { class: 'stop-sub' }, s.label),
+            el('span', { class: 'stop-name' }, nm),
+            el('span', { class: 'stop-sub' }, subOf(s)),
           ),
           el('time', { class: 'stop-time' }),
         ),
+        handle,
       ),
       el('div', { class: 'stop-panel', id: `sp-${s.id}`, hidden: !open },
         el('div', { class: 'stop-fields' },
-          fieldInline(`sn-${s.id}`, 'Name families see', 'text', s.publicName, 'publicName', 'The Garcias'),
-          fieldInline(`sl-${s.id}`, 'Get there by (optional)', 'time', s.latest, 'latest'),
+          fieldInline(`sn-${s.id}`, 'Family name', 'text', s.publicName, 'publicName', 'The Garcias'),
+          fieldInline(`sl-${s.id}`, 'Come before', 'time', s.latest, 'latest'),
         ),
-        el('button', { type: 'button', class: 'linklike danger', 'aria-label': `Delete ${nm}`, dataset: { act: 'del' } }, 'Delete house'),
+        el('div', { class: 'stop-acts' },
+          el('button', { type: 'button', class: 'btn', dataset: { act: 'copy' } }, 'Copy address'),
+          el('button', { type: 'button', class: 'btn btn-danger-ghost', 'aria-label': `Delete ${nm}`, dataset: { act: 'del' } }, 'Delete house'),
+        ),
       ),
     ));
   });
@@ -709,7 +723,8 @@ function onStopListEvent(e) {
         const m = $('.stop-main', x);
         if (m) m.setAttribute('aria-expanded', String(o));
       });
-    } else if (act === 'del') deleteStop(route, idx);
+    } else if (act === 'copy') copyText(route.stops[idx].label).then((ok) => toast(ok ? 'Address copied' : 'Could not copy'));
+    else if (act === 'del') deleteStop(route, idx);
     return;
   }
   if (e.type === 'change' && e.target.dataset.field) {
@@ -718,7 +733,8 @@ function onStopListEvent(e) {
     s[f] = f === 'publicName' ? e.target.value.trim() : e.target.value;
     planMemo = null;
     persist();
-    if (f === 'publicName') { const n = $('.stop-name', li); if (n) n.lastChild.textContent = stopName(s); }
+    // Later, so the row does not move under a finger that is already on a button.
+    if (f === 'publicName') setTimeout(() => { const n = $('.stop-name', li); if (n) n.textContent = stopName(s); const u = $('.stop-sub', li); if (u) u.textContent = subOf(s); }, 300);
     refreshPlan();
     syncRun(route);
   }
@@ -879,9 +895,9 @@ function renderMap(route) {
 
 // ------------------------------------------------------------------ share sheet
 
-/** The one live page for carolers and families: current and next house only. */
+/** The one live page for carolers and families: the current house only. */
 function displayUrl(channelId) {
-  const u = new URL('display.html', location.href);
+  const u = new URL('display.html', shareBase());
   u.hash = '';
   u.search = '';
   u.searchParams.set('c', channelId);
@@ -921,7 +937,7 @@ async function openShare() {
   if (code) code.textContent = 'Building link...';
   openDialog(dlg);
   await ensureMatrix(route).catch(() => {});
-  const url = await groupLinkUrl(groupRoute(route), location.href).catch((e) => 'Could not build the link: ' + e.message);
+  const url = await groupLinkUrl(groupRoute(route), shareBase()).catch((e) => 'Could not build the link: ' + e.message);
   if (seq === shareSeq && code) code.textContent = url;
 }
 
@@ -933,8 +949,9 @@ async function sendGroupLink(e) {
     try { await navigator.share({ title: route ? route.name : 'Carol Route', text: 'Caroling route for our group', url }); return; } catch (err) { if (err && err.name === 'AbortError') return; }
   }
   const ok = await copyText(url);
-  e.target.textContent = ok ? 'Copied' : 'Copy failed';
-  setTimeout(() => { e.target.textContent = 'Send'; }, 1600);
+  const b = e.target;
+  b.textContent = ok ? 'Link copied' : 'Could not copy';
+  setTimeout(() => { b.textContent = 'Send route to leader'; }, 1800);
 }
 
 // ================================================================== compare view
@@ -1131,7 +1148,6 @@ async function loadStarter() {
 function wire() {
   window.addEventListener('hashchange', showView);
   on('#load-sample', 'click', loadSample);
-  on('#load-sample-empty', 'click', loadSample);
   on('#clear-houses', 'click', clearHouses);
   on('#end-run', 'click', endRun);
   on('#start-btn', 'click', startRun);
@@ -1160,18 +1176,15 @@ function wire() {
   on('#stop-list', 'click', onStopListEvent);
   on('#stop-list', 'change', onStopListEvent);
   setupDrag();
-  on('#bulk-go', 'click', bulkAdd);
   on('#run-compare', 'click', runCompare);
 
   on('#open-more', 'click', () => openDialog($('#more')));
-  on('#open-paste', 'click', () => openDialog($('#paste-dlg')));
   // Pasting a whole message (several lines, or text with more than one address) into the
-  // address box opens the message reader with that text, so no separators are needed.
+  // address box lists the addresses found in it (intake.js), so no separators are needed.
   on('#stop-address', 'paste', (e) => {
     const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
     if (!/\n/.test(text.trim()) && text.length < 120) return;
     e.preventDefault();
-    openDialog($('#paste-dlg'));
     document.dispatchEvent(new CustomEvent('carol:paste-text', { detail: text }));
   });
   $$('dialog.sheet').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
@@ -1192,8 +1205,9 @@ function wire() {
     if (!b) return;
     const src = document.getElementById(b.dataset.copyTarget);
     const ok = src ? await copyText(src.textContent) : false;
-    b.textContent = ok ? 'Copied' : 'Copy failed';
-    setTimeout(() => { b.textContent = 'Copy'; }, 1600);
+    const label = b.dataset.label || (b.dataset.label = b.textContent);
+    b.textContent = ok ? 'Link copied' : 'Could not copy';
+    setTimeout(() => { b.textContent = label; }, 1800);
   });
 
   // Plan times follow the clock ("if you start now").

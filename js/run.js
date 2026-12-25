@@ -15,7 +15,7 @@
 // as reached once its ETA has passed. The live page (display.html) gets the current and next house via live.js.
 import { buildStatus, publishStatus, subscribe } from './live.js';
 import * as store from './store.js';
-import { el, fmtTime, fmtMin, toast, metersBetween } from './ui.js';
+import { el, fmtTime, fmtMin, toast, copyText, metersBetween, shareBase } from './ui.js';
 
 const ARRIVE_M = 80;
 const FIRST_LEG_SEC = 600; // drive to a first house when neither the start nor location is known
@@ -23,9 +23,14 @@ const GPS_WAIT_MS = 20000; // no answer from location this long: fall back to ET
 const REPUBLISH_MS = 60000;
 
 const IS_IOS = typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+/** Maps apps find the door best from the full address; pins and partial addresses use the point. */
+const dest = (p) => {
+  const a = p.address || p.label || '';
+  return /^\d+\S*\s.*\b\d{5}$/.test(a) ? encodeURIComponent(a) : `${p.lat},${p.lng}`;
+};
 export const NAV_APPS = {
-  apple: { name: 'Apple Maps', url: (p) => `https://maps.apple.com/?daddr=${p.lat},${p.lng}&dirflg=d` },
-  google: { name: 'Google Maps', url: (p) => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=driving` },
+  apple: { name: 'Apple Maps', url: (p) => `https://maps.apple.com/?daddr=${dest(p)}&dirflg=d` },
+  google: { name: 'Google Maps', url: (p) => `https://www.google.com/maps/dir/?api=1&destination=${dest(p)}&travelmode=driving` },
   waze: { name: 'Waze', url: (p) => `https://waze.com/ul?ll=${p.lat},${p.lng}&navigate=yes` },
 };
 export const navApp = () => { const p = store.getPrefs().navApp; return NAV_APPS[p] ? p : (IS_IOS ? 'apple' : 'google'); };
@@ -83,6 +88,10 @@ export function mountRun(root, opts = {}) {
   // ---- DOM (built once)
   const dirMain = el('a', { class: 'btn run-dir', target: '_blank', rel: 'noopener', id: 'run-dir' }, 'Get directions');
   const dirAlt = el('p', { class: 'run-alt' });
+  const copyRow = el('div', { class: 'copy-row' },
+    el('button', { type: 'button', class: 'btn', id: 'run-copy-addr', onclick: () => copy(ui.addr.textContent, 'Address copied') }, 'Copy address'),
+    el('button', { type: 'button', class: 'btn', id: 'run-copy-live', onclick: () => copy(new URL(`display.html?c=${encodeURIComponent(trip.channelId)}`, shareBase()).href, 'Link copied') }, 'Copy live link'));
+  const copy = async (text, done) => toast((await copyText(text)) ? done : 'Could not copy');
   const ui = {
     top: el('p', { class: 'run-top' }),
     label: el('p', { class: 'run-label' }),
@@ -98,7 +107,7 @@ export function mountRun(root, opts = {}) {
   root.innerHTML = '';
   root.append(
     ui.top,
-    el('article', { class: 'run-card', 'aria-live': 'polite' }, ui.label, ui.name, ui.addr, ui.eta, dirMain, dirAlt),
+    el('article', { class: 'run-card', 'aria-live': 'polite' }, ui.label, ui.name, ui.addr, ui.eta, dirMain, dirAlt, copyRow),
     ui.pick,
     ui.then,
     ui.main,
@@ -236,8 +245,7 @@ export function mountRun(root, opts = {}) {
     dirMain.setAttribute('aria-label', `Directions to ${nameOf(s)} in ${NAV_APPS[pref].name}`);
     dirAlt.innerHTML = '';
     Object.keys(NAV_APPS).filter((k) => k !== pref).forEach((k, i) => {
-      if (i) dirAlt.append(' · ');
-      dirAlt.append(el('a', { href: NAV_APPS[k].url(s), target: '_blank', rel: 'noopener', dataset: { app: k } }, NAV_APPS[k].name));
+            dirAlt.append(el('a', { href: NAV_APPS[k].url(s), target: '_blank', rel: 'noopener', dataset: { app: k } }, NAV_APPS[k].name));
     });
   }
 
@@ -441,18 +449,23 @@ export function mountRun(root, opts = {}) {
   function link(text, fn, id) { return el('button', { type: 'button', class: 'linklike', id, onclick: fn }, text); }
 
   function render() {
+    draw();
+    copyRow.hidden = !/\d/.test(ui.addr.textContent);
+  }
+
+  function draw() {
     const t = prog.track;
     const now = Date.now();
     ui.links.innerHTML = '';
     ui.then.textContent = '';
     ui.main.hidden = false;
     const n = trip.stops.length;
-    const addLinks = (...ls) => ls.filter(Boolean).forEach((l, i) => { if (i) ui.links.append(el('span', { 'aria-hidden': 'true' }, ' · ')); ui.links.append(l); });
+    const addLinks = (...ls) => ls.filter(Boolean).forEach((l) => { ui.links.append(l); });
 
     if (!prog.leader && follow && follow.state !== 'not-started') return renderFollower();
 
     const done = t ? trip.stops.filter((s) => t.status[s.token] === 'visited').length : 0;
-    ui.top.textContent = `${trip.name}${t && t.phase !== 'not-started' && t.phase !== 'finished' ? ` · ${done} of ${n} sung` : ''}${foreign ? ' · Another phone is also leading' : ''}`;
+    ui.top.textContent = `${trip.name}${t && t.phase !== 'not-started' && t.phase !== 'finished' ? `, ${done} of ${n} sung` : ''}${foreign ? '. Another phone is also leading.' : ''}`;
     ui.pick.innerHTML = '';
     ui.pick.hidden = true;
     if (confirm && (prog.leader || !running())) return renderConfirm(addLinks);
@@ -532,7 +545,7 @@ export function mountRun(root, opts = {}) {
       ui.label.textContent = isLive ? 'Next' : 'First house';
       ui.name.textContent = nameOf(s);
       const sec = isLive ? leg(t, t.cur, c.tok) : leg({}, null, c.tok);
-      ui.eta.textContent = `About ${fmtMin(sec)} drive`;
+      ui.eta.textContent = sec < 60 ? 'Under 1 min drive' : `About ${fmtMin(sec)} drive`;
       ui.main.textContent = `Go to ${nameOf(s)}`;
       ui.main.dataset.act = 'go';
     }
@@ -555,7 +568,7 @@ export function mountRun(root, opts = {}) {
     const cur = s.current && byTok(s.current.token);
     const nxt = s.next && byTok(s.next.token);
     const left = Object.keys(s.away || {}).length;
-    ui.top.textContent = `${trip.name} · Following the leader · ${left} to go`;
+    ui.top.textContent = `${trip.name}, ${left} to go`;
     ui.main.hidden = true;
     ui.links.append(link('Lead from this phone', takeOver, 'run-lead'));
     if (s.state === 'finished') {

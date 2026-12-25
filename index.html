@@ -15,7 +15,7 @@
   <meta name="apple-mobile-web-app-title" content="Carol Route">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vollkorn:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="stylesheet" href="css/style.css">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
@@ -40,16 +40,20 @@
       <div id="admin-body">
         <form id="add-stop" class="add-bar" novalidate>
           <div class="field ac">
-            <label for="stop-address" class="sr-only">Add a house address</label>
+            <label for="stop-address" class="sr-only">House address</label>
             <div class="add-row">
-              <input id="stop-address" class="input-big" type="text" autocomplete="off" enterkeyhint="go" placeholder="Add a house address" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="stop-address-list">
+              <input id="stop-address" class="input-big" type="text" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" placeholder="House address" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="stop-address-list">
               <button type="submit" class="btn btn-primary" id="add-stop-btn">Add</button>
             </div>
             <ul class="ac-list" id="stop-address-list" role="listbox" aria-label="Address suggestions" hidden></ul>
           </div>
-          <p class="form-error" id="add-stop-error" role="alert"></p>
-          <button type="button" class="linklike add-paste" id="open-paste">Paste messages or screenshot</button>
+          <div class="form-error" id="add-stop-error" role="alert"></div>
         </form>
+        <input type="file" id="image-file" class="sr-only" accept="image/*" multiple tabindex="-1" aria-hidden="true">
+        <button type="button" class="btn upload-btn" id="upload-image">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 18 5.5-5.5 3.5 3.5 3-3 4.5 4.5"/></svg>
+          Upload image
+        </button>
 
         <p class="plan-sum" id="plan-sum" aria-live="polite" hidden></p>
         <button type="button" class="linklike best-line" id="best-order" hidden></button>
@@ -58,8 +62,7 @@
           <h2 id="stops-h" class="sr-only">Houses in visiting order</h2>
           <ol class="stop-list" id="stop-list" aria-label="Houses in visiting order"></ol>
           <div class="houses-empty" id="houses-empty" hidden>
-            <p>No houses yet. Type an address above.</p>
-            <button type="button" class="linklike" id="load-sample-empty">Or try a sample route</button>
+            <p>No houses yet</p>
           </div>
         </section>
         <p class="sr-only" id="sr-status" aria-live="polite"></p>
@@ -106,7 +109,7 @@
       </div>
       <div class="field-row">
         <div class="field">
-          <label for="route-name">Name families see</label>
+          <label for="route-name">Route name</label>
           <input id="route-name" type="text" autocomplete="off" placeholder="Christmas caroling">
         </div>
         <div class="field">
@@ -114,21 +117,26 @@
           <input id="route-mins" type="number" min="1" max="60" step="1" inputmode="numeric">
         </div>
       </div>
-      <div class="field">
-        <label for="route-provider">Drive times from</label>
-        <select id="route-provider"></select>
-      </div>
       <details class="map-box" id="map-box">
         <summary>Map</summary>
         <div id="map" role="region" aria-label="Route map"></div>
       </details>
       <div class="more-links">
-        <a class="btn btn-ghost btn-left" href="#compare">Compare drive time sources</a>
-        <button type="button" class="btn btn-ghost btn-left" id="open-settings" data-then-close>Google key and backup</button>
-        <button type="button" class="btn btn-ghost btn-left" id="load-sample" data-then-close>Load the sample route</button>
         <button type="button" class="btn btn-ghost btn-left" id="end-run" data-then-close hidden>End the current run</button>
         <button type="button" class="btn btn-danger-ghost btn-left" id="clear-houses" data-then-close>Remove all houses</button>
       </div>
+      <details class="map-box advanced">
+        <summary>Advanced</summary>
+        <div class="advanced-in">
+      <div class="field">
+        <label for="route-provider">Drive times from</label>
+        <select id="route-provider"></select>
+      </div>
+          <a class="btn btn-ghost btn-left" href="#compare">Compare drive time sources</a>
+          <button type="button" class="btn btn-ghost btn-left" id="open-settings" data-then-close>Google key and backup</button>
+          <button type="button" class="btn btn-ghost btn-left" id="load-sample" data-then-close>Load the sample route</button>
+        </div>
+      </details>
       <p class="hint">Your route stays on this device. Map data &copy; OpenStreetMap contributors.</p>
     </div>
   </dialog>
@@ -139,33 +147,27 @@
         <h2 id="share-h" class="sheet-title">Share</h2>
         <button type="button" class="btn btn-ghost icon-btn" data-close aria-label="Close">&times;</button>
       </div>
-      <h3 class="sub">Live page: carolers and families</h3>
-      <p class="hint">One link for everyone. Shows only the current and next house with their addresses, never the whole route.</p>
-      <div class="share-row">
-        <code class="share-url clamp" id="share-general"></code>
-        <button type="button" class="btn btn-small btn-primary" data-copy-target="share-general">Copy</button>
-      </div>
-      <h3 class="sub">Backup leader</h3>
-      <p class="hint">Only for a caroler who may need to take over leading from their phone. It holds every address, so keep it in your group.</p>
-      <div class="share-row">
-        <code class="share-url clamp" id="share-group"></code>
-        <button type="button" class="btn btn-small" id="copy-group-link">Send</button>
-      </div>
+      <h3 class="sub">For families and carolers</h3>
+      <p class="hint">Shows only the house you are at right now.</p>
+      <code class="share-url clamp" id="share-general"></code>
+      <button type="button" class="btn btn-primary btn-big" data-copy-target="share-general">Copy live page link</button>
+      <h3 class="sub">For the person leading the route</h3>
+      <p class="hint">Opens the whole route, with every address, on their phone.</p>
+      <code id="share-group" hidden></code>
+      <button type="button" class="btn btn-big" id="copy-group-link">Send route to leader</button>
     </div>
   </dialog>
 
-  <dialog id="paste-dlg" class="sheet" aria-labelledby="paste-h">
+  <dialog id="found-dlg" class="sheet" aria-labelledby="found-h">
     <div class="sheet-inner">
       <div class="sheet-head">
-        <h2 id="paste-h" class="sheet-title">Add many houses</h2>
+        <h2 id="found-h" class="sheet-title" aria-live="polite">Reading image</h2>
         <button type="button" class="btn btn-ghost icon-btn" data-close aria-label="Close">&times;</button>
       </div>
-      <div class="field">
-        <label for="bulk-text">Or type one address per line. Add a name after a bar: <code>12 Elm St | The Garcias</code></label>
-        <textarea id="bulk-text" rows="4"></textarea>
-      </div>
-      <button type="button" class="btn" id="bulk-go">Look up and add</button>
-      <p class="hint" id="bulk-status" aria-live="polite"></p>
+      <progress id="found-progress" max="100" aria-label="Progress"></progress>
+      <ul id="found-list" class="found-list" aria-label="Addresses found"></ul>
+      <button type="button" class="btn btn-primary btn-big" id="found-add" hidden>Add</button>
+      <button type="button" class="btn btn-big" id="found-retry" hidden>Try another image</button>
     </div>
   </dialog>
 

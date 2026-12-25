@@ -2,7 +2,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  autocomplete, geocode, getMatrix, getRouteLine, photonLabel, PROVIDERS,
+  autocomplete, findHouse, suggestHouses, matchStreet, parseHouse, geocode, getMatrix, getRouteLine, photonLabel, PROVIDERS,
   buildPhotonUrl, buildNominatimUrl, parseValhallaMatrix, haversineMeters, decodePolyline,
 } from '../js/geo.js';
 
@@ -330,4 +330,41 @@ test('getMatrix(osrm) with 100 points sends one plain request', async () => {
   await getMatrix(grid(100), { provider: 'osrm' });
   assert.equal(calls.length, 1);
   assert.ok(!calls[0].url.includes('sources='));
+});
+
+// ---------- exact house lookup ----------
+
+const house = (num, street, city, zip, lat = 45.4) => photonFeature({ housenumber: num, street, city, state: 'Oregon', countrycode: 'US', postcode: zip }, -122.6, lat);
+
+test('matchStreet compares direction, name and suffix', () => {
+  assert.deepEqual(matchStreet(parseHouse('3611 SE Concord Rd, Portland').rest, 'Southeast Concord Road'), ['portland']);
+  assert.equal(matchStreet(parseHouse('3611 NE Concord Rd').rest, 'Southeast Concord Road'), null);
+  assert.equal(matchStreet(parseHouse('3611 SE Concord Ct').rest, 'Southeast Concord Road'), null);
+  assert.equal(matchStreet(parseHouse('3611 SE Concord Rd').rest, 'Southeast Hager Lane'), null);
+  assert.deepEqual(matchStreet(parseHouse('3611 se conc').rest, 'Southeast Concord Road', true), []);
+});
+
+test('findHouse never swaps in a neighbor: falls through to the Census', async () => {
+  mockFetch((url) => (/photon/.test(url)
+    ? { body: { features: [house('3811', 'Southeast Concord Road', 'Portland', '97267')] } }
+    : { body: { result: { addressMatches: [{ matchedAddress: '3611 SE CONCORD RD, PORTLAND, OR, 97267', coordinates: { x: -122.62, y: 45.41 } }] } } }));
+  assert.deepEqual(await findHouse('3611 SE Concord Rd Apt 4, Portland, OR 97267'), { label: '3611 SE Concord Rd, Apt 4, Portland, OR 97267', lat: 45.41, lng: -122.62, source: 'census' });
+});
+
+test('findHouse marks a street-only answer as approximate', async () => {
+  mockFetch((url) => (/photon/.test(url) ? { body: { features: [house('', 'Southeast Concord Road', 'Portland', '97267')] } }
+    : /census/.test(url) ? { body: { result: { addressMatches: [] } } } : { body: [] }));
+  const r = await findHouse('99999 SE Concord Rd');
+  assert.equal(r.approx, true);
+  assert.equal(r.label, '99999 SE Concord Rd, Portland, OR 97267');
+});
+
+test('findHouse respects the typed city', async () => {
+  mockFetch((url) => (/photon/.test(url) ? { body: { features: [house('415', 'West 6th Street', 'Medford', '97501'), house('415', 'West 6th Street', 'Portland', '97209', 45.6)] } } : { body: [] }));
+  assert.equal((await findHouse('415 W 6th St, Portland OR')).lat, 45.6);
+});
+
+test('suggestHouses keeps the typed number and drops other houses', async () => {
+  mockFetch(() => ({ body: { features: [house('3611', 'Southeast Hager Lane', 'Portland', '97267'), house('3811', 'Southeast Concord Road', 'Portland', '97267')] } }));
+  assert.deepEqual((await suggestHouses('3611 se concord')).map((x) => x.label), ['3611 SE Concord Rd, Portland, OR']);
 });

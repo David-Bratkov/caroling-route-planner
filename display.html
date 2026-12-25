@@ -11,14 +11,13 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vollkorn:wght@600;700&display=swap">
   <link rel="stylesheet" href="css/style.css">
   <script type="module" src="js/display.js"></script>
   <script>try{document.documentElement.dataset.theme=localStorage.getItem("carol-theme")==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
   <script type="module" src="js/theme.js"></script>
 </head>
 <body class="display-page">
-  <div class="snow" aria-hidden="true"></div>
   <main class="live" id="display" data-tone="waiting">
     <p class="live-top" id="d-route"></p>
     <p class="live-you" id="d-you" hidden></p>
@@ -34,7 +33,10 @@
       <p class="run-addr" id="d-now-addr"></p>
       <p class="run-eta" id="d-now-eta"></p>
       <a class="btn run-dir" id="d-dir" target="_blank" rel="noopener" hidden>Get directions</a>
-      <p class="run-alt"><button type="button" class="linklike" id="d-copy" hidden>Copy address</button></p>
+      <div class="copy-row">
+        <button type="button" class="btn" id="d-copy" hidden>Copy address</button>
+        <button type="button" class="btn" id="d-copy-link">Copy page link</button>
+      </div>
     </article>
 
     <article class="live-next" id="d-next" hidden aria-live="polite">

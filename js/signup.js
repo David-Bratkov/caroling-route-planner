@@ -1,7 +1,7 @@
 // Sign-up form for families who want the carolers to visit (signup.html).
 // Four things only: address (autofill), home-from time, please-come-before time, optional name.
 // Sends JSON to the n8n webhook, which validates it and stores a row in the carol_signups data table.
-import { autocomplete, geocode } from './geo.js';
+import { suggestHouses, findHouse } from './geo.js';
 
 const ENDPOINT = 'https://n8n.bratkov.digital/webhook/carol-signup';
 const BIAS = { lat: 45.52, lng: -122.68 }; // Portland area
@@ -134,15 +134,8 @@ function renderList() {
 function choose(i) {
   const r = results[i];
   if (!r) return;
-  // Photon often knows the street but not the house number: keep the number they typed.
-  const num = addr.value.match(/^\s*(\d+[A-Za-z]?)\s/);
-  if (num && !/^\d/.test(r.label)) {
-    addr.value = `${num[1]} ${r.label}`;
-    picked = null; // geocode the full text on send
-  } else {
-    picked = { label: r.label, lat: r.lat, lng: r.lng };
-    addr.value = r.label;
-  }
+  addr.value = r.label;
+  picked = r.lat == null ? null : { label: r.label, lat: r.lat, lng: r.lng }; // null: looked up on send
   closeList();
   showError('');
 }
@@ -155,7 +148,7 @@ addr.addEventListener('input', () => {
     acCtl?.abort();
     acCtl = new AbortController();
     try {
-      results = (await autocomplete(q, { bias: BIAS, signal: acCtl.signal, limit: 5 })).filter((r) => r && r.label);
+      results = (await suggestHouses(q, { bias: BIAS, signal: acCtl.signal, limit: 5 })).filter((r) => r && r.label);
       active = -1;
       if (addr.value.trim() === q && document.activeElement === addr) renderList();
     } catch { /* offline or aborted: typed text still works */ }
@@ -174,8 +167,8 @@ addr.addEventListener('blur', () => setTimeout(closeList, 150));
 async function locate(text) {
   if (picked && picked.label === text) return picked;
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 6000);
-  try { return await geocode(text, { bias: BIAS, signal: ctl.signal }); } catch { return null; } finally { clearTimeout(timer); }
+  const timer = setTimeout(() => ctl.abort(), 9000);
+  try { return await findHouse(text, { bias: BIAS, signal: ctl.signal }); } catch { return null; } finally { clearTimeout(timer); }
 }
 
 form.addEventListener('submit', async (e) => {

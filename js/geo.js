@@ -180,8 +180,13 @@ export function decodePolyline(str, precision = 6) {
 
 // ---------- autocomplete / geocode ----------
 
-async function photonSearch(query, { bias, signal, limit = 6 } = {}) {
+async function photonFeatures(query, { bias, signal, limit = 6 } = {}) {
   const data = await fetchJson(buildPhotonUrl(query, { bias, limit }), { label: 'Photon', signal });
+  return data.features || [];
+}
+
+async function photonSearch(query, { bias, signal, limit = 6 } = {}) {
+  const data = { features: await photonFeatures(query, { bias, signal, limit }) };
   const results = (data.features || []).map((f) => ({
     label: photonLabel(f.properties),
     lat: f.geometry.coordinates[1],
@@ -284,6 +289,215 @@ export async function geocode(text, { provider = 'photon', signal, bias } = {}) 
     return { label: stripUSA(p.formattedAddress || p.displayName || q), lat: p.location.lat(), lng: p.location.lng(), source: 'google' };
   }
   throw new Error(`Unknown geocode provider: ${provider}`);
+}
+
+// ---------- exact house lookup ----------
+// The free map often knows a street but not the house, and then answers with the bare street or a
+// neighbor. A caroling stop must be the right door, so these only accept the number that was typed.
+
+const CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
+const DIRS = { n: 'north', s: 'south', e: 'east', w: 'west', ne: 'northeast', nw: 'northwest', se: 'southeast', sw: 'southwest' };
+const DIR_WORDS = new Set(Object.values(DIRS));
+const SUFFIXES = {
+  st: 'street', str: 'street', saint: 'street', ave: 'avenue', av: 'avenue', rd: 'road', dr: 'drive', ln: 'lane', ct: 'court',
+  blvd: 'boulevard', pl: 'place', ter: 'terrace', terr: 'terrace', cir: 'circle', pkwy: 'parkway', hwy: 'highway', lp: 'loop',
+  trl: 'trail', sq: 'square', aly: 'alley', cv: 'cove', pt: 'point', xing: 'crossing', cres: 'crescent',
+};
+const SUFFIX_WORDS = new Set([...Object.values(SUFFIXES), 'way', 'loop', 'trail', 'row', 'ridge', 'view']);
+const UNIT_RE = /[,\s]+(?:(?:apt|apartment|unit|ste|suite)\b\.?\s*#?\s*|#\s*)([\w-]+)/i;
+const HOUSE_RE = /^\s*(\d{1,6}(?:-\d{1,5})?[a-z]?)\s+(?=\S)/i;
+
+const words = (t) => String(t || '').toLowerCase().replace(/[.']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean)
+  .map((w) => DIRS[w] || SUFFIXES[w] || w);
+const splitDir = (ws) => (ws.length > 1 && DIR_WORDS.has(ws[0]) ? [ws[0], ws.slice(1)] : ['', ws]);
+
+/** "1301 NW Lovejoy St Apt 4, Portland" -> { num, street words, unit, text without the unit }, or null. */
+export function parseHouse(text) {
+  let t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!HOUSE_RE.test(t)) {
+    // "The Millers, 1301 NW Lovejoy St": start at the house number.
+    const m = t.match(/[,:\s](\d{1,6}[a-z]?\s+(?:(?:n|s|e|w|ne|nw|se|sw|north|south|east|west)\b\.?\s+)?[\p{L}\d]+.*)$/iu);
+    if (!m) return null;
+    t = m[1];
+  }
+  const u = t.match(UNIT_RE);
+  if (u) t = t.replace(UNIT_RE, '');
+  const num = t.match(HOUSE_RE);
+  if (!num) return null;
+  return { num: num[1].toLowerCase(), rest: words(t.slice(num[0].length)), unit: u ? u[1] : '', text: t };
+}
+
+/**
+ * Does the typed text name this street? Returns the words left over after it (city, state, ZIP),
+ * or null. partial: the last typed word may be unfinished (search as you type).
+ */
+export function matchStreet(rest, street, partial = false) {
+  const [td, tw] = splitDir(rest);
+  const [hd, hw] = splitDir(words(street));
+  if (!tw.length || !hw.length || (td && hd && td !== hd)) return null;
+  const suffixAt = hw.length > 1 ? hw.findLastIndex((w) => SUFFIX_WORDS.has(w)) : -1;
+  const core = suffixAt > 0 ? hw.slice(0, suffixAt) : hw;
+  for (let i = 0; i < core.length; i++) {
+    if (tw[i] === core[i]) continue;
+    if (partial && i === tw.length - 1 && core[i].startsWith(tw[i])) return [];
+    return partial && i >= tw.length ? [] : null;
+  }
+  let left = tw.slice(core.length);
+  if (left.length && SUFFIX_WORDS.has(left[0])) {
+    if (suffixAt > 0 && hw[suffixAt] !== left[0]) return null;
+    left = left.slice(1);
+  }
+  return left;
+}
+
+const STATE_WORDS = new Set(['usa', 'us', ...Object.keys(US_STATES).filter((x) => !x.includes(' ') && x !== 'washington'), ...Object.values(US_STATES).map((x) => x.toLowerCase())]);
+function placeMatches(left, city, zip) {
+  // "or" and "wa" are state words here, never part of a city
+  const tail = left.filter((w) => !STATE_WORDS.has(w));
+  if (!tail.length) return true;
+  if (zip && tail.includes(String(zip).slice(0, 5))) return true;
+  const c = words(city);
+  return c.length > 0 && c.every((w) => tail.includes(w));
+}
+
+const cityOf = (p) => p.city || p.town || p.village || p.locality || p.district || '';
+const streetOf = (p) => p.street || (p.type === 'street' ? p.name : '') || '';
+const placeLabel = (street, unit, city, state, zip) => [street, unit && `Apt ${unit}`, city, [state, zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+
+/** "Southeast Concord Road" -> "SE Concord Rd": shorter on a phone, and how people write it. */
+const SHORT_DIR = Object.fromEntries(Object.entries(DIRS).map(([k, v]) => [v, k.toUpperCase()]));
+const SHORT_SUFFIX = { street: 'St', avenue: 'Ave', road: 'Rd', drive: 'Dr', lane: 'Ln', court: 'Ct', boulevard: 'Blvd', place: 'Pl', terrace: 'Ter', circle: 'Cir', parkway: 'Pkwy' };
+export function shortStreet(street) {
+  const w = String(street).split(' ');
+  if (w.length > 2 && SHORT_DIR[w[0].toLowerCase()]) w[0] = SHORT_DIR[w[0].toLowerCase()];
+  const last = w.length - 1;
+  if (last > 0 && SHORT_SUFFIX[w[last].toLowerCase()]) w[last] = SHORT_SUFFIX[w[last].toLowerCase()];
+  return w.join(' ');
+}
+
+// Carolers drive there: a match hundreds of miles away is a same-named street, not the house.
+const FAR_M = 200000;
+const isNear = (p, bias) => !bias || haversineMeters(p, bias) <= FAR_M;
+
+/** Photon answers sorted into houses with the typed number, and streets that match without it. */
+function sortFeatures(features, h, partial, bias) {
+  const exact = [], streets = [];
+  for (const f of features) {
+    const p = f.properties || {};
+    const street = streetOf(p);
+    const left = street ? matchStreet(h.rest, street, partial) : null;
+    if (!left) continue;
+    const hit = {
+      num: String(p.housenumber || '').toLowerCase(), street: shortStreet(street), left, city: cityOf(p), state: stateAbbr(p.state, p.countrycode), zip: p.postcode || '',
+      lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], mailCity: !!p.city,
+    };
+    if (!isNear(hit, bias)) continue;
+    (hit.num === h.num ? exact : streets).push(hit);
+  }
+  return { exact, streets };
+}
+
+/** US Census address lookup: free, no key, knows nearly every US house. No CORS, so JSONP in the browser. */
+let censusSeq = 0;
+async function censusSearch(address, { signal } = {}) {
+  const params = new URLSearchParams({ benchmark: 'Public_AR_Current', address });
+  let data;
+  if (typeof document === 'undefined') {
+    params.set('format', 'json');
+    data = await fetchJson(`${CENSUS_URL}?${params}`, { label: 'Census', signal });
+  } else {
+    throwIfAborted(signal);
+    data = await new Promise((resolve, reject) => {
+      const cb = `__carolCensus${++censusSeq}`;
+      const s = document.createElement('script');
+      const end = (fn, v) => { clearTimeout(timer); s.remove(); window[cb] = () => {}; if (signal) signal.removeEventListener('abort', stop); fn(v); };
+      const stop = () => end(reject, abortError());
+      const timer = setTimeout(() => end(reject, new Error('Census: timed out')), 10000);
+      window[cb] = (d) => end(resolve, d);
+      s.onerror = () => end(reject, new Error('Census: network error'));
+      if (signal) signal.addEventListener('abort', stop);
+      params.set('format', 'jsonp');
+      params.set('callback', cb);
+      s.src = `${CENSUS_URL}?${params}`;
+      document.head.append(s);
+    });
+  }
+  return ((data.result && data.result.addressMatches) || []).map((m) => ({ text: m.matchedAddress, lat: m.coordinates.y, lng: m.coordinates.x }));
+}
+
+/** "3611 SE CONCORD RD, PORTLAND, OR, 97267" -> "3611 SE Concord Rd, Portland, OR 97267" */
+export function tidyCensus(text, unit = '') {
+  const [street = '', city = '', state = '', zip = ''] = String(text).split(',').map((x) => x.trim());
+  const cap = (t) => t.split(' ').map((w) => (DIRS[w.toLowerCase()] ? w.toUpperCase() : /^\d/.test(w) ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())).join(' ');
+  return placeLabel(cap(street), unit, cap(city), state.toUpperCase(), zip);
+}
+
+/**
+ * Find one house. Returns { label, lat, lng, source }, or null. When only the street is known the
+ * result has approx: true (a point on that street): ask before using it.
+ */
+export async function findHouse(text, { bias, signal } = {}) {
+  const h = parseHouse(text);
+  if (!h) return geocode(text, { provider: 'photon', bias, signal });
+  const rethrow = (e) => { if (signal && signal.aborted) throw e; return []; };
+  let down = 0;
+  const ask = () => photonFeatures(h.text, { bias, signal, limit: 10 });
+  const features = await ask().catch(async (e) => { rethrow(e); await sleep(900, signal); return ask(); }) // busy servers answer the second time
+    .catch((e) => { down++; return rethrow(e); });
+  const { exact, streets } = sortFeatures(features, h, false, bias);
+  const good = exact.find((x) => placeMatches(x.left, x.city, x.zip));
+  if (good) return { label: placeLabel(`${good.num.toUpperCase()} ${good.street}`, h.unit, good.city, good.state, good.zip), lat: good.lat, lng: good.lng, source: 'photon' };
+
+  // With no city typed, try the ZIP codes this street runs through, nearest first.
+  const known = [...exact, ...streets];
+  const bare = !/\b\d{5}(-\d{4})?\s*$/.test(h.text) && (known.length ? known.some((x) => !x.left.filter((w) => !STATE_WORDS.has(w)).length) : !/,/.test(h.text));
+  const zips = [...new Set(streets.map((x) => x.zip).filter(Boolean))].slice(0, 4);
+  const byZip = (list) => list.map((z) => `${h.num} ${streets[0].street}, ${z}`);
+  // A neighborhood name the Census does not know ("Jennings Lodge") still has a ZIP on the map.
+  const queries = bare && zips.length ? byZip(zips) : [h.text, ...byZip([...new Set(streets.filter((x) => x.zip && placeMatches(x.left, x.city, x.zip)).map((x) => x.zip))].slice(0, 3))];
+  for (const q of queries) {
+    const found = (await censusSearch(q, { signal }).catch((e) => { down++; return rethrow(e); }))
+      .filter((m) => { const c = parseHouse(m.text); return c && c.num === h.num && isNear(m, bias) && matchStreet(h.rest, m.text.split(',')[0].replace(HOUSE_RE, '')); });
+    if (bias) found.sort((a, b) => haversineMeters(a, bias) - haversineMeters(b, bias));
+    if (found[0]) return { label: tidyCensus(found[0].text, h.unit), lat: found[0].lat, lng: found[0].lng, source: 'census' };
+  }
+
+  const nomi = await fetchJson(buildNominatimUrl(h.text), { label: 'Nominatim', signal }).catch((e) => { down++; return rethrow(e); });
+  const n = Array.isArray(nomi) && nomi[0];
+  if (n && n.address && isNear({ lat: +n.lat, lng: +n.lon }, bias) && String(n.address.house_number || '').toLowerCase() === h.num && matchStreet(h.rest, n.address.road)) {
+    const a = n.address;
+    return { label: placeLabel(`${a.house_number} ${shortStreet(a.road)}`, h.unit, a.city || a.town || a.village || a.suburb || '', stateAbbr(a.state, a.country_code), a.postcode), lat: +n.lat, lng: +n.lon, source: 'nominatim' };
+  }
+
+  const near = streets.find((x) => placeMatches(x.left, x.city, x.zip)) || streets[0];
+  if (near) {
+    const label = near.left.length ? placeLabel(h.text, h.unit) : placeLabel(`${h.num.toUpperCase()} ${near.street}`, h.unit, near.city, near.state, near.zip);
+    return { label, lat: near.lat, lng: near.lng, source: 'street', approx: true };
+  }
+  if (down >= 3) throw new Error('No connection. Try again.');
+  return null;
+}
+
+/** Search as you type for houses: never offers a different house number than the one typed. */
+export async function suggestHouses(query, { bias, signal, limit = 5 } = {}) {
+  const h = /^\s*\d/.test(query) ? parseHouse(query) : null;
+  if (!h || !h.rest.length) return /^\s*\d+[a-z]?\s*$/i.test(query) ? [] : photonSearch(String(query).trim(), { bias, signal, limit });
+  let { exact, streets } = sortFeatures(await photonFeatures(h.text, { bias, signal, limit: 16 }), h, true, bias);
+  if (!exact.length && !streets.length && h.rest.join('').length > 2) { // half-typed: look for the street alone
+    ({ exact, streets } = sortFeatures(await photonFeatures(h.text.replace(HOUSE_RE, ''), { bias, signal, limit: 16 }), h, true, bias));
+  }
+  const fits = (x) => placeMatches(x.left, x.city, x.zip) || x.left.some((w) => words(x.city).some((c) => c.startsWith(w)) || x.zip.startsWith(w));
+  // One street runs through several neighborhoods: offer it once, under its real city if known.
+  const once = [];
+  for (const x of streets.filter(fits)) {
+    const i = once.findIndex((y) => y.street === x.street && haversineMeters(x, y) < 8000);
+    if (i < 0) once.push(x); else if (x.mailCity && !once[i].mailCity) once[i] = x;
+  }
+  const out = [
+    ...exact.filter(fits).map((x) => ({ label: placeLabel(`${x.num.toUpperCase()} ${x.street}`, h.unit, x.city, x.state, x.zip), lat: x.lat, lng: x.lng, source: 'photon' })),
+    ...once.filter((x) => !exact.some((y) => y.street === x.street && haversineMeters(x, y) < 8000)).map((x) => ({ label: placeLabel(`${h.num.toUpperCase()} ${x.street}`, h.unit, x.city, x.state, ''), lat: null, lng: null, source: 'street' })),
+  ];
+  return dedupeResults(out).slice(0, limit);
 }
 
 // ---------- Google loader ----------

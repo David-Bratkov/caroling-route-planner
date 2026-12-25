@@ -72,3 +72,6 @@ export function openDialog(d) {
   if (!d) return;
   if (typeof d.showModal === 'function') { if (!d.open) d.showModal(); } else d.setAttribute('open', '');
 }
+
+/** Where shared links point: the private self-hosted copy hands out the public site, which anyone can open. */
+export const shareBase = () => (/\.ts\.net$/i.test(location.hostname) ? 'https://david-bratkov.github.io/caroling-route-planner/' : location.href);

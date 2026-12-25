@@ -94,6 +94,12 @@ $('d-copy').addEventListener('click', async () => {
   toast((await copyText(a)) ? 'Address copied' : 'Could not copy');
 });
 
+$('d-copy-link').addEventListener('click', async () => {
+  const u = new URL(location.href);
+  for (const k of [...u.searchParams.keys()]) if (k !== 'c') u.searchParams.delete(k); // never pass on a family's own link
+  toast((await copyText(u.href)) ? 'Link copied' : 'Could not copy');
+});
+
 // Keep the screen awake (phones on the dashboard or propped on a windowsill).
 let lock = null;
 async function wake() {
