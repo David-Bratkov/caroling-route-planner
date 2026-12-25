@@ -16,7 +16,8 @@ import { ENDED, HOST, call, leaderTransport, packLink, readAccess, saveAccess } 
 import { createRouteMap } from './map.js';
 import { movableSlots, moveBy, moveTo } from './order.js';
 import { PRIVATE } from './config.js';
-import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, shareBase } from './ui.js';
+import { qrCode } from './qr.js';
+import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, carolLink } from './ui.js';
 
 const fmtMiles = (m) => (m == null || !Number.isFinite(m) ? 'n/a' : `${(m / 1609.344).toFixed(1)} mi`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -997,13 +998,14 @@ function reorder(route, stops, movedId) {
 
 // ------------------------------------------------------------------ share sheet
 
-/** The one live page for carolers and families: the current house only. */
-function displayUrl(channelId) {
-  const u = new URL('display.html', shareBase());
-  u.hash = '';
-  u.search = '';
-  u.searchParams.set('c', channelId);
-  return u.toString();
+function showShareLink(link) {
+  setText('#share-general', link);
+  const send = $('#share-send');
+  send.hidden = typeof navigator.share !== 'function';
+  send.onclick = () => { navigator.share({ title: 'Caroling', url: link }).catch(() => { /* closed again */ }); };
+  const box = $('#share-qr');
+  box.replaceChildren();
+  qrCode(link, 'QR code for the caroling link').then((svg) => { if ($('#share-general').textContent === link) box.replaceChildren(svg); }).catch(() => { /* the link itself is there */ });
 }
 
 function openShare() {
@@ -1013,7 +1015,7 @@ function openShare() {
   if (!validStops(route).length) { toast('Add houses first.'); return; }
   ensureIds(route);
   persist();
-  setText('#share-general', displayUrl(route.channelId));
+  showShareLink(carolLink(route.channelId));
   openDialog(dlg);
 }
 

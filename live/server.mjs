@@ -2,10 +2,11 @@
 // The live part only holds the newest status of a run and passes it on.
 // The status arrives sealed (js/live.js): this process cannot read it, holds no secret, and never
 // logs addresses, codes, passes or IPs. One file, no packages. See README.md.
-//   POST /live/write           { pass, topic, message }  only the approved leader, see below
+//   POST /live/write           { pass, topic, message, done }  only the approved leader, see below
 //   GET  /live/stream/<topic>  Server-Sent Events, <topic> is a one-way hash of the code in the link
 //   GET  /live/now/<topic>     the same once, for phones where the stream does not work
 //   GET  /live/health
+//   GET  /live/run              yes or no, only from inside the container (update.sh)
 //
 // Who may write: David's server signs a pass for the phone he approved, for one topic, and this
 // service checks it with the public key. A pass counts for 2 minutes and the phone keeps getting a
@@ -20,9 +21,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const TOPIC = /^[A-Za-z0-9_-]{43}$/;
 const PASS = /^(\d{13})\.([A-Za-z0-9+/_=-]{300,400})$/; // time it was given, RSA-2048 signature
 const MESSAGE = /^[A-Za-z0-9_-]{40,16384}$/;
-const KEEP_MS = 3 * 3600e3; // pages refuse anything older than 90 minutes anyway
+const KEEP_MS = 12 * 3600e3; // pages refuse anything older than 90 minutes, except "finished"
+const RUN_MS = 90 * 60e3; // a run nobody finished counts as over after this
 const FRESH_MS = 2 * 60e3;
 const LONGEST_MS = 3 * 3600e3;
+
+const NOT_FOUND = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Page not found</title><body style="font:18px/1.5 system-ui;margin:3rem 1.5rem"><h1>Page not found</h1><p>Please open the full link you were sent.</p></body></html>';
 
 /** The pages (made by build.mjs). Only files in its list exist, whatever the path says. */
 export function pages(dir) {
@@ -33,16 +37,16 @@ export function pages(dir) {
     else if (!list.has(path) && list.has(path + '.html')) path += '.html';
     const f = list.get(path);
     const head = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' };
-    if (!f || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(404, { ...head, 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }).end('Not found'); return; }
+    if (!f || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(404, { ...head, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }).end(NOT_FOUND); return; }
     const gzip = f.gzip && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     const etag = `"${f.etag}${gzip ? '-g' : ''}"`;
     // vendor/ has the version in its names. Everything else is checked on every load, so a fix shows at once.
     Object.assign(head, { ETag: etag, Vary: 'Accept-Encoding', 'Cache-Control': path.startsWith('/vendor/') ? 'public, max-age=31536000, immutable' : 'no-cache' });
-    if (f.policy) Object.assign(head, { 'Content-Security-Policy': f.policy, 'Permissions-Policy': 'geolocation=(self), screen-wake-lock=(self), camera=(), microphone=(), payment=()' });
+    if (f.policy) Object.assign(head, { 'X-Robots-Tag': 'noindex', 'Content-Security-Policy': f.policy, 'Permissions-Policy': 'geolocation=(self), screen-wake-lock=(self), camera=(), microphone=(), payment=()' });
     if ((req.headers['if-none-match'] || '').split(/,\s*/).some((x) => x.replace(/^W\//, '') === etag)) { res.writeHead(304, head).end(); return; }
     res.writeHead(200, { ...head, 'Content-Type': f.type, 'Content-Length': gzip ? f.gzip : f.size, ...(gzip ? { 'Content-Encoding': 'gzip' } : {}) });
     if (req.method === 'HEAD') { res.end(); return; }
-    createReadStream(join(dir, 'site', path) + (gzip ? '.gzip' : '')).on('error', () => res.destroy()).pipe(res);
+    createReadStream(join(dir, 'site', f.file || path) + (gzip ? '.gzip' : '')).on('error', () => res.destroy()).pipe(res);
   };
 }
 
@@ -97,7 +101,7 @@ export function liveService({ publicKey, homeUrl = '', file = null, origins = ne
     if (!b || typeof b.pass !== 'string' || !PASS.test(b.pass) || typeof b.topic !== 'string' || !TOPIC.test(b.topic) || typeof b.message !== 'string' || !MESSAGE.test(b.message)) return reply(400, 'bad request');
     if (!(await allowed(b.pass, b.topic))) return reply(403, 'not allowed');
     kept.delete(b.topic);
-    kept.set(b.topic, { message: b.message, at: now() });
+    kept.set(b.topic, { message: b.message, at: now(), done: b.done === true });
     while (kept.size > 5) kept.delete(kept.keys().next().value);
     save();
     tell(b.topic);
@@ -112,6 +116,8 @@ export function liveService({ publicKey, homeUrl = '', file = null, origins = ne
     const ip = String((req.headers['x-forwarded-for'] || '').split(',').pop().trim() || 'local').slice(0, 64);
     if (origin && !origins.has(origin)) return reply(403, 'not allowed');
     if (req.url === '/live/health') return reply(200, null);
+    // For update.sh inside the container: is a run on? Not for anyone coming through Caddy.
+    if (req.url === '/live/run' && !req.headers['x-forwarded-for']) return res.writeHead(200, { ...head, 'Content-Type': 'text/plain' }).end([...kept.values()].some((k) => !k.done && now() - k.at < RUN_MS) ? 'yes' : 'no');
     if (req.url === '/live/write') {
       if (req.method === 'OPTIONS') return res.writeHead(204, { ...head, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Max-Age': '600' }).end();
       if (req.method !== 'POST') return reply(404, 'not found');

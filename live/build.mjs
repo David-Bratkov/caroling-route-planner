@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 const [src, out] = process.argv.slice(2).map((x) => resolve(x));
@@ -19,7 +20,7 @@ const files = PAGES.concat(FOLDERS.flatMap((f) => { try { return readdirSync(joi
 // Exactly the addresses the pages use. Inline scripts only by their hash.
 const policy = (html) => [
   "default-src 'self'",
-  `script-src 'self' 'wasm-unsafe-eval' ${[...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`).join(' ')} https://unpkg.com/leaflet@1.9.4/ https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/ https://geocoding.geo.census.gov https://maps.googleapis.com https://maps.gstatic.com`,
+  `script-src 'self' 'wasm-unsafe-eval' ${[...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`).join(' ')} https://unpkg.com/leaflet@1.9.4/ https://geocoding.geo.census.gov https://maps.googleapis.com https://maps.gstatic.com`,
   "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com",
   'font-src https://fonts.gstatic.com',
@@ -39,6 +40,9 @@ for (const f of files) {
   if (extname(f) === '.html') x.policy = policy(body.toString());
   list['/' + f] = x;
 }
+const { WORD } = await import(pathToFileURL(join(src, 'js/config.js')));
+if (!/^[a-z0-9-]{2,30}$/.test(WORD) || list['/' + WORD]) throw new Error('bad WORD in js/config.js');
+list['/' + WORD] = { ...list['/display.html'], file: '/display.html' }; // the carolers' link
 writeFileSync(join(out, 'site.json'), JSON.stringify(list));
 for (const f of ['server.mjs', 'public-key.pem', 'package.json']) cpSync(join(src, 'live', f), join(out, f));
 console.log(`${files.length} files`);

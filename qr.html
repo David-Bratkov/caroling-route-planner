@@ -10,7 +10,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700&family=Inter:wght@500;600&display=swap">
-  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k" crossorigin="anonymous"></script>
   <style>
     /* Printable poster: always black on white, fits one Letter/A4 page. */
     @page { size: auto; margin: 12mm; }
@@ -35,23 +34,14 @@
   </main>
   <script type="module">
     import { SITE } from './js/config.js';
-    (function () {
-      // Always the public form, so the poster works for everyone.
-      var FORM = SITE + 'signup';
-      var short = FORM.replace(/^https:\/\//, '');
-      var u = document.getElementById('url');
-      u.textContent = short.split('/')[0] + '/';
-      u.appendChild(document.createElement('wbr'));
-      u.appendChild(document.createTextNode(short.split('/').slice(1).join('/')));
-      var box = document.getElementById('qr');
-      if (typeof qrcode !== 'function') { box.innerHTML = '<p class="err">QR code could not load. Use the link below.</p>'; return; }
-      var qr = qrcode(0, 'M');
-      qr.addData(FORM);
-      qr.make();
-      box.innerHTML = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
-      var svg = box.querySelector('svg');
-      if (svg) { svg.setAttribute('aria-hidden', 'true'); svg.removeAttribute('width'); svg.removeAttribute('height'); }
-    })();
+    import { qrCode } from './js/qr.js';
+    // Always the public form, so the poster works for everyone.
+    const form = SITE + 'signup';
+    const short = form.replace(/^https:\/\//, '');
+    document.getElementById('url').append(short.split('/')[0] + '/', document.createElement('wbr'), short.split('/').slice(1).join('/'));
+    const box = document.getElementById('qr');
+    qrCode(form, 'QR code for the sign-up form').then((svg) => { svg.setAttribute('aria-hidden', 'true'); box.append(svg); })
+      .catch(() => { box.innerHTML = '<p class="err">QR code could not load. Use the link below.</p>'; });
   </script>
 </body>
 </html>

@@ -16,7 +16,7 @@
 import { readAccess, passFor } from './access.js';
 import { buildStatus, publishStatus, subscribe } from './live.js';
 import * as store from './store.js';
-import { el, fmtTime, fmtMin, toast, copyText, metersBetween, shareBase } from './ui.js';
+import { el, fmtTime, fmtMin, toast, copyText, metersBetween, carolLink } from './ui.js';
 
 const ARRIVE_M = 80;
 const FIRST_LEG_SEC = 600; // drive to a first house when neither the start nor location is known
@@ -92,7 +92,7 @@ export function mountRun(root, opts = {}) {
   const dirAlt = el('p', { class: 'run-alt' });
   const copyRow = el('div', { class: 'copy-row' },
     el('button', { type: 'button', class: 'btn', id: 'run-copy-addr', onclick: () => copy(ui.addr.textContent, 'Address copied') }, 'Copy address'),
-    el('button', { type: 'button', class: 'btn', id: 'run-copy-live', onclick: () => copy(new URL(`display.html?c=${encodeURIComponent(trip.channelId)}`, shareBase()).href, 'Link copied') }, 'Copy live link'));
+    el('button', { type: 'button', class: 'btn', id: 'run-copy-live', onclick: () => copy(carolLink(trip.channelId), 'Link copied') }, 'Copy live link'));
   const copy = async (text, done) => toast((await copyText(text)) ? done : 'Could not copy');
   const ui = {
     top: el('p', { class: 'run-top' }),

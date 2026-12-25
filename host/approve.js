@@ -1,4 +1,5 @@
-import { SITE } from '../js/config.js';
+import { SITE, WORD } from '../js/config.js';
+import { qrCode } from '../js/qr.js';
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
 const when = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
@@ -132,11 +133,16 @@ function view() {
   else line.textContent = now.leader.name + (seen.screen === 'away' ? ' is in ' : ' is on the ') + SCREENS[seen.screen] + (SHEETS[seen.sheet] ? ', ' + SHEETS[seen.sheet] + ' is open' : '') + '. Last seen ' + ago(Math.max(seen.at, list.at)) + '.';
   if (any && list.state.routes[0].channelId !== channel) {
     channel = list.state.routes[0].channelId;
-    const f = el('iframe'); f.title = 'The caroling page'; f.src = SITE + 'display.html?c=' + encodeURIComponent(channel);
+    const f = el('iframe'); f.title = 'The caroling page'; const link = f.src = SITE + WORD + '#' + channel;
+    $('all-link').textContent = link;
+    $('all-send').hidden = typeof navigator.share !== 'function';
+    $('all-send').onclick = () => { navigator.share({ title: 'Caroling', url: link }).catch(() => {}); };
+    qrCode(link, 'QR code for the caroling link').then((svg) => { if (channel && $('all-link').textContent === link) $('all-qr').replaceChildren(svg); }).catch(() => {});
     if ($('p-all').querySelector('iframe')) $('p-all').querySelector('iframe').remove();
     $('p-all').append(f);
   }
   $('all-none').hidden = !!any;
+  $('all-share').hidden = !any;
   if (mode === 'replay') { box.dataset.mode = mode; sent = ''; return; }
   if (!ready || !any || !mode) return;
   box.dataset.mode = mode;
@@ -300,6 +306,7 @@ async function signups() {
   } catch { /* not available */ }
 }
 $('link').textContent = SITE + 'lead';
+$('all-copy').onclick = () => copy($('all-link').textContent, $('all-copy'), 'Link copied');
 $('copy').onclick = () => copy($('link').textContent, $('copy'), 'Link copied');
 findMine().then((x) => { mine = x && x.routes && x.routes[0] && x.routes[0].stops.length ? x : null; load(); });
 addEventListener('hashchange', () => { if (location.hash) location.reload(); });

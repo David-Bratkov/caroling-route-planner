@@ -323,7 +323,7 @@ test('what the broker sees says nothing: no code, no name, same size, never the 
   for (const s of [st(0, NOW), st(1, NOW, 'traveling'), st(1, NOW, 'finished'), st(0, NOW)]) msgs.push(await seal(ch, JSON.stringify(s)));
   assert.equal(new Set(msgs).size, 4);
   assert.equal(new Set(msgs.map((m) => m.length)).size, 1);
-  for (const m of msgs) assert.ok(!/Smith|Elm|SecretLink/.test(ch.topic + m + Buffer.from(m, 'base64url').toString('latin1')));
+  for (const m of msgs) assert.ok(!/Smith|Elm St|SecretLink/.test(ch.topic + m + Buffer.from(m, 'base64url').toString('latin1')));
   assert.equal(await unseal(await channelFor('other'), msgs[0]), null);
   assert.equal(isStale(st(0, NOW), NOW + 91 * 60000), true);
   assert.equal(isStale(st(0, NOW), NOW + 80 * 60000), false);

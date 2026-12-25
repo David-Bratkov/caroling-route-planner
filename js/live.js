@@ -36,6 +36,7 @@ export const MAX_MESSAGE_BYTES = 16384; // our status is tiny; guard against run
 const MAX_PLAIN_BYTES = 10239; // sealed and padded, this still fits
 const MQTT_URL = new URL('../vendor/mqtt-5.10.1.esm.js', import.meta.url).href;
 export const CLOCK_ALLOWANCE_MS = 5 * 60000; // phones' clocks differ a little
+export const DONE_AGE_MS = 12 * 3600e3; // "finished" names no house, so it may stay up
 export const MAX_AGE_MS = 90 * 60000; // nobody finished the run: stop showing its last address after this
 // Tried in order; we rotate to the next one after repeated connect failures.
 // Checked 2026-12-25: HiveMQ keeps retained messages. test.mosquitto.org was
@@ -57,7 +58,11 @@ function randomId(len) {
 }
 
 /** 20 url-safe chars, 120 bits of entropy. */
-export function newChannelId() { return randomId(20); }
+export function newChannelId() {
+  let id = '';
+  while (!/[A-Za-z0-9]$/.test(id)) id = randomId(20); // some apps cut a - or _ off the end of a link
+  return id;
+}
 
 /** 10 url-safe chars, used as a per-house id in household links. */
 export function newStopToken() { return randomId(10); }
@@ -175,10 +180,11 @@ export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNex
 // -------------------------------------------------------------- transport
 
 let mqttLibPromise = null;
+let loadTries = 0;
 async function loadMqtt(opts) {
   if (opts.mqttImpl) return opts.mqttImpl;
   if (!mqttLibPromise) {
-    mqttLibPromise = import(/* @vite-ignore */ opts.mqttUrl || MQTT_URL)
+    mqttLibPromise = import(/* @vite-ignore */ opts.mqttUrl || MQTT_URL + (loadTries++ ? '?again=' + loadTries : '')) // some browsers remember a failed load
       .then((m) => {
         const lib = m && typeof m.connect === 'function' ? m : m.default;
         if (!lib || typeof lib.connect !== 'function') throw new Error('mqtt library has no connect()');
@@ -400,7 +406,7 @@ async function publishOwn(service, channelId, status, opts, onTry) {
     try {
       const pass = await opts.getPass(topic); // '' when this phone is not the leader (any more)
       if (!pass) break;
-      const r = await fetch(service + '/write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pass, topic, message }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true, signal: AbortSignal.timeout(8000) });
+      const r = await fetch(service + '/write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pass, topic, message, done: status.state === 'finished' || status.state === 'not-started' }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true, signal: AbortSignal.timeout(8000) });
       onTry(r.ok);
       if (r.ok || r.status === 400) return;
     } catch { onTry(false); }
@@ -422,7 +428,7 @@ export async function publishStatus(channelId, status, opts = {}) {
 // -------------------------------------------------------------- subscribe
 
 /** Too old to trust (nobody finished the run), or from the future. */
-export const isStale = (s, now = Date.now()) => !s || now - s.updatedAt > MAX_AGE_MS || s.updatedAt - now > CLOCK_ALLOWANCE_MS;
+export const isStale = (s, now = Date.now()) => !s || now - s.updatedAt > (s.state === 'finished' ? DONE_AGE_MS : MAX_AGE_MS) || s.updatedAt - now > CLOCK_ALLOWANCE_MS;
 
 // The newest status this phone has shown, kept over a reload.
 const seenKey = (topic) => 'carolroute.seen.' + topic.slice(-16);
@@ -587,12 +593,18 @@ export function subscribe(channelId, onStatus, opts = {}) {
     if (Date.now() >= reopenAt) { reopenAt = Date.now() + 15000; openStream(); }
   }, pollMs);
 
+  // Fetched early, without connecting: our service and these pages can go down together.
+  let early = null;
+  const fetchEarly = () => { early = setTimeout(() => loadMqtt(opts).catch(() => { if (!closed) fetchEarly(); }), early ? pollMs : 100); };
+  fetchEarly();
+
   tellState();
   channelFor(channelId).then((c) => { if (!closed) { channel = c; reopenAt = Date.now() + 15000; openStream(); poll(); setTimeout(() => { if (!closed && !heardAt) useBackup(true); }, 3000); } }).catch(() => useBackup(true));
 
   return function unsubscribe() {
     closed = true;
     clearInterval(timer);
+    clearTimeout(early);
     clearTimeout(held);
     if (source) source.close();
     source = null;

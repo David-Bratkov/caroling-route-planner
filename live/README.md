@@ -4,8 +4,8 @@ One small container on port 8091, for https://carol.rfgce.org:
 - `/live/` the live status: phones following the carolers get the current house from here;
 - everything else: the pages, as plain files. `PAGES=off` in `.env` turns them off (404) and leaves only `/live/`.
 
-**The image build has not been tested**: there was no Docker where this was written. The same files were
-built with `build.mjs` and run with plain Node 22, and tested that way. Please build and check it first.
+There is no Docker where this is written: changes are tested with plain Node 22 and first built on
+docker-01, where it has run since 2026-12-25. Check every new image as described below.
 
 ## Run
 
@@ -44,23 +44,28 @@ Port 8091 should be reachable only from Caddy. The clock of docker-01 must be ri
 Update: put the new commit in `.env`, then `docker compose up -d --build`. Older images stay.
 Roll back: put the previous commit in `.env`, then `docker compose up -d` (no build, the image is there).
 Stop: `docker compose down`. Phones that have the caroling page open go to the encrypted backup within
-seconds. The spare copy of the pages is https://david-bratkov.github.io/caroling-route-planner/.
+seconds.
 
 ## How it is locked down
 
 - Base image pinned by digest, no packages installed, nothing fetched when it runs.
-- User `node` (not root), read-only filesystem, no capabilities, no new privileges, 128 MB of memory,
-  64 processes, `restart: unless-stopped`, health check on `/live/health`.
+- User `node` (not root), read-only filesystem, no capabilities, no new privileges,
+  `restart: unless-stopped`, health check on `/live/health`.
+- No memory or process limit in the compose file: docker-01 has no cgroup controllers and would not start
+  a container that sets one. Node itself is held to a 64 MB heap (about 70 MB in all with 300 phones), and
+  the limits further down cap connections and message sizes.
 - Only files on the list made at build time can be served. No .git, notes, tests or server code.
 - No secret in the image, in `.env` or on docker-01.
 
 ## What it knows and keeps
 
 Nothing readable. The status is encrypted on the leader's phone with a key made from the code in the
-caroling link, and that code never comes here. The topic in the path is a one-way hash of the code.
-It keeps only the newest status of a run (at most 5 runs, 3 hours), in memory and in `/state/last.json`
+caroling link, and that code never comes here: the carolers' link is `https://carol.rfgce.org/2026#<code>`,
+and browsers never send what is after the `#`. The topic in the path is a one-way hash of the code.
+It keeps only the newest status of a run (at most 5 runs, 12 hours), in memory and in `/state/last.json`
 on the Docker volume `state` (mode 0600). After a restart it reads that file and goes on; phones
 reconnect by themselves. If the file is lost, phones use the backup until the leader's next update.
+Next to the encrypted message it knows only whether the run is over, so an update does not interrupt one.
 It logs one line at start, never addresses, codes, passes or IPs.
 
 ## Who can write
@@ -78,6 +83,12 @@ secret has to be moved to docker-01**, by chat or otherwise.
 
 Limits: 16 KB a message, 60 writes and 3000 reads a minute and 200 open streams per network address,
 600 streams in all.
+
+## The carolers' link
+
+`/2026` is the caroling page. The word is `WORD` in `js/config.js`, read when the image is built. The page
+takes the code from after the `#`; without it (or with a cut-off one) it only says to open the full link.
+The clean names `/lead`, `/signup` and `/qr` work too. Unknown names give a plain 404 page.
 
 ## Caching
 

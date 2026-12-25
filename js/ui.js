@@ -2,7 +2,7 @@
 // No window.confirm/alert/prompt anywhere: in-app browsers block them silently, so risky
 // actions happen right away and offer Undo in the toast instead.
 
-import { SITE } from './config.js';
+import { SITE, WORD } from './config.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -75,5 +75,7 @@ export function openDialog(d) {
   if (typeof d.showModal === 'function') { if (!d.open) d.showModal(); } else d.setAttribute('open', '');
 }
 
-/** Where shared links point: the one public address in js/config.js, wherever this page was opened. A test copy on this computer shares itself. */
-export const shareBase = () => (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname) ? location.href : SITE);
+/** The carolers' link for a route's code: always the one public address in js/config.js. A test copy on this computer links to itself. */
+export const carolLink = (code) => (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname)
+  ? new URL('display.html?c=' + encodeURIComponent(code), location.href).href
+  : `${SITE}${WORD}#${code}`);

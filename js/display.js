@@ -1,4 +1,5 @@
-// The one live page for carolers and families (display.html?c=<channel>[&h=<token>]).
+// The one live page for carolers and families: SITE/2026#<code> (js/config.js WORD; the church server gives
+// this page for that word), or the older display.html?c=<code>[&h=<token>].
 // Shows only what live.js publishes: the current house and the next house, each with its
 // address. Never the full route. With an h param (old per-house links) a small line on top
 // says where that household stands ("You are next!"); the rest of the page is the same.
@@ -9,10 +10,26 @@ import { toast, copyText } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const channel = params.get('c');
+const CODE = /^#([A-Za-z0-9_-]{20})$/; // what newChannelId() makes; a cut-off link does not fit
+const LINK = 'carolroute.link'; // the link this phone opened last: { code, at }
+let channel = params.get('c');
+if (!channel) {
+  const hit = CODE.exec(location.hash);
+  let old = null;
+  try { old = JSON.parse(localStorage.getItem(LINK)); } catch { /* none */ }
+  if (hit) channel = hit[1];
+  else if (!location.hash && old && Date.now() - old.at < 2 * 86400e3 && CODE.test('#' + old.code)) {
+    channel = old.code;
+    history.replaceState(null, '', '#' + channel); // so reload, bookmarks and sharing keep working
+  }
+  if (channel) { try { localStorage.setItem(LINK, JSON.stringify({ code: channel, at: Date.now() })); } catch { /* not kept */ } }
+}
+addEventListener('hashchange', () => location.reload()); // another link opened in the same tab
 const token = params.get('h');
 
 let last = null;
+let seen = false; // this page has shown a status
+let reached = false; // the live status answered at least once
 
 function ago(ms) {
   const s = Math.round((Date.now() - ms) / 1000);
@@ -57,6 +74,7 @@ function render() {
   $('d-now').hidden = !cur;
   $('d-empty').hidden = true;
   if (!s && offline) showEmpty("Can't get live updates here", 'Turn off WiFi and try again.');
+  else if (!s && reached && !seen) showEmpty('Caroling has not started yet', 'This page updates by itself. Keep it open. If the carolers are already out, open the full link you were sent again.');
   else if (!s) showEmpty('Waiting for the carolers', 'This page updates by itself. Keep it open.');
   else if (s.state === 'finished') showEmpty('Caroling is done for tonight', 'Thank you, and merry Christmas!');
   else if (s.state === 'not-started') showEmpty('Carolers have not started yet', 'This page updates by itself. Keep it open.');
@@ -92,6 +110,7 @@ function setChan(state) {
   clearTimeout(offlineTimer);
   offlineTimer = null;
   if (state !== 'offline' && offline) { offline = false; render(); }
+  if ((state === 'live' || state === 'polling') && !reached) setTimeout(() => { reached = true; render(); }, 1200); // the status itself comes a moment later
   if (state === 'offline' && !offline) offlineTimer = setTimeout(() => { offlineTimer = null; offline = true; render(); setChan('offline'); }, OFFLINE_WAIT);
   const text = { live: 'Live', polling: 'Live (slow mode)', connecting: 'Connecting...', none: 'Not connected', offline: !offline || !last ? 'Offline, retrying' : "Can't get live updates here. Turn off WiFi and try again." }[state] || state;
   const el = $('d-chan');
@@ -122,11 +141,11 @@ async function wake() {
 }
 
 if (!channel) {
-  showEmpty('This link is missing its code', 'Ask the organizer to send the link again.');
+  showEmpty('Please open the full link you were sent', 'This one is not complete.');
   setChan('none');
 } else {
   try {
-    subscribe(channel, (s) => { last = s; render(); }, { onState: setChan });
+    subscribe(channel, (s) => { last = s; seen = true; render(); }, { onState: setChan });
     render();
     setInterval(() => { if (!document.hidden) render(); }, 15000); // keep ETA minutes and "updated" fresh
     wake();

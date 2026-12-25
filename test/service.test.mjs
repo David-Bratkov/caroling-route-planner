@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, statSync, readFileSync } from 'node:fs';
+import { mkdtempSync, statSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fakeN8n, KEYS } from './fake-n8n.mjs';
 import { passFor } from '../js/access.js';
@@ -195,8 +195,8 @@ test('with the pages on: only the site files, compressed, checked on every load'
   const { url } = await setup(t, { site: pages(dir) });
   const base = url.replace('/live', '');
   const get = (p, h) => fetch(base + p, { headers: h });
-  for (const p of ['/', '/lead', '/lead.html', '/display.html?c=abc', '/signup.html', '/js/live.js', '/css/style.css', '/manifest.webmanifest', '/vendor/tesseract-5.1.1/eng.traineddata.gz']) assert.equal((await get(p)).status, 200, p);
-  for (const p of ['/.git/config', '/CLAUDE.md', '/TODO.md', '/serve.py', '/test/live.test.mjs', '/host/approve.html', '/approve', '/n8n/carol-leader.js', '/live', '/server.mjs', '/site.json', '/js/live.js.gzip', '/js/view-boot.js', '/js/..%2fserver.mjs', '/%2e%2e/server.mjs', '/constructor']) assert.equal((await get(p)).status, 404, p);
+  for (const p of ['/', '/lead', '/lead.html', '/display.html?c=abc', '/2026', '/signup', '/qr', '/signup.html', '/js/live.js', '/css/style.css', '/manifest.webmanifest', '/vendor/tesseract-5.1.1/eng.traineddata.gz']) assert.equal((await get(p)).status, 200, p);
+  for (const p of ['/.git/config', '/CLAUDE.md', '/TODO.md', '/serve.py', '/test/live.test.mjs', '/host/approve.html', '/approve', '/n8n/carol-leader.js', '/live', '/server.mjs', '/site.json', '/js/live.js.gzip', '/js/view-boot.js', '/js/..%2fserver.mjs', '/%2e%2e/server.mjs', '/constructor', '/2027', '/2026/', '/2026/x']) assert.equal((await get(p)).status, 404, p);
   const js = await get('/js/live.js');
   assert.equal(await js.text(), readFileSync(new URL('../js/live.js', import.meta.url), 'utf8'));
   assert.equal(js.headers.get('content-encoding'), 'gzip');
@@ -204,4 +204,48 @@ test('with the pages on: only the site files, compressed, checked on every load'
   assert.equal((await get('/js/live.js', { 'If-None-Match': js.headers.get('etag') })).status, 304);
   assert.match((await get('/')).headers.get('content-security-policy'), /script-src 'self' 'wasm-unsafe-eval' 'sha256-/);
   assert.equal((await fetch(url + '/health')).status, 200);
+});
+
+test('a status file kept by the first version (ed00d27) is read after an update, and a broken one does no harm', async (t) => {
+  const file = mkdtempSync(tmpdir() + '/carol-') + '/last.json';
+  const m = await sealed('codeH', status('One'));
+  writeFileSync(file, JSON.stringify([[m.topic, { message: m.message, at: Date.now() - 60000 }]]));
+  const { url } = await setup(t, { file });
+  assert.equal((await (await fetch(`${url}/now/${m.topic}`)).json()).message, m.message);
+  writeFileSync(file, '{"half');
+  const again = liveService({ publicKey: KEYS.publicKey, file });
+  await again.start(0);
+  assert.equal(again.kept.size, 0);
+  await again.stop();
+});
+
+test('a second approved leader takes over; the first one can no longer write', async (t) => {
+  let clock = Date.now();
+  const { n8n, url, write, pass } = await setup(t, { now: () => clock });
+  const m = await sealed('codeI', status('One'));
+  const first = await pass(m.topic);
+  assert.equal((await write({ ...m, pass: first })).status, 200);
+  n8n.table.set('access', { rid: 'access', hash: hash(OTHER), state: 'locked', name: 'Two', at: 2 });
+  assert.equal(await pass(m.topic), '');
+  const m2 = await sealed('codeJ', status('Two'));
+  assert.equal((await write({ ...m2, pass: await pass(m2.topic, OTHER) })).status, 200);
+  clock += 2 * 60e3 + 2000;
+  assert.equal((await write({ ...m, pass: first })).status, 403);
+  assert.equal((await (await fetch(`${url}/now/${m2.topic}`)).json()).message, m2.message);
+});
+
+test('says whether a run is on, only from inside', async (t) => {
+  let clock = Date.now();
+  const { url, write, pass } = await setup(t, { now: () => clock });
+  const run = async () => (await fetch(url + '/run')).text();
+  const m = await sealed('codeK', status('One'));
+  assert.equal(await run(), 'no');
+  await write({ ...m, pass: await pass(m.topic) });
+  assert.equal(await run(), 'yes');
+  assert.equal((await fetch(url + '/run', { headers: { 'x-forwarded-for': '1.2.3.4' } })).status, 404);
+  await write({ ...m, done: true, pass: await pass(m.topic) });
+  assert.equal(await run(), 'no');
+  await write({ ...m, pass: await pass(m.topic) });
+  clock += 91 * 60e3;
+  assert.equal(await run(), 'no');
 });

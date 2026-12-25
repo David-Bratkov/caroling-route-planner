@@ -569,3 +569,7 @@ body:not([data-view="admin"]) .toast { bottom: calc(24px + env(safe-area-inset-b
 
 .advanced-in { padding: 4px 14px 10px; display: grid; gap: 2px; }
 .advanced-in .btn { border-color: transparent; padding-left: 0; }
+
+/* QR code of the caroling link: always dark on white, so every camera reads it */
+.share-qr { background: #fff; border-radius: 12px; width: min(240px, 70vw); aspect-ratio: 1; margin: 8px auto 4px; padding: 8px; box-sizing: border-box; }
+.share-qr svg { display: block; width: 100%; height: 100%; }
