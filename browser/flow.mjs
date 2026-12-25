@@ -176,7 +176,7 @@ const lastTap = new Map();
 const main = async (x, one = ONE) => { if (one) await sleep(Math.max(0, (lastTap.get(x) || 0) + 1700 - Date.now())); await x.tap('#run-main'); lastTap.set(x, Date.now()); };
 const tapFast = (x) => x.tap('#run-main', { force: true }); // like a finger: does not wait until the button is ready
 const asked = async (x) => /^Go to/.test(await x.textContent('#run-main'));
-const untilTrack = (x, f, a, ms = 8000) => x.waitForFunction(([g, v]) => { const r = JSON.parse(localStorage['carolroute.state.v1']).routes[0], t = JSON.parse(localStorage['carolroute.go.' + r.channelId] || 'null')?.track; return new Function('t', 'v', 'return ' + g)(t || {}, v); }, [f, a], { timeout: ms });
+const untilTrack = async (x, f, a, ms = 8000) => { const end = Date.now() + ms; for (;;) { let t = null; try { t = await x.evaluate(() => { const r = JSON.parse(localStorage['carolroute.state.v1']).routes[0]; return JSON.parse(localStorage['carolroute.go.' + r.channelId] || 'null')?.track || null; }); } catch { /* page not ready yet */ } if (new Function('t', 'v', 'return ' + f)(t || {}, a)) return; if (Date.now() >= end) throw new Error('untilTrack timed out: ' + f); await sleep(100); } };
 const start = async (x, bar = BAR) => { if (bar) { await go(x, 'now', bar); await text(x, '#run-main', '^Start'); await main(x); } else await x.tap('#start-btn'); await sleep(200); };
 /** Start, and on the way to the first house. */
 const begin = async (x, bar = BAR) => { await start(x, bar); if (await asked(x)) await x.tap('#run-main'); await untilTrack(x, "t.phase === 'traveling'"); };
@@ -186,6 +186,7 @@ const here = async (x, one = ONE) => { if (one) await x.getByText(/^We.re here/)
 const next = async (x, one = ONE) => { const t = await track(x); if (!one) { if (t.phase === 'traveling') await here(x, false); if (!(await asked(x))) await x.tap('#run-main'); await text(x, '#run-main', '^Go to'); await x.tap('#run-main'); } else await main(x, true); await untilTrack(x, "t.phase === 'traveling' && t.cur !== v", t.cur); };
 const track = (x) => x.evaluate(() => { const r = JSON.parse(localStorage['carolroute.state.v1']).routes[0], g = JSON.parse(localStorage['carolroute.go.' + r.channelId] || 'null'); return g && { phase: g.track.phase, cur: g.track.cur, status: g.track.status }; });
 const stored = (x) => x.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.map((s) => s.label));
+const undo = async (x) => { await sleep(Math.max(0, (lastTap.get(x) || 0) + 700 - Date.now())); await x.tap('#run-undo'); lastTap.set(x, Date.now()); };
 const face = async (x) => ({ label: await x.textContent('.run-label'), name: await x.textContent('#run-name'), button: await x.textContent('#run-main') });
 const over = async (x) => (await track(x))?.phase === 'finished';
 const SECRET = 's'.repeat(43);
@@ -383,7 +384,6 @@ await flow('a pasted message with four houses', async () => {
     const names = await p.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].stops.map((s) => s.publicName).filter(Boolean)); console.log('      ' + what + ', names kept:', names.join(', ')); assert.ok(names.some((x) => /Zimin/.test(x)));
   }
 }, () => p);
-const undo = async (x) => { await x.tap('#run-undo'); lastTap.set(x, Date.now()); };
 await flow('Next house then Undo, on a slow signal', async () => {
   await begin(p); await next(p); await label('on the way'); if (!ONE) await here(p);
   jitter = true;

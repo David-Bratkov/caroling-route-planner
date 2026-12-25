@@ -160,6 +160,7 @@ async function boot() {
   try { R = await decodeRouteLink(value); } catch (e) { showError(e.message); return; }
   try { localStorage.setItem(LAST_KEY, value); } catch { /* ignore */ }
   document.title = `${R.name}: Carol Route`;
+  let run = null;
   holdReload(() => runActive(R.channelId) || (run && run.unsent()));
   run = mountRun(document.getElementById('run'), { trip: tripFromLink(R) });
 }
