@@ -330,3 +330,47 @@ test('an older status that arrives after a newer one is dropped', async (t) => {
   assert.equal((await write({ ...three, pass: late })).status, 200, 'the last pass again, while the home server is away');
   assert.equal(await now(), three.message);
 });
+
+test('every status asks for its own pass, also two taps at once; the same pass twice keeps the order they arrive in', async (t) => {
+  const { n8n, url, write, pass } = await setup(t);
+  let asked = 0;
+  const getPass = passFor(LEADER, async (b) => { asked++; const r = await fetch(n8n.url, { method: 'POST', body: JSON.stringify(b) }); return r.json(); });
+  const one = await sealed('codeA', status('One')), two = await sealed('codeA', status('Two'));
+  const now = async () => (await (await fetch(`${url}/now/${one.topic}`)).json()).message;
+  const both = await Promise.all([getPass(one.topic), getPass(one.topic)]);
+  assert.equal(asked, 2);
+  assert.ok(both.every((x) => /^\d{13}\./.test(x)));
+  const same = await pass(one.topic);
+  await write({ ...one, pass: same });
+  assert.equal((await write({ ...two, pass: same })).status, 200);
+  assert.equal(await now(), two.message);
+});
+
+test('the late-status rule never holds back a real one: after an update, a change of leader, or with the home server down', async (t) => {
+  const file = mkdtempSync(tmpdir() + '/carol-') + '/last.json';
+  let clock = Date.now();
+  const m = await Promise.all(['Old', 'First', 'Second', 'New leader', 'Home down', 'Home down 2', 'Clock set back'].map((x) => sealed('codeA', status(x))));
+  writeFileSync(file, JSON.stringify([[m[0].topic, { message: m[0].message, at: clock - 60000, done: false }]])); // as the version before this rule kept it
+  const { n8n, url, write, pass } = await setup(t, { file, now: () => clock });
+  const now = async () => (await (await fetch(`${url}/now/${m[0].topic}`)).json()).message;
+  const lands = async (x, p, why) => { assert.equal((await write({ ...x, pass: p })).status, 200, why); assert.equal(await now(), x.message, why); };
+  assert.equal(await now(), m[0].message);
+  await lands(m[1], await pass(m[0].topic), 'first one after the update');
+
+  n8n.table.set('access', { rid: 'access', hash: hash(OTHER), state: 'locked', name: 'Ann', at: 2 });
+  const late = await pass(m[0].topic, LEADER);
+  assert.equal(late, '', 'the first leader is out');
+  const hers = await pass(m[0].topic, OTHER);
+  await lands(m[3], hers, 'the new leader');
+
+  n8n.down = true;
+  clock += 40 * 60e3;
+  await lands(m[4], hers, 'her last pass, 40 minutes old');
+  await lands(m[5], hers, 'and once more');
+  n8n.down = false;
+  clock += 6000;
+
+  n8n.now = Date.now() - 45000; // the home server's clock was corrected by 45 seconds
+  clock = Date.now();
+  await lands(m[6], await pass(m[0].topic, OTHER), 'a pass from a corrected clock');
+});
