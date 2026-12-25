@@ -192,7 +192,7 @@ if ! has_image "$want"; then
   free=$(df -Pk "$(docker info -f '{{.DockerRootDir}}' 2>/dev/null)" 2>/dev/null | awk 'NR==2 {print $4}')
   [ "${free:-0}" -ge "$NEED_KB" ] || stop "$(short "$want") waits: not enough free disk space"
   log "building $(short "$want")"
-  if ! COMMIT=$want limit 900 docker compose build "$NAME" > "$U/build.log" 2>&1; then
+  if ! limit 900 env COMMIT="$want" docker compose build "$NAME" > "$U/build.log" 2>&1; then
     mark_failed "$want"
     stop "FAILED $(short "$want"): the build. See update/build.log. Still on $(short "$have")"
   fi

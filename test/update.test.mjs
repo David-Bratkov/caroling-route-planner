@@ -18,7 +18,7 @@ case "$1 $2" in
   "rm -f") rm -f $D/test ;;
   "run -d") x=$(last "$@"); x=\${x#carol-route:}; [ "$(cat $D/images/$x)" != nostart ] && echo $x > $D/test ;;
   "compose build") sleep "$(cat $D/slow 2>/dev/null || echo 0)"; k=$(cat $D/kind/$COMMIT 2>/dev/null || echo good); [ $k != nobuild ] && echo $k > $D/images/$COMMIT ;;
-  "compose up") [ -f $D/crash ] && { rm $D/crash; kill -9 $(cut -d" " -f4 /proc/$PPID/stat) $PPID; }; x=$(sed -n s/^COMMIT=//p .env); [ -f $D/images/$x ] && echo $x > $D/running ;;
+  "compose up") [ -f $D/crash ] && { rm $D/crash; kill -9 $(cat $D/pid); }; x=$(sed -n s/^COMMIT=//p .env); [ -f $D/images/$x ] && echo $x > $D/running ;;
   "port carol-route") echo 10.10.10.21:8091 ;;
   "exec carol-route") [ -f $D/run ] && cat $D/run ;;
   *) echo "unexpected: $*" >> $D/unexpected; exit 1 ;;
@@ -49,7 +49,7 @@ function setup(t) {
     host, repo, bin, fake, env, git,
     set: (f, x) => writeFileSync(join(fake, f), x),
     commit(kind = 'good', branch = 'release') { git('commit', '-q', '--allow-empty', '-m', 'x' + ++count); const c = git('rev-parse', 'HEAD'); git('update-ref', 'refs/heads/' + branch, c); h.set('kind/' + c, kind); return c; },
-    run: (args = [], more = {}) => new Promise((ok) => { const p = spawn(process.env.TEST_SH || 'sh', [join(host, 'update.sh'), ...args], { env: { ...env, ...more }, stdio: 'ignore' }); p.on('close', (code) => ok(code)); }),
+    run: (args = [], more = {}) => new Promise((ok) => { const p = spawn(process.env.TEST_SH || 'sh', [join(host, 'update.sh'), ...args], { env: { ...env, ...more }, stdio: 'ignore' }); h.set('pid', String(p.pid)); p.on('close', (code) => ok(code)); }),
     running: () => readFileSync(join(fake, 'running'), 'utf8').trim(),
     envFile: () => readFileSync(join(host, '.env'), 'utf8'),
     images: () => readdirSync(join(fake, 'images')),
