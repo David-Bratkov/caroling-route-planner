@@ -38,28 +38,44 @@ export function keepDecisions(next, cur) {
 const ms = (t) => (typeof t === 'number' ? t : Date.parse(t) || Number(t) || 0);
 const newer = (a, b) => ms(a) > ms(b);
 
-/** Which homes to show where: { fresh, changed: [{ e, stop, known }], later }. */
-export function sortEntries(entries, route) {
+const plain = (n) => ` ${String(n || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+
+/**
+ * What the family's sign-ups say that the leader has not seen on this house: { times, names }.
+ * The address alone makes it the same home. What he typed himself is never questioned.
+ */
+function newsFor(e, rec, stop, rows) {
+  const mine = rows.filter((r) => (e.ids || []).includes(r.id));
+  const seen = rec ? mine.filter((r) => !newer(r.created, rec.at)) : [];
+  const old = seen.filter((r) => r.ready_from && r.no_after).sort((a, b) => ms(b.created) - ms(a.created))[0];
+  const times = !!e.changed && (rec ? newer(e.createdLatest, rec.at) && !(old && old.ready_from === e.from && old.no_after === e.to) : !stop.earliest && !stop.latest);
+  const known = [stop.publicName, ...seen.map((r) => r.household)].map(plain);
+  const names = (e.names || []).filter((n) => plain(n).trim() && !known.some((k) => k.includes(plain(n))));
+  return { times, names };
+}
+
+/** Which homes to show where: { fresh, changed: [{ e, stop, known, times, names }], later }. rows: the sign-ups behind entries. */
+export function sortEntries(entries, route, rows) {
   const out = { fresh: [], changed: [], later: [] };
   for (const e of entries) {
     const rec = recOf(route, e);
     const stop = e.onRoute ? route.stops.find((s) => s.id === e.onRoute) : null;
     if (stop) {
-      // Only a newer sign-up is news. Times the leader typed himself are never questioned.
-      const known = !!rec && rec.s === 'added';
-      if (e.changed && (known ? newer(e.createdLatest, rec.at) : !stop.earliest && !stop.latest)) out.changed.push({ e, stop, known });
+      const added = rec && rec.s === 'added' ? rec : null;
+      const news = newsFor(e, added, stop, rows);
+      if (news.times || news.names.length) out.changed.push({ e, stop, known: !!added, ...news });
     } else (rec ? out.later : out.fresh).push(e);
   }
   return out;
 }
 
-/** Put the family's newest times on the house (and the names, unless he wrote his own). */
-export function applyTimes(route, stop, e) {
-  if (e.from) stop.earliest = e.from;
-  if (e.to) stop.latest = e.to;
-  if (!stop.publicName || stop.publicName.split(' / ').every((n) => e.names.includes(n))) stop.publicName = nameOf(e);
+/** Put only what is new on the house: the newest times, and new names after the ones already there. */
+export function applyNews(route, stop, { e, times, names }) {
+  if (times) { stop.earliest = e.from; stop.latest = e.to; }
+  if (names.length) stop.publicName = [stop.publicName, ...names].filter(Boolean).join(' / ').slice(0, 120);
   decide(route, [e], 'added');
 }
+const newsText = ({ known, times, names }) => [names.length && `New name: ${names.join(' / ')}`, times && (known ? 'Times changed' : 'New times from the sign-up')].filter(Boolean).join('. ');
 
 /**
  * o: { before: the element the section goes above, route(), fetchRows(), merge(rows, stops), find(address),
@@ -154,8 +170,8 @@ export function createInbox(o) {
   function draw() {
     const route = o.route();
     if (stopped || !route || o.sorting()) return;
-    const { fresh, changed, later } = sortEntries(entries(), route);
-    const now = JSON.stringify([fresh, later, changed.map((x) => [x.e, x.known, o.stopName(x.stop)]), [...trouble], working]);
+    const { fresh, changed, later } = sortEntries(entries(), route, rows);
+    const now = JSON.stringify([fresh, later, changed.map((x) => [x.e, newsText(x), o.stopName(x.stop), x.stop.earliest, x.stop.latest]), [...trouble], working]);
     if (now === shown) return; // nothing moves under a finger for no reason
     shown = now;
     const sure = fresh.filter((e) => !e.maybe); // the others he decides one by one
@@ -165,9 +181,9 @@ export function createInbox(o) {
       el('ul', {}, later.map((e) => card(e, title(e), [addBtn(e)])))) : null;
     if (more) more.addEventListener('toggle', () => { laterOpen = more.open; });
     box.replaceChildren(...[
-      changed.length ? el('ul', {}, changed.map(({ e, stop, known }) => card(e, o.stopName(stop), [
-        button('Update', `Update the times for ${o.stopName(stop)}`, () => { const r = o.route(); const s = r.stops.find((x) => x.id === stop.id); if (!s) return; applyTimes(r, s, e); o.changed(r); toast(`Updated ${o.stopName(s)}`); }, 'btn btn-primary'),
-      ], known ? 'Times changed' : 'On your list. These are the times from the sign-up.'))) : null,
+      changed.length ? el('ul', {}, changed.map(({ e, stop, ...news }) => card(news.times ? e : { ...e, from: stop.earliest, to: stop.latest }, o.stopName(stop), [
+        button('Update', `Update ${o.stopName(stop)}. ${newsText(news)}`, () => { const r = o.route(); const s = r.stops.find((x) => x.id === stop.id); if (!s) return; applyNews(r, s, { e, ...news }); o.changed(r); toast(`Updated ${o.stopName(s)}`); }, 'btn btn-primary'),
+      ], newsText(news)))) : null,
       fresh.length ? el('h2', {}, 'New sign-ups') : null,
       fresh.length ? el('ul', {}, fresh.map((e) => card(e, title(e), [
         addBtn(e), button('Not now', `Not now: ${title(e)}`, () => notNow(e), 'linklike'),
