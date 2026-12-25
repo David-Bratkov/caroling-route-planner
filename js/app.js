@@ -12,7 +12,7 @@ import './intake.js';
 import { SAMPLE_ROUTE } from './sample.js';
 import { mountRun, runActive, loadProgress } from './run.js';
 import { createSync, packState, versionDate } from './sync.js';
-import { ENDED, HOST, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
+import { ENDED, HOST, call, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
 import { createRouteMap } from './map.js';
 import { movableSlots, moveBy, moveTo } from './order.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, shareBase } from './ui.js';
@@ -33,6 +33,9 @@ let state = store.load();
 let googleKey = store.getGoogleKey();
 let googleReady = null;
 let sync = null; // the leader's copy on the server (js/sync.js); null when this phone is not the leader's
+
+const VIEW = window.CAROL_VIEW || null; // David's host page is only looking (js/view-boot.js)
+let step = null; // the "Next house" question on the run screen, if it is open
 
 const activeRoute = () => state.routes.find((r) => r.id === state.activeRouteId) || null;
 
@@ -211,7 +214,7 @@ function buildTrip(route) {
 function ensureRun(route) {
   const root = $('#run');
   if (!root) return null;
-  if (!run) run = mountRun(root, { trip: buildTrip(route), onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); }, onReorder: reorderFromRun });
+  if (!run) run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, onStep: noteStep, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); }, onReorder: reorderFromRun });
   return run;
 }
 
@@ -909,7 +912,7 @@ function renderPicked() {
   const slots = movableSlots(route.stops, track);
   const at = slots.indexOf(i);
   const time = s && $(`#stop-list li[data-id="${CSS.escape(s.id)}"] .stop-time`);
-  setText('#map-pick-name', s ? `${i + 1}. ${stopName(s)}` : 'Tap a house to move it');
+  setText('#map-pick-name', s ? `${i + 1}. ${stopName(s)}` : VIEW ? 'Tap a pin to see the house' : 'Tap a house to move it');
   setText('#map-pick-time', s ? (at < 0 ? { visited: 'Already sung', skipped: 'Skipped' }[track.status[s.token]] || 'Current house' : time ? time.textContent : '') : '');
   for (const [sel, off] of [['#map-earlier', at <= 0], ['#map-later', at < 0 || at === slots.length - 1]]) {
     const b = $(sel);
@@ -1124,13 +1127,14 @@ const PUBLIC = /(^|\.)github\.io$/i.test(location.hostname);
 function renderWho() {
   const route = activeRoute();
   const n = route ? route.stops.length : 0;
-  document.body.dataset.who = sync ? 'leader' : n ? 'here' : 'nobody';
+  const leads = sync || VIEW;
+  document.body.dataset.who = leads ? 'leader' : n ? 'here' : 'nobody';
   const said = (readAccess() || {}).said;
-  setText('#page-role', sync ? 'Leader: plan the route' : n ? 'Houses on this phone' : PUBLIC ? 'Leader page' : 'Host');
+  setText('#page-role', leads ? 'Leader: plan the route' : n ? 'Houses on this phone' : PUBLIC ? 'Leader page' : 'Host');
   const gate = $('#gate'), only = $('#only-here'), btn = $('#gate-btn');
   if (!gate || !only) return;
-  gate.hidden = !!sync || n > 0;
-  only.hidden = !!sync || !n;
+  gate.hidden = !!leads || n > 0;
+  only.hidden = !!leads || !n;
   setText('#gate-title', PUBLIC ? 'Are you leading the caroling?' : 'You are the host');
   setText('#gate-text', PUBLIC ? ENDED[said] || 'Ask to join and David lets you in. Then you add and arrange the houses here. Coming along to sing? Use the caroling link you were sent.' : 'The leader adds and arranges the houses. You let him in.');
   btn.textContent = PUBLIC ? 'Ask to join' : 'Approve the leader';
@@ -1276,11 +1280,59 @@ async function useVersion(v, btn) {
   setText('#versions-note', { running: 'Caroling is underway. End the run first, then pick an earlier list.', busy: 'Your list just changed. Try again.' }[res] || 'Could not reach the server, so nothing was changed. Try again.');
 }
 
+// David's host page shows the screen the leader is on.
+const whereNow = () => ({ screen: document.hidden ? 'away' : mapTab() ? 'map' : { admin: 'list' }[currentView()] || currentView(), sheet: (document.querySelector('dialog[open]') || {}).id || '', step: currentView() === 'run' ? step : null });
+let seenTimer = null;
+let lastSeen = '';
+function tellSeen(ms = 1200) {
+  if (!sync) return;
+  clearTimeout(seenTimer);
+  seenTimer = setTimeout(() => {
+    const seen = whereNow();
+    if (!sync || JSON.stringify(seen) === lastSeen) return;
+    lastSeen = JSON.stringify(seen);
+    call({ a: 'seen', secret: readAccess().secret, seen }, { keepalive: true }).catch(() => { lastSeen = ''; });
+  }, ms);
+}
+function noteStep(now) {
+  if (JSON.stringify(now) === JSON.stringify(step)) return;
+  step = now;
+  tellSeen();
+}
+
+/** Host page: show this list, run and screen. v: { list, track, screen, step, sheet, mode } */
+function showFrom(v) {
+  const cur = activeRoute();
+  const next = store.importJSON(JSON.stringify(v.list));
+  next.routes.forEach(ensureIds);
+  const r = next.routes[0];
+  if (cur) { r.matrix = cur.matrix; r.provider = cur.provider; } // the same drive times until a house changes
+  const track = v.track ? { history: [], ...v.track } : null;
+  state = next;
+  planMemo = null;
+  expandedId = null;
+  persist();
+  try { localStorage.setItem('carolroute.go.' + r.channelId, JSON.stringify({ leader: !!track, track })); } catch { /* memory only */ }
+  document.documentElement.dataset.mode = v.mode;
+  const ran = ensureRun(r);
+  ran.update(buildTrip(r));
+  ran.peek(track, v.screen === 'run' ? v.step : null);
+  const y = scrollY;
+  const same = location.hash === { map: '#map', run: '#run' }[v.screen] || (v.screen === 'list' && location.hash === '#admin');
+  history.replaceState(null, '', { map: '#map', run: '#run' }[v.screen] || '#admin');
+  showView();
+  if (v.screen === 'run') ran.peek(track, v.step);
+  if (same) scrollTo(0, y);
+  $$('dialog[open]').forEach((d) => { if (d.id !== v.sheet) d.close(); });
+  const sheet = v.sheet && document.getElementById(v.sheet);
+  if (sheet && sheet.matches('dialog') && !sheet.open) openDialog(sheet);
+}
+
 function startSync() {
   const a = readAccess();
-  if (!PUBLIC || !a || a.state !== 'approved') return;
+  if (VIEW || !PUBLIC || !a || a.state !== 'approved') return;
   sync = createSync({
-    transport: leaderTransport(a.secret, accessEnded),
+    transport: leaderTransport(a.secret, accessEnded, call, whereNow),
     getState: () => state,
     running: () => isRunning(activeRoute()),
     busy: midEdit,
@@ -1297,7 +1349,10 @@ function startSync() {
   const go = () => { if (sync) sync.sync(); };
   addEventListener('online', go);
   addEventListener('pagehide', () => { if (sync) sync.flush(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (sync) sync.flush(); } else go(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (sync) sync.flush(); tellSeen(0); } else go(); });
+  addEventListener('hashchange', () => tellSeen());
+  $$('dialog').forEach((d) => { d.addEventListener('close', () => tellSeen()); });
+  addEventListener('click', () => { if (document.querySelector('dialog[open]')) tellSeen(); });
   setInterval(() => { if (sync) sync.poke(); }, 15000);
   setInterval(() => { if (!document.hidden) go(); }, 60000); // notices David's changes: houses handed over, access removed
 }
@@ -1417,6 +1472,7 @@ function init() {
   persist();
   wire();
   startSync();
+  if (VIEW) { VIEW.show = showFrom; dispatchEvent(new Event('carol:view-ready')); if (parent !== window) parent.postMessage('carol:view-ready', location.origin); return; }
   if (!location.hash) history.replaceState(null, '', isRunning(route) ? '#run' : '#admin');
   if (isRunning(route)) ensureRun(route);
   showView();

@@ -83,6 +83,7 @@ export function mountRun(root, opts = {}) {
   let gpsAskedAt = 0;
   let noAutoFor = null; // token: an arrival there was undone, so do not re-detect it
   let wakeLock = null;
+  const viewOnly = !!opts.viewOnly; // David's host page: shows a run, never sends or decides anything
   let confirm = null; // { tok, mark: 'visited'|'skipped'|null, skipped: [tokens], picking } while choosing the next house
 
   // ---- DOM (built once)
@@ -214,7 +215,7 @@ export function mountRun(root, opts = {}) {
   }
 
   async function publish() {
-    if (!prog.leader || !prog.track) return;
+    if (viewOnly || !prog.leader || !prog.track) return;
     lastPub = Date.now();
     setChan('connecting', 'Sending update...');
     try {
@@ -422,13 +423,14 @@ export function mountRun(root, opts = {}) {
   }
   function checkTimeArrival() {
     const t = prog.track;
-    if (!isLeading() || t.phase !== 'traveling' || noAutoFor === t.cur) return;
+    if (viewOnly || !isLeading() || t.phase !== 'traveling' || noAutoFor === t.cur) return;
     const gpsSilent = gps === 'off' || (gps === 'unknown' && gpsAskedAt && Date.now() - gpsAskedAt > GPS_WAIT_MS);
     if (!gpsSilent) return;
     const planned = plannedArrive(t);
     if (Date.now() >= planned) act('arrive', planned);
   }
   function syncSensors() {
+    if (viewOnly) return;
     const want = isLeading() && !document.hidden;
     const geo = typeof navigator !== 'undefined' && navigator.geolocation;
     if (want && geo && watchId == null && gps !== 'off') {
@@ -451,6 +453,7 @@ export function mountRun(root, opts = {}) {
 
   function render() {
     draw();
+    if (opts.onStep) opts.onStep(confirm ? { tok: confirm.tok, picking: confirm.picking } : null);
     copyRow.hidden = !/\d/.test(ui.addr.textContent);
   }
 
@@ -592,7 +595,7 @@ export function mountRun(root, opts = {}) {
   // ---- channel
   let unsub = null;
   try {
-    unsub = subscribe(trip.channelId, (s) => {
+    if (!viewOnly) unsub = subscribe(trip.channelId, (s) => {
       follow = s;
       if (prog.leader) {
         if (!sentAt.has(s.updatedAt) && lastSentAt && s.updatedAt > lastSentAt && s.state !== 'not-started' && running()) { foreign = true; render(); }
@@ -609,7 +612,7 @@ export function mountRun(root, opts = {}) {
     if (document.hidden) { syncSensors(); return; }
     syncSensors();
     // Back from the maps app: check location once, and the ETA.
-    if (isLeading() && navigator.geolocation && gps !== 'off') navigator.geolocation.getCurrentPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+    if (!viewOnly && isLeading() && navigator.geolocation && gps !== 'off') navigator.geolocation.getCurrentPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
     checkTimeArrival();
     render();
   };
@@ -658,6 +661,12 @@ export function mountRun(root, opts = {}) {
     },
     restore(old) { prog = old; saveProgress(trip.channelId, prog); publish(); syncSensors(); render(); },
     progress: () => prog,
+    /** View only: show this progress, and the "Next" question if the leader is looking at it. */
+    peek(track, step) {
+      prog = { leader: !!track, track };
+      confirm = step ? { tok: step.tok, mark: 'visited', skipped: [], picking: !!step.picking, chosen: true } : null;
+      render();
+    },
     /** Houses left with their times from now: [{ tok, arrive, late }], the current one first. */
     schedule: () => remaining(prog.track),
     currentIndex: () => (running() ? trip.stops.findIndex((s) => s.token === prog.track.cur) : -1),

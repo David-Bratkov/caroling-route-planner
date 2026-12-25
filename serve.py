@@ -326,19 +326,24 @@ class Leader:
     def _names(state):
         return [{"name": s.get("publicName") or "", "label": s["label"]} for s in state["routes"][0]["stops"]]
 
-    def view(self):
+    def view(self, have=""):
         rows = self._rows()
         a = rows["access"]
         vs, top = self._lists(rows)
         out = {"ok": True, "locked": a["state"] == "locked", "leader": None, "list": None, "versions": [{"at": r["ver"], "houses": int(r["code"])} for r in vs],
                "requests": sorted(({"id": k, "name": r["name"], "code": r["code"], "at": r["at"]} for k, r in rows.items()
                                    if k.startswith("r:") and r["state"] == "waiting" and a["state"] != "locked"), key=lambda r: r["at"])}
+        out["track"] = json.loads(rows["lead"]["body"]) if rows.get("lead") else None
         if a["hash"]:
+            seen = rows.get("seen")
+            out["seen"] = {"at": seen["at"], **json.loads(seen["body"])} if seen and seen["hash"] == a["hash"] else None
             out["leader"] = {"name": a["name"], "code": a["code"], "at": a["at"], "progress": self._progress(rows)}
         if top:
             if self.shown[0] != top["ver"]:
-                self.shown = (top["ver"], self._names(json.loads(self._call("read", row={"rid": top["rid"]})["row"]["body"])))
-            out["list"] = {"at": top["ver"], "houses": self.shown[1]}
+                self.shown = (top["ver"], json.loads(self._call("read", row={"rid": top["rid"]})["row"]["body"]))
+            out["list"] = {"at": top["ver"], "houses": self._names(self.shown[1])}
+            if have != str(top["ver"]):
+                out["list"]["state"] = self.shown[1]
         else:  # houses this server saved before the leader had a list
             old = planner.latest()
             if old:
@@ -401,143 +406,12 @@ class Leader:
 
 leader = Leader(ROOT / "data" / "leader-key.txt", os.environ.get("CAROL_LEADER_URL", "http://127.0.0.1:5678/webhook/carol-leader-owner"))
 
-APPROVE_PAGE = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Host: approve the leader (Carol Route)</title><meta name="robots" content="noindex"><link rel="icon" href="icons/icon.svg">
-<script>try{document.documentElement.dataset.theme=localStorage.getItem("carol-theme")==="light"?"light":"dark"}catch(e){}</script>
-<link rel="stylesheet" href="css/style.css"><link rel="stylesheet" href="css/lead.css"></head>
-<body><main class="lead"><p class="page-role">Host: approve the leader</p>
-<p class="lead-say" id="say" role="status">Loading...</p><div id="hand"></div><div id="who"></div><ul class="ask-list" id="asks"></ul><div class="lead-acts" id="acts"></div>
-<p class="form-error" id="err" role="alert"></p>
-<div id="houses"></div>
-<h2>Link for the leader</h2><p class="hint">He opens it, types his name and taps Ask to join. Check that the code on his phone matches. Then he adds and arranges the houses.</p>
-<code class="share-url" id="link">https://david-bratkov.github.io/caroling-route-planner/lead</code><button type="button" class="btn btn-big" id="copy">Copy link</button>
-<div id="signups"></div>
-</main><script>
-const $ = (id) => document.getElementById(id);
-const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
-const when = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
-const day = (ms) => new Date(ms).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const count = (n) => n + (n === 1 ? ' house' : ' houses');
-const copy = async (text, b, done) => { try { await navigator.clipboard.writeText(text); b.textContent = done; } catch { b.textContent = 'Could not copy'; } };
-let busy = false, shown = '', mine = null, handed = '';
-async function send(body) {
-  if (busy) return null;
-  busy = true; $('err').textContent = '';
-  document.querySelectorAll('#asks button, #acts button, #hand button').forEach((b) => { b.disabled = true; });
-  let out = null;
-  try {
-    const r = await fetch('api/leader', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const d = await r.json();
-    if (r.ok) out = d; else $('err').textContent = d.error;
-  } catch { $('err').textContent = 'No connection. Try again.'; }
-  busy = false; shown = ''; load();
-  return out;
-}
-function button(cls, text, what, id, sure) {
-  const b = el('button', 'btn ' + cls, text);
-  let armed = !sure;
-  b.onclick = () => { if (armed) return send({ do: what, id }); armed = true; b.textContent = sure; setTimeout(() => { armed = false; b.textContent = text; }, 5000); };
-  return b;
-}
-function houseList(houses, title) {
-  const d = el('details'), ol = el('ol', 'host-list');
-  d.append(el('summary', '', title));
-  houses.forEach((h) => ol.append(el('li', '', (h.name ? h.name + ', ' : '') + h.label)));
-  d.append(ol);
-  return d;
-}
-// Houses David already has: sent along in the link (#houses=...), on this phone, or saved on this server.
-async function findMine() {
-  try {
-    const m = /^#houses=([zj])([A-Za-z0-9_-]+)$/.exec(location.hash);
-    if (m) {
-      let bytes = Uint8Array.from(atob(m[2].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-      if (m[1] === 'z') bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
-      return JSON.parse(new TextDecoder().decode(bytes));
-    }
-  } catch { $('err').textContent = 'That link is damaged. Go back and tap the button again.'; }
-  try {
-    const st = JSON.parse(localStorage.getItem('carolroute.state.v1')), r = st.routes.find((x) => x.id === st.activeRouteId) || st.routes[0];
-    const { matrix, result, track, provider, ...route } = r;
-    return route.stops.length ? { version: 2, routes: [route], seenStarters: [] } : null;
-  } catch { return null; }
-}
-function handCard(houses, where, body) {
-  const c = el('div', 'card'), b = el('button', 'btn btn-primary btn-big', 'Hand them to the leader');
-  c.append(el('p', 'ask-name', count(houses.length) + ' ' + where), houseList(houses, 'Show them'), b);
-  b.onclick = async () => {
-    const d = await send({ do: 'handover', ...body });
-    if (!d) return;
-    handed = d.accepted ? 'Done. The leader has these ' + count(houses.length) + '.' : 'The leader already has a list, so it was not replaced. Yours is in his planner under More, Earlier versions.';
-    history.replaceState(null, '', location.pathname); shown = ''; load();
-  };
-  return c;
-}
-function draw(d) {
-  const L = d.leader;
-  $('say').textContent = L && d.locked ? 'Locked. Nobody else can ask.' : d.locked ? 'Locked. Nobody has access.' : L ? 'Waiting for the new phone. The old one works until you approve.' : d.requests.length ? 'Someone is asking to join.' : 'Nobody has asked yet. This page updates by itself.';
-  const same = (a, b) => JSON.stringify(a.map((h) => h.label).sort()) === JSON.stringify(b.map((h) => h.label).sort());
-  const cards = [], has = d.list ? d.list.houses : [];
-  if (handed) cards.push(el('p', 'card', handed));
-  else {
-    const own = mine && mine.routes[0].stops.map((s) => ({ name: s.publicName || '', label: s.label }));
-    if (own && !same(own, has)) cards.push(handCard(own, 'on this phone', { state: mine }));
-    if (d.saved && !(own && same(own, d.saved.houses))) cards.push(handCard(d.saved.houses, 'saved here ' + day(d.saved.at), {}));
-  }
-  $('hand').replaceChildren(...cards);
-  $('who').replaceChildren();
-  if (L) {
-    const c = el('div', 'card'), p = L.progress;
-    c.append(el('p', 'ask-name', L.name), el('p', 'hint', 'Has access since ' + when(L.at) + ', code ' + L.code));
-    if (p && p.phase !== 'not-started') c.append(el('p', '', (p.phase === 'finished' ? 'Finished, ' : 'Caroling, ') + p.sung + ' sung (' + when(p.at) + ')'));
-    $('who').append(c);
-  }
-  $('asks').replaceChildren(...d.requests.map((r) => {
-    const li = el('li', 'card'), row = el('div', 'ask-row');
-    li.append(el('p', 'ask-name', r.name), el('p', '', 'Asked at ' + when(r.at)));
-    const code = el('p', 'ask-code', r.code); code.prepend(el('span', 'hint', 'Code on his phone')); li.append(code);
-    row.append(button('btn-primary', 'Approve', 'approve', r.id), button('', 'Decline', 'decline', r.id)); li.append(row);
-    return li;
-  }));
-  const acts = [];
-  if (d.locked) acts.push(button('btn-big', L ? 'Let in a different phone' : 'Let someone ask again', 'reopen'));
-  else if (L) acts.push(button('btn-big', 'Never mind, stay locked', 'lock'));
-  if (L) acts.push(button('btn-big btn-danger-ghost', 'Remove access', 'remove', null, 'Tap again to remove ' + L.name));
-  $('acts').replaceChildren(...acts);
-  $('houses').replaceChildren(el('h2', '', "The leader's list"));
-  if (!d.list) { $('houses').append(el('p', 'hint', 'No houses yet.')); return; }
-  $('houses').append(el('p', '', count(has.length) + ', saved ' + day(d.list.at)), houseList(has, 'Show the houses'));
-  const old = el('details'), ul = el('ul', 'host-list');
-  old.append(el('summary', '', 'Earlier versions'), ul);
-  d.versions.forEach((v) => ul.append(el('li', '', day(v.at) + ', ' + count(v.houses))));
-  $('houses').append(old);
-}
-async function load() {
-  if (busy) return;
-  try {
-    const r = await fetch('api/leader', { cache: 'no-store' }), d = await r.json();
-    if (!r.ok) throw new Error(d.error);
-    if (!busy && JSON.stringify(d) !== shown) { shown = JSON.stringify(d); draw(d); }
-    if ($('err').dataset.net) { $('err').textContent = ''; delete $('err').dataset.net; }
-  } catch (e) { $('err').textContent = 'Cannot check right now. Trying again.'; $('err').dataset.net = '1'; }
-}
-// Church sign-ups are only visible here. David can send them to the leader, who pastes them in.
-async function signups() {
-  try {
-    const r = await fetch('api/signups', { cache: 'no-store' }), rows = r.ok ? (await r.json()).rows.filter((x) => x.address) : [];
-    if (!rows.length) return;
-    const b = el('button', 'btn btn-big', 'Copy the sign-ups');
-    b.onclick = () => copy(rows.map((x) => x.address + (x.no_after ? ' before ' + x.no_after : '')).join('\\n'), b, 'Copied');
-    $('signups').append(el('h2', '', 'Church sign-ups'), el('p', 'hint', 'Copy them and text them to the leader. He pastes the text into the address box.'), houseList(rows.map((x) => ({ name: x.household || '', label: x.address })), count(rows.length)), b);
-  } catch { /* not available */ }
-}
-$('copy').onclick = () => copy($('link').textContent, $('copy'), 'Link copied');
-findMine().then((x) => { mine = x && x.routes && x.routes[0] && x.routes[0].stops.length ? x : null; load(); });
-addEventListener('hashchange', () => { if (location.hash) location.reload(); });
-signups(); setInterval(() => { if (!document.hidden) load(); }, 4000); document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-</script></body></html>
-"""
+
+
+VIEWER_POLICY = "; ".join((
+    "default-src 'self'", "script-src 'self' 'unsafe-inline' https://unpkg.com", "img-src 'self' data: https:",
+    "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com", "font-src https://fonts.gstatic.com",
+    "connect-src https://router.project-osrm.org https://valhalla1.openstreetmap.de", "form-action 'none'", "frame-ancestors 'self'"))
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -555,24 +429,32 @@ class Handler(SimpleHTTPRequestHandler):
         site = self.headers.get("Sec-Fetch-Site")
         return site in ((None, "same-origin") if post else (None, "same-origin", "none"))
 
-    def _leader_get(self, path):
-        if not self._same_site(False) and path != "/approve":
+    def _leader_get(self, path, query=""):
+        if not self._same_site(False) and path == "/api/leader":
             return self._json(403, {"error": "not allowed"})
         if not leader.ready():
             return self._json(404, {"error": "not set up"})
         if path == "/approve":
-            body = APPROVE_PAGE.encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
-            self.end_headers()
-            return self.wfile.write(body)
+            return self._page((ROOT / "host" / "approve.html").read_bytes(), "frame-ancestors 'none'")
+        if path == "/viewer":
+            # The planner itself, only to look at: js/view-boot.js gives it a memory of its own, and
+            # this policy keeps the browser from reaching the live channel, n8n or this server's API.
+            boot = b'<head>\n  <script src="js/view-boot.js"></script>\n  <link rel="stylesheet" href="css/view.css">'
+            return self._page((ROOT / "index.html").read_bytes().replace(b"<head>", boot, 1), VIEWER_POLICY)
         try:
-            return self._json(200, leader.view())
+            have = urllib.parse.parse_qs(query).get("have", [""])[0]
+            return self._json(200, leader.view(have))
         except Exception:  # noqa: BLE001
             return self._json(502, {"error": "could not reach n8n"})
+
+    def _page(self, body, policy):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Security-Policy", policy)
+        self.send_header("X-Frame-Options", "SAMEORIGIN" if "'self'" in policy else "DENY")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _leader_post(self):
         try:
@@ -635,8 +517,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parts = urllib.parse.urlsplit(self.path)
-        if parts.path in ("/approve", "/api/leader"):
-            return self._leader_get(parts.path)
+        if parts.path in ("/approve", "/viewer", "/api/leader"):
+            return self._leader_get(parts.path, parts.query)
         if parts.path == "/api/signups":
             try:
                 return self._json(200, {"rows": fetch_signups()})

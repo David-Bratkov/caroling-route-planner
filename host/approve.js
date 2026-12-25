@@ -1,0 +1,189 @@
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+const when = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
+const day = (ms) => new Date(ms).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const count = (n) => n + (n === 1 ? ' house' : ' houses');
+const copy = async (text, b, done) => { try { await navigator.clipboard.writeText(text); b.textContent = done; } catch { b.textContent = 'Could not copy'; } };
+let busy = false, shown = '', mine = null, handed = '';
+async function send(body) {
+  if (busy) return null;
+  busy = true; $('err').textContent = '';
+  document.querySelectorAll('#asks button, #acts button, #hand button').forEach((b) => { b.disabled = true; });
+  let out = null;
+  try {
+    const r = await fetch('api/leader', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (r.ok) out = d; else $('err').textContent = d.error;
+  } catch { $('err').textContent = 'No connection. Try again.'; }
+  busy = false; shown = ''; load();
+  return out;
+}
+function button(cls, text, what, id, sure) {
+  const b = el('button', 'btn ' + cls, text);
+  let armed = !sure;
+  b.onclick = () => { if (armed) return send({ do: what, id }); armed = true; b.textContent = sure; setTimeout(() => { armed = false; b.textContent = text; }, 5000); };
+  return b;
+}
+function houseList(houses, title) {
+  const d = el('details'), ol = el('ol', 'host-list');
+  d.append(el('summary', '', title));
+  houses.forEach((h) => ol.append(el('li', '', (h.name ? h.name + ', ' : '') + h.label)));
+  d.append(ol);
+  return d;
+}
+// Houses David already has: sent along in the link (#houses=...), on this phone, or saved on this server.
+async function findMine() {
+  try {
+    const m = /^#houses=([zj])([A-Za-z0-9_-]+)$/.exec(location.hash);
+    if (m) {
+      let bytes = Uint8Array.from(atob(m[2].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+      if (m[1] === 'z') bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+  } catch { $('err').textContent = 'That link is damaged. Go back and tap the button again.'; }
+  try {
+    const st = JSON.parse(localStorage.getItem('carolroute.state.v1')), r = st.routes.find((x) => x.id === st.activeRouteId) || st.routes[0];
+    const { matrix, result, track, provider, ...route } = r;
+    return route.stops.length ? { version: 2, routes: [route], seenStarters: [] } : null;
+  } catch { return null; }
+}
+function handCard(houses, where, body) {
+  const c = el('div', 'card'), b = el('button', 'btn btn-primary btn-big', 'Hand them to the leader');
+  c.append(el('p', 'ask-name', count(houses.length) + ' ' + where), houseList(houses, 'Show them'), b);
+  b.onclick = async () => {
+    const d = await send({ do: 'handover', ...body });
+    if (!d) return;
+    handed = d.accepted ? 'Done. The leader has these ' + count(houses.length) + '.' : 'The leader already has a list, so it was not replaced. Yours is in his planner under More, Earlier versions.';
+    history.replaceState(null, '', location.pathname); shown = ''; load();
+  };
+  return c;
+}
+function draw(d) {
+  const L = d.leader;
+  $('say').textContent = L && d.locked ? 'Locked. Nobody else can ask.' : d.locked ? 'Locked. Nobody has access.' : L ? 'Waiting for the new phone. The old one works until you approve.' : d.requests.length ? 'Someone is asking to join.' : 'Nobody has asked yet. This page updates by itself.';
+  const same = (a, b) => JSON.stringify(a.map((h) => h.label).sort()) === JSON.stringify(b.map((h) => h.label).sort());
+  const cards = [], has = d.list ? d.list.houses : [];
+  if (handed) cards.push(el('p', 'card', handed));
+  else {
+    const own = mine && mine.routes[0].stops.map((s) => ({ name: s.publicName || '', label: s.label }));
+    if (own && !same(own, has)) cards.push(handCard(own, 'on this phone', { state: mine }));
+    if (d.saved && !(own && same(own, d.saved.houses))) cards.push(handCard(d.saved.houses, 'saved here ' + day(d.saved.at), {}));
+  }
+  $('hand').replaceChildren(...cards);
+  $('who').replaceChildren();
+  if (L) {
+    const c = el('div', 'card'), p = L.progress;
+    c.append(el('p', 'ask-name', L.name), el('p', 'hint', 'Has access since ' + when(L.at) + ', code ' + L.code));
+    if (p && p.phase !== 'not-started') c.append(el('p', '', (p.phase === 'finished' ? 'Finished, ' : 'Caroling, ') + p.sung + ' sung (' + when(p.at) + ')'));
+    $('who').append(c);
+  }
+  $('asks').replaceChildren(...d.requests.map((r) => {
+    const li = el('li', 'card'), row = el('div', 'ask-row');
+    li.append(el('p', 'ask-name', r.name), el('p', '', 'Asked at ' + when(r.at)));
+    const code = el('p', 'ask-code', r.code); code.prepend(el('span', 'hint', 'Code on his phone')); li.append(code);
+    row.append(button('btn-primary', 'Approve', 'approve', r.id), button('', 'Decline', 'decline', r.id)); li.append(row);
+    return li;
+  }));
+  const acts = [];
+  if (d.locked) acts.push(button('btn-big', L ? 'Let in a different phone' : 'Let someone ask again', 'reopen'));
+  else if (L) acts.push(button('btn-big', 'Never mind, stay locked', 'lock'));
+  if (L) acts.push(button('btn-big btn-danger-ghost', 'Remove access', 'remove', null, 'Tap again to remove ' + L.name));
+  $('acts').replaceChildren(...acts);
+  $('list-line').textContent = d.list ? count(has.length) + ', saved ' + day(d.list.at) : 'No houses yet. They show here when the leader adds them.';
+  if (!d.list) { $('old').replaceChildren(); return; }
+  const old = el('details'), ul = el('ul', 'host-list');
+  old.append(el('summary', '', 'Earlier versions'), ul);
+  d.versions.forEach((v) => ul.append(el('li', '', day(v.at) + ', ' + count(v.houses))));
+  $('old').replaceChildren(old);
+}
+
+// ---------------------------------------------------------------- the views (nothing here can change his list)
+let tab = 'my', list = null, now = null, ready = false, sent = '', channel = '';
+const SCREENS = { list: 'house list', map: 'map', run: 'caroling screen', compare: 'drive time check', away: 'another app, or the phone is locked' };
+const SHEETS = { more: 'More', 'share-dlg': 'Share', versions: 'Earlier versions', 'found-dlg': 'addresses from an image or message', settings: 'Settings' };
+function ago(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : day(ms);
+}
+function take(d) {
+  if (d.list && d.list.state) { list = { at: d.list.at, state: d.list.state }; delete d.list.state; }
+  if (!d.list) list = null;
+  now = d;
+  view();
+}
+function view() {
+  const frame = $('view'), box = $('p-view'), any = list && list.state.routes[0].stops.length;
+  const mode = { my: 'schedule', map: 'map', his: 'his' }[tab];
+  $('p-my').hidden = $('p-more').hidden = tab !== 'my';
+  $('p-all').hidden = tab !== 'all';
+  box.hidden = tab === 'all' || (tab === 'my' && !any);
+  $('phone').hidden = !any;
+  const line = $('view-line');
+  line.hidden = tab === 'my' || (tab === 'map' && !!any);
+  const seen = now && now.seen;
+  if (!any) line.textContent = 'The leader has no houses yet.';
+  else if (!seen) line.textContent = now && now.leader ? now.leader.name + ' has not opened the planner yet.' : 'Nobody is leading yet.';
+  else line.textContent = now.leader.name + (seen.screen === 'away' ? ' is in ' : ' is on the ') + SCREENS[seen.screen] + (SHEETS[seen.sheet] ? ', ' + SHEETS[seen.sheet] + ' is open' : '') + '. Last seen ' + ago(Math.max(seen.at, list.at)) + '.';
+  if (any && list.state.routes[0].channelId !== channel) {
+    channel = list.state.routes[0].channelId;
+    const f = el('iframe'); f.title = 'The caroling page'; f.src = 'https://david-bratkov.github.io/caroling-route-planner/display.html?c=' + encodeURIComponent(channel);
+    if ($('p-all').querySelector('iframe')) $('p-all').querySelector('iframe').remove();
+    $('p-all').append(f);
+  }
+  $('all-none').hidden = !!any;
+  if (!ready || !any || !mode) return;
+  box.dataset.mode = mode;
+  const track = now.track && now.track.channelId === channel ? now.track.track : null;
+  const screen = mode === 'his' ? (seen && seen.screen !== 'away' ? seen.screen : track && /traveling|at-stop/.test(track.phase) ? 'run' : 'list') : mode === 'map' ? 'map' : 'list';
+  const v = { mode, list: list.state, track, screen, step: mode === 'his' && seen ? seen.step : null, sheet: mode === 'his' && seen ? seen.sheet : '' };
+  const key = JSON.stringify([mode, list.at, track, v.screen, v.step, v.sheet]);
+  if (key !== sent) { sent = key; frame.contentWindow.CAROL_VIEW.show(v); }
+  size();
+}
+function size() {
+  const frame = $('view');
+  if (tab !== 'my') { frame.style.height = ''; return; }
+  const main = frame.contentDocument && frame.contentDocument.querySelector('main');
+  if (main) frame.style.height = Math.ceil(main.getBoundingClientRect().height + 4) + 'px';
+}
+function viewReady() {
+  if (ready || !$('view').contentWindow.CAROL_VIEW || !$('view').contentWindow.CAROL_VIEW.show) return;
+  ready = true;
+  if (window.ResizeObserver) new ResizeObserver(() => { if (tab === 'my') size(); }).observe($('view').contentDocument.querySelector('main'));
+  if (now) view();
+}
+addEventListener('message', (e) => { if (e.origin === location.origin && e.source === $('view').contentWindow && e.data === 'carol:view-ready') viewReady(); });
+$('view').addEventListener('load', viewReady);
+for (const t of ['my', 'map', 'his', 'all']) {
+  $('tab-' + t).onclick = () => {
+    tab = t;
+    for (const x of ['my', 'map', 'his', 'all']) $('tab-' + x).setAttribute('aria-selected', String(x === t));
+    scrollTo(0, 0);
+    view();
+  };
+}
+
+async function load() {
+  if (busy) return;
+  try {
+    const r = await fetch('api/leader?have=' + (list ? list.at : ''), { cache: 'no-store' }), d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    take(d);
+    if (!busy && JSON.stringify(d) !== shown) { shown = JSON.stringify(d); draw(d); }
+    if ($('err').dataset.net) { $('err').textContent = ''; delete $('err').dataset.net; }
+  } catch (e) { $('err').textContent = 'Cannot check right now. Trying again.'; $('err').dataset.net = '1'; }
+}
+// Church sign-ups are only visible here. David can send them to the leader, who pastes them in.
+async function signups() {
+  try {
+    const r = await fetch('api/signups', { cache: 'no-store' }), rows = r.ok ? (await r.json()).rows.filter((x) => x.address) : [];
+    if (!rows.length) return;
+    const b = el('button', 'btn btn-big', 'Copy the sign-ups');
+    b.onclick = () => copy(rows.map((x) => x.address + (x.no_after ? ' before ' + x.no_after : '')).join('\n'), b, 'Copied');
+    $('signups').append(el('h2', '', 'Church sign-ups'), el('p', 'hint', 'Copy them and text them to the leader. He pastes the text into the address box.'), houseList(rows.map((x) => ({ name: x.household || '', label: x.address })), count(rows.length)), b);
+  } catch { /* not available */ }
+}
+$('copy').onclick = () => copy($('link').textContent, $('copy'), 'Link copied');
+findMine().then((x) => { mine = x && x.routes && x.routes[0] && x.routes[0].stops.length ? x : null; load(); });
+addEventListener('hashchange', () => { if (location.hash) location.reload(); });
+signups(); setInterval(() => { if (!document.hidden) load(); }, 4000); document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });

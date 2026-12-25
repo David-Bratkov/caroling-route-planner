@@ -91,7 +91,7 @@ export function createRouteMap(box, { onPick = () => {}, onNote = () => {} } = {
   function fit() {
     if (!map || !model) return;
     const b = [model.start, ...model.stops].map((p) => [p.lat, p.lng]);
-    if (b.length === 1) map.setView(b[0], 15); else map.fitBounds(b, { padding: [30, 30], maxZoom: 16 });
+    if (b.length === 1) map.setView(b[0], 15); else map.fitBounds(b, { paddingTopLeft: [30, 70], paddingBottomRight: [30, 30], maxZoom: 16 });
   }
 
   async function open() {

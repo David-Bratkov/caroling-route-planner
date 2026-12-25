@@ -20,6 +20,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 before(async () => {
   await n8n.start();
   cpSync(new URL('../serve.py', import.meta.url), join(dir, 'serve.py'));
+  cpSync(new URL('../host', import.meta.url), join(dir, 'host'), { recursive: true });
+  cpSync(new URL('../index.html', import.meta.url), join(dir, 'index.html'));
   mkdirSync(join(dir, 'data'));
   writeFileSync(join(dir, 'data', 'leader-key.txt'), KEY);
   const port = await new Promise((r) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -195,4 +197,29 @@ test('every version the leader saves is copied to this server', async () => {
   n8n.table.clear();
   assert.equal((await view()).saved.houses.length, 2, 'and can be handed over again');
   assert.equal((await hand(null)).accepted, true);
+});
+
+test('the host sees which screen the leader is on, only from the approved phone', async () => {
+  const a = await ask('A');
+  const seen = { screen: 'run', sheet: 'more', step: { tok: 't1', picking: true, x: 'EVIL' }, x: 'EVIL' };
+  await pub({ a: 'seen', secret: a.s, seen });
+  assert.equal(n8n.table.has('seen'), false);
+  await hand([1, 2]);
+  await act('approve', (await view()).requests[0].id);
+  assert.equal((await view()).seen, null);
+  await pub({ a: 'get', secret: a.s, seen });
+  const v = await view();
+  assert.deepEqual({ ...v.seen, at: 0 }, { at: 0, screen: 'run', sheet: 'more', step: { tok: 't1', picking: true } });
+  assert.equal(v.list.state.routes[0].stops.length, 2);
+  assert.equal((await (await fetch(base + '/api/leader?have=' + v.list.at)).json()).list.state, undefined, 'the list is sent once');
+  await pub({ a: 'seen', secret: a.s, seen: { screen: '<b>' } });
+  assert.equal((await view()).seen.screen, 'run');
+});
+
+test('the viewer page cannot reach the live channel, n8n or this server', async () => {
+  const r = await fetch(base + '/viewer');
+  const html = await r.text();
+  assert.ok(html.indexOf('js/view-boot.js') > 0 && html.indexOf('js/view-boot.js') < html.indexOf('js/app.js'));
+  const connect = /connect-src ([^;]*)/.exec(r.headers.get('content-security-policy'))[1];
+  assert.ok(!/self|\*|mqtt|hivemq|n8n|wss/.test(connect), connect);
 });

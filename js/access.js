@@ -30,12 +30,12 @@ export async function call(body, { signal, keepalive = false } = {}) {
 }
 
 /** The line between js/sync.js and the server. onEnded(state) when the server says access is over. */
-export function leaderTransport(secret, onEnded, send = call) {
+export function leaderTransport(secret, onEnded, send = call, screen = () => null) {
   return async (path, body, opts) => {
     const [what, query] = path.split('?');
     const a = { planner: body ? 'save' : 'get', 'planner/progress': 'progress', 'planner/history': 'history', 'planner/version': 'version' }[what];
     const id = query ? { id: Number(new URLSearchParams(query).get('id')) } : {};
-    const d = await send({ ...body, ...id, a, secret }, opts);
+    const d = await send({ ...body, ...id, a, secret, ...(a === 'get' ? { seen: screen() } : {}) }, opts);
     if (d.ok && ENDED[d.state]) onEnded(d.state);
     if (!d.ok || d.state !== 'approved') throw new Error(d.error || d.state || 'refused');
     return d;

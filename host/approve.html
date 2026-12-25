@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Host: approve the leader (Carol Route)</title><meta name="robots" content="noindex"><link rel="icon" href="icons/icon.svg">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("carol-theme")==="light"?"light":"dark"}catch(e){}</script>
+<link rel="stylesheet" href="css/style.css"><link rel="stylesheet" href="css/lead.css"><link rel="stylesheet" href="host/approve.css"></head>
+<body><main class="lead host"><p class="page-role">Host: approve the leader</p>
+<nav class="tabs host-tabs" role="tablist" aria-label="Views">
+  <button type="button" role="tab" id="tab-my" aria-controls="p-my" aria-selected="true">My view</button>
+  <button type="button" role="tab" id="tab-map" aria-controls="p-view" aria-selected="false">Map</button>
+  <button type="button" role="tab" id="tab-his" aria-controls="p-view" aria-selected="false">His view</button>
+  <button type="button" role="tab" id="tab-all" aria-controls="p-all" aria-selected="false">Carolers</button>
+</nav>
+<p class="form-error" id="err" role="alert"></p>
+<section id="p-my" role="tabpanel" aria-labelledby="tab-my">
+<p class="lead-say" id="say" role="status">Loading...</p><div id="hand"></div><div id="who"></div><ul class="ask-list" id="asks"></ul><div class="lead-acts" id="acts"></div>
+<h2>The route</h2><p id="list-line" class="hint"></p>
+</section>
+<section id="p-view" aria-label="The leader's list, only to look at">
+  <p id="view-line" class="view-line" role="status" hidden></p>
+  <div id="phone"><iframe id="view" src="viewer" title="The leader's route, view only"></iframe></div>
+</section>
+<section id="p-all" role="tabpanel" aria-labelledby="tab-all" hidden><p class="view-line">What everyone sees with the caroling link</p><p class="hint" id="all-none">There is no route yet.</p></section>
+<section id="p-more">
+<div id="old"></div>
+<h2>Link for the leader</h2><p class="hint">He opens it, types his name and taps Ask to join. Check that the code on his phone matches. Then he adds and arranges the houses.</p>
+<code class="share-url" id="link">https://david-bratkov.github.io/caroling-route-planner/lead</code><button type="button" class="btn btn-big" id="copy">Copy link</button>
+<div id="signups"></div>
+</section>
+</main><script src="host/approve.js"></script></body></html>

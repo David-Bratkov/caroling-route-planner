@@ -5,6 +5,7 @@
 //   v:<slot>  one saved list: ver = its id (save time), at = when it was changed, code = houses,
 //             state latest|old. The current list is the newest "latest". Old slots are reused.
 //   lead      the leader's run progress
+//   seen      when his phone last asked, and the screen he was on
 // Only ONE hash fits in the access row, so two phones can never both be let in.
 // Public calls can only ask, and once approved read and save the list. Everything else needs the owner key and must come
 // straight from this server: a call through the Cloudflare tunnel is always refused.
@@ -84,6 +85,14 @@ function cleanState(s) {
   return { version: 2, routes: [{ id: r.id, name: text(r.name, 120) ? r.name : 'Caroling', start, endMode: 'none', end: null, date: text(r.date, 10) ? r.date : '', time: hhmm(r.time), minutesPerHouse: num(r.minutesPerHouse) || 5, channelId: r.channelId, stops }], seenStarters: [] };
 }
 
+/** Which screen the leader is on, for David's host page. Known words and ids only. */
+function sawHim(b, now, hash) {
+  const s = b.seen;
+  if (!s || typeof s !== 'object' || !['list', 'map', 'run', 'compare', 'away'].includes(s.screen)) return [];
+  const step = s.step && typeof s.step === 'object' ? { tok: tok(s.step.tok) ? s.step.tok : null, picking: s.step.picking === true } : null;
+  return ['set', row('seen', { hash, at: now, body: JSON.stringify({ screen: s.screen, sheet: tok(s.sheet) ? s.sheet : '', step }) })];
+}
+
 const lists = (rows) => rows.filter((r) => r && typeof r.rid === 'string' && r.rid.startsWith('v:')).sort((a, b) => b.ver - a.ver);
 const current = (rows) => lists(rows).find((r) => r.state === 'latest') || null;
 const opened = (r) => (r ? { id: Number(r.ver), savedAt: Number(r.ver), changedAt: Number(r.at), houses: Number(r.code), state: JSON.parse(r.body) } : null);
@@ -147,8 +156,9 @@ function decide({ owner, body, headers, rows, now }) {
     if (b.a === 'ask' || b.a === 'status') return say({ ok: true, state: 'approved' });
     if (b.a === 'get') {
       const lead = at.lead && at.lead.body ? JSON.parse(at.lead.body) : null;
-      return say({ ok: true, state: 'approved', now, latest: opened(current(rows)), progress: lead ? { [lead.channelId]: { at: Number(at.lead.at), track: lead.track } } : {} });
+      return say({ ok: true, state: 'approved', now, latest: opened(current(rows)), progress: lead ? { [lead.channelId]: { at: Number(at.lead.at), track: lead.track } } : {} }, ...sawHim(b, now, hash));
     }
+    if (b.a === 'seen') return say({ ok: true, state: 'approved' }, ...sawHim(b, now, hash));
     if (b.a === 'history') { const top = current(rows); return say({ ok: true, state: 'approved', versions: lists(rows).map((r) => ({ id: Number(r.ver), savedAt: Number(r.ver), houses: Number(r.code), latest: r === top })) }); }
     if (b.a === 'version') {
       const v = lists(rows).find((r) => Number(r.ver) === b.id);
