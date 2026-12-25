@@ -45,8 +45,8 @@
   --maxw: 1180px;
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
+:root { color-scheme: dark; }
+:root[data-theme="light"] {
     --c-bg: #f7f1e3;
     --c-bg-2: #efe6d1;
     --c-surface: #fffaf0;
@@ -64,7 +64,28 @@
     --c-input-bg: #ffffff;
     --c-overlay: rgba(18, 53, 43, 0.4);
     --shadow: 0 8px 24px rgba(18, 53, 43, 0.12);
-  }
+    color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --c-bg: #f7f1e3;
+    --c-bg-2: #efe6d1;
+    --c-surface: #fffaf0;
+    --c-surface-2: #f3ead6;
+    --c-border: rgba(18, 53, 43, 0.18);
+    --c-text: #12352b;
+    --c-text-muted: rgba(18, 53, 43, 0.72);
+    --c-good: #1d7a47;
+    --c-good-bg: rgba(29, 122, 71, 0.12);
+    --c-bad: #b00d28;
+    --c-bad-bg: rgba(200, 16, 46, 0.1);
+    --c-warn-bg: rgba(230, 160, 20, 0.14);
+    --c-warn-border: rgba(180, 120, 0, 0.45);
+    --c-focus: #b36b00;
+    --c-input-bg: #ffffff;
+    --c-overlay: rgba(18, 53, 43, 0.4);
+    --shadow: 0 8px 24px rgba(18, 53, 43, 0.12);
+    }
 }
 
 /* ---------------------------------------------------------------- base */
@@ -483,11 +504,9 @@ dialog::backdrop { background: var(--c-overlay); }
 .display[data-tone="here"] .display-headline,
 .display[data-tone="coming"] .display-headline,
 .display[data-tone="next"] .display-headline { color: var(--c-accent); }
-@media (prefers-color-scheme: dark) {
-  .display[data-tone="here"] .display-headline,
-  .display[data-tone="coming"] .display-headline,
-  .display[data-tone="next"] .display-headline { color: var(--c-text); text-shadow: 0 0 24px rgba(200, 16, 46, 0.9); }
-}
+:root:not([data-theme="light"]) .display[data-tone="here"] .display-headline,
+:root:not([data-theme="light"]) .display[data-tone="coming"] .display-headline,
+:root:not([data-theme="light"]) .display[data-tone="next"] .display-headline { color: var(--c-text); text-shadow: 0 0 24px rgba(200, 16, 46, 0.9); }
 .display-public { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .dp-item { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius); padding: 16px; min-width: 0; }
 .dp-label { text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.8rem; font-weight: 700; color: var(--c-accent); }
@@ -506,9 +525,16 @@ dialog::backdrop { background: var(--c-overlay); }
   background-size: 300px 240px;
   animation: snow 30s linear infinite;
 }
-@media (prefers-color-scheme: light) { .snow { display: none; } }
+:root[data-theme="light"] .snow { display: none; }
 @keyframes snow { from { background-position: 0 0; } to { background-position: 0 240px; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* theme toggle (js/theme.js) */
+.theme-toggle { display: inline-flex; align-items: center; justify-content: center; width: var(--tap); height: var(--tap); flex: none; border-radius: var(--radius-pill); border: 1px solid var(--c-border); background: transparent; color: var(--c-text); cursor: pointer; padding: 0; }
+.theme-toggle svg { width: 22px; height: 22px; }
+.theme-toggle:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+.theme-toggle.floating { position: fixed; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); z-index: 50; background: var(--c-surface); }
+:root:not([data-theme="light"]) .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9); }
