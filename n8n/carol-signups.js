@@ -6,7 +6,7 @@ function signupsReply(rows) {
   const coord = (v, lim) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Math.abs(Number(v)) <= lim ? Number(v) : null);
   const signups = rows.filter((r) => r && Number.isInteger(Number(r.id)) && Number(r.id) > 0).sort((a, b) => a.id - b.id).slice(-500).map((r) => ({
     id: Number(r.id), household: tidy(r.household, 80), address: tidy(r.address, 200), lat: coord(r.lat, 90), lng: coord(r.lng, 180),
-    ready_from: hhmm(r.ready_from), no_after: hhmm(r.no_after), created: tidy(r.created || r.createdAt, 40),
+    ready_from: hhmm(r.ready_from), no_after: hhmm(r.no_after), phone: tidy(r.phone, 30), created: tidy(r.created || r.createdAt, 40),
   }));
   return { ok: true, state: 'approved', signups };
 }

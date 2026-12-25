@@ -285,7 +285,7 @@ test('debugging log: approved phone only, known fields only, moved to this serve
 });
 
 test('church sign-ups: only the approved leader gets them, clean and oldest first', async () => {
-  const good = { household: 'Fake <b>\u202e', address: ' 1  Fake St ', lat: 45, lng: null, ready_from: '18:00', no_after: 'x', created: '2026-12-25T18:00:00Z', note: 'private', createdAt: 'x' };
+  const good = { household: 'Fake <b>\u202e', address: ' 1  Fake St ', lat: 45, lng: null, ready_from: '18:00', no_after: 'x', phone: '(360) 555-0123<', created: '2026-12-25T18:00:00Z', note: 'private', createdAt: 'x' };
   n8n.signups = [{ ...good, id: 2, address: 'x'.repeat(5000) }, { ...good, id: 1 }, {}];
   const send = (b) => pub(b);
   const a = await ask('Sam'), other = await ask('Kim');
@@ -294,7 +294,7 @@ test('church sign-ups: only the approved leader gets them, clean and oldest firs
   const id = (await view()).requests.find((r) => r.code === a.code).id;
   await act('approve', id);
   const list = await fetchSignups(a.s, send);
-  assert.deepEqual(list[0], { id: 1, household: 'Fake b', address: '1 Fake St', lat: 45, lng: null, ready_from: '18:00', no_after: '', created: '2026-12-25T18:00:00Z' });
+  assert.deepEqual(list[0], { id: 1, household: 'Fake b', address: '1 Fake St', lat: 45, lng: null, ready_from: '18:00', no_after: '', phone: '(360) 555-0123', created: '2026-12-25T18:00:00Z' });
   assert.deepEqual([list.length, list[1].address.length], [2, 200]);
   n8n.signups = Array.from({ length: 600 }, (_, i) => ({ ...good, id: i + 1 }));
   const many = await fetchSignups(a.s, send);

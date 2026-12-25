@@ -1,7 +1,8 @@
 // Sign-up form for families who want the carolers to visit (signup.html).
-// Four things only: address (autofill), home-from time, please-come-before time, optional name.
+// Address (autofill), home-from time, please-come-before time, and if they like a name and phone number.
 // Sends JSON to the n8n webhook, which validates it and stores a row in the carol_signups data table.
 import { suggestHouses, findHouse } from './geo.js';
+import { phoneField, readPhone } from './phone.js';
 import { holdReload } from './reload.js';
 
 const ENDPOINT = 'https://n8n.bratkov.digital/webhook/carol-signup';
@@ -19,6 +20,8 @@ const T = {
     name: 'Name',
     optional: '(optional)',
     namePh: 'Bratkov',
+    phone: 'Phone',
+    phonePh: '(360) 555-0123',
     send: 'Send',
     sending: 'Sending...',
     thanks: "Thank you! We'll see you soon.",
@@ -30,6 +33,7 @@ const T = {
     askMorning: 'You chose {time}. Is that right?',
     yes: 'Yes, send',
     change: 'Change',
+    errPhone: 'Please check the phone number. It should have 10 digits, or you can leave it empty.',
     errSend: 'Could not send. Check your internet and try again.',
     lang: 'Русский',
     docTitle: 'Carolers at your home',
@@ -45,6 +49,8 @@ const T = {
     name: 'Фамилия',
     optional: '(необязательно)',
     namePh: 'Братковы',
+    phone: 'Телефон',
+    phonePh: '(360) 555-0123',
     send: 'Отправить',
     sending: 'Отправляем...',
     thanks: 'Спасибо! До скорой встречи.',
@@ -56,6 +62,7 @@ const T = {
     askMorning: 'Вы выбрали {time}. Всё верно?',
     yes: 'Да, отправить',
     change: 'Изменить',
+    errPhone: 'Пожалуйста, проверьте номер телефона: нужно 10 цифр. Или оставьте поле пустым.',
     errSend: 'Не удалось отправить. Проверьте интернет и попробуйте ещё раз.',
     lang: 'English',
     docTitle: 'Колядки у вашего дома',
@@ -70,6 +77,7 @@ const list = $('su-address-list');
 const from = $('su-from');
 const to = $('su-to');
 const nameIn = $('su-name');
+const phone = $('su-phone');
 const hp = $('su-website');
 const err = $('su-error');
 const send = $('su-send');
@@ -83,7 +91,7 @@ let busy = false;
 // anything in the form. That also covers the morning question, sending, and "Thank you" afterwards.
 let begun = false;
 for (const t of ['pointerdown', 'touchstart', 'click', 'focusin', 'keydown', 'input', 'change', 'submit']) form.addEventListener(t, () => { begun = true; }, { capture: true, passive: true });
-holdReload(() => begun || busy || form.hidden || !thanks.hidden || [addr, from, to, nameIn].some((x) => x.value !== x.defaultValue));
+holdReload(() => begun || busy || form.hidden || !thanks.hidden || [addr, from, to, nameIn, phone].some((x) => x.value !== x.defaultValue));
 
 function pickLang() {
   const q = new URLSearchParams(location.search).get('lang');
@@ -207,6 +215,12 @@ addr.addEventListener('keydown', (e) => {
 });
 addr.addEventListener('blur', () => setTimeout(closeList, 150));
 
+// ---------------------------------------------------------------- phone
+phoneField(phone);
+phone.addEventListener('input', () => { if (err.dataset.key === 'errPhone') showError(''); });
+// "Next" on the keyboard goes on to the phone number instead of sending without it.
+nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); phone.focus(); } });
+
 // ---------------------------------------------------------------- send
 async function locate(text) {
   if (picked && picked.label === text) return picked;
@@ -222,11 +236,13 @@ form.addEventListener('submit', async (e) => {
   if (address.length < 5) { showError('errAddress'); addr.focus(); return; }
   const wrong = timeProblem();
   if (wrong) { showError(wrong[0]); wrong[1].focus(); return; }
+  const tel = readPhone(phone.value);
+  if (!tel.ok) { showError('errPhone'); phone.focus(); return; }
   showError('');
   if (sure.hidden && (isMorning(from) || isMorning(to))) { askSure(true); $('su-yes').focus(); return; }
   askSure(false);
   busy = true;
-  for (const x of [addr, nameIn]) x.readOnly = true; // a correction typed now would not be sent, or not be checked
+  for (const x of [addr, nameIn, phone]) x.readOnly = true; // a correction typed now would not be sent, or not be checked
   send.disabled = true;
   send.textContent = T[lang].sending;
   closeList();
@@ -235,6 +251,7 @@ form.addEventListener('submit', async (e) => {
     const body = {
       address: address.slice(0, 200),
       household: nameIn.value.replace(/\s+/g, ' ').trim().slice(0, 80),
+      phone: tel.text,
       ready_from: from.value,
       no_after: to.value,
       lat: place && Number.isFinite(+place.lat) ? +place.lat : null,
@@ -255,7 +272,7 @@ form.addEventListener('submit', async (e) => {
     showError('errSend');
   } finally {
     busy = false;
-    for (const x of [addr, nameIn]) x.readOnly = false;
+    for (const x of [addr, nameIn, phone]) x.readOnly = false;
     send.disabled = false;
     send.textContent = T[lang].send;
   }

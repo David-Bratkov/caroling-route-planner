@@ -1,7 +1,7 @@
 // Find US street addresses and map links in messy pasted text (chat threads,
 // OCR output of screenshots). Pure functions, no DOM: runs in Node and the browser.
 //
-//   extractAddresses(text) -> [{ text, raw, kind: 'address'|'link', note?, time? }]
+//   extractAddresses(text) -> [{ text, raw, kind: 'address'|'link', name?, note?, time? }]
 //   findTimeHint(snippet)  -> { earliest?: 'HH:MM', latest?: 'HH:MM' } or null
 
 const STATE_CODES = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
@@ -37,6 +37,9 @@ const COUNTRY = /^\s*,?\s*(?:United\s+States(?:\s+of\s+America)?|U\.?S\.?A?\.?)(
 
 const MAP_HOST = /^(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.[a-z.]{2,6}\/maps|maps\.google\.[a-z.]{2,6}|maps\.apple\.com)(?:[/?#]|$)/i;
 const URL_RE = /(?:https?:\/\/)?(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.[a-z.]{2,6}\/maps|maps\.google\.[a-z.]{2,6}|maps\.apple\.com)[^\s<>"'`]*/gi;
+
+const GLUED_ZIP = new RegExp(`(\\b${STATE_RE}\\.?,?\\s*\\d{5}(?:-\\d{4})?)(?=\\p{L}|\\d{1,5}\\s+[A-Za-z0-9])`, 'giu');
+const GLUED_STREET = new RegExp(`(\\b\\d+ [^\\n,]{2,40}?\\b(?:(?:${SUFFIXES})(?=[A-Z][a-z]{2})|(?:STREET|AVENUE|BOULEVARD)(?=[A-Z]{4})))`, 'g');
 
 // Lines that continue an address block on the line(s) after the street.
 const CONT = [
@@ -80,7 +83,41 @@ function prepare(text) {
     .replace(/(\b[0-9][0-9OolI]{0,5}\s+)([NnSs])\.?\s?([EeWw])\.?(?=\s)/g, '$1$2$3')
     // "N.", "S." directions after a house number -> "N", "S"
     .replace(/(\b[0-9][0-9OolI]{0,5}\s+)([NnSsEeWw])\.(?=\s)/g, '$1$2')
-    .replace(/ {2,}/g, ' ');
+    .replace(/ {2,}/g, ' ')
+    // Lines glued together by a one-line box: "...OR 97000Zimin- 12 Fake St", "...OR 9700012 Fake St", "12 Fake StTestville"
+    .replace(GLUED_ZIP, '$1\n')
+    .replace(GLUED_STREET, '$1, ')
+    .replace(/(^|\n)(\s*(?:caroling|carolling))(?=[A-Z])/gi, (m, a, b, i, all) => (/[A-Z]/.test(all[i + m.length]) ? `${a}${b}\n` : m))
+    // "Zimin-12 Fake St", "Zimin:12 Fake St": the number starts the address
+    .replace(/((?:^|\n)\s*\p{L}[\p{L}.'& ]{1,40})[-:,](?=\d{1,6}\s+[A-Za-z0-9])/gu, '$1- ');
+}
+
+// Words before an address that are a title or chat, never the name of a house.
+const NOT_NAME = new Set('caroling carolling carolers carols christmas address addresses house houses home list route stop stops schedule tonight today tomorrow hi hey hello yes yeah yep ok okay sure no not new next first second third last also apt unit suite usa street lets let need please pm am live lives living go going add'.split(' '));
+const JOINERS = new Set(['and', 'the', 'of']);
+
+/** The family name in the words before an address ("Zimin- " gives "Zimin"), or ''. `alone`: a line of its own. */
+function nameIn(before, alone = false) {
+  const s = before.split(/[!?;\n]/).pop()
+    .replace(/^\s*(?:caroling|carolling)\b(?!')[\s:,-]*/i, '')
+    .replace(/^[\s,.*\u2022-]*(?:\d{1,2}\s*[.)]\s*)?(?:and\s+)?/i, '')
+    .replace(/[\s,:.(*-]+$/, '').trim();
+  if (!s || s.length > 50 || !/^\p{L}[\p{L}.'&/+(), -]*$/u.test(s)) return '';
+  const words = s.toLowerCase().split(/[^\p{L}']+/u).filter(Boolean);
+  if (words.length > (alone ? 4 : 6)) return '';
+  if (words.every((w) => NOT_NAME.has(w) || JOINERS.has(w))) return '';
+  if (words.some((w, i) => STOP.has(w) && !JOINERS.has(w) && !(w === 'will' && i === 0))) return '';
+  if (NOT_NAME.has(words[0])) return '';
+  const capital = /^(?:the\s+)?\p{Lu}/iu.test(s) && /\p{Lu}/u.test(s.replace(/^the\s+/i, '').charAt(0));
+  return capital || (!alone && words.length <= 2) ? s : '';
+}
+
+/** The name with the apostrophe it was typed with. */
+function asTyped(name, text) {
+  if (!name.includes("'")) return name;
+  const re = new RegExp(name.split("'").map((p) => p.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&').replace(/ /g, '\\s+')).join("['\u2018\u2019\u02bc]"));
+  const m = re.exec(text);
+  return m ? m[0].replace(/\s+/g, ' ') : name;
 }
 
 function wordsOk(s) {
@@ -309,7 +346,8 @@ function cleanUrl(u) {
 
 /**
  * Find addresses and map links in pasted text, in order, deduped.
- * @returns {{text:string, raw:string, kind:'address'|'link', note?:string, time?:{earliest?:string, latest?:string}}[]}
+ * name: the words before the address, when they look like a family name.
+ * @returns {{text:string, raw:string, kind:'address'|'link', name?:string, note?:string, time?:{earliest?:string, latest?:string}}[]}
  */
 export function extractAddresses(text) {
   const src = prepare(text);
@@ -337,7 +375,7 @@ export function extractAddresses(text) {
       li += j.raw.split('\n').length;
     }
   }
-  for (const j of map) {
+  for (const [ji, j] of map.entries()) {
     STREET.lastIndex = 0;
     let m;
     let floor = 0;
@@ -345,9 +383,14 @@ export function extractAddresses(text) {
       if (m.index < floor) continue;
       const a = buildAddress(m, j.text);
       if (!a) { STREET.lastIndex = m.index + 1; continue; }
+      const before = j.text.slice(floor, a.start);
+      let name = nameIn(before);
+      // A name on the line above, unless that line has an address of its own.
+      const up = map[ji - 1];
+      if (!name && !floor && !before.trim() && up && up.block === j.block && !addressesIn(up.text).length) name = nameIn(up.text, true);
       floor = a.end;
       STREET.lastIndex = a.end;
-      found.push({ li: j.li, pos: a.start, kind: 'address', text: a.text, raw: lines0.slice(j.li, j.li + j.raw.split('\n').length).join('\n').trim(), block: j.block, key: a.text.toLowerCase().replace(/[^a-z0-9]/g, ''), streetKey: a.streetKey, span: [a.start, a.end], jtext: j.text });
+      found.push({ name, li: j.li, pos: a.start, kind: 'address', text: a.text, raw: lines0.slice(j.li, j.li + j.raw.split('\n').length).join('\n').trim(), block: j.block, key: a.text.toLowerCase().replace(/[^a-z0-9]/g, ''), streetKey: a.streetKey, span: [a.start, a.end], jtext: j.text });
     }
   }
   // Links need their block number too (for time-hint context).
@@ -360,6 +403,7 @@ export function extractAddresses(text) {
   for (const f of found) {
     const prev = out.find((o) => o.kind === f.kind && (o.key === f.key || (f.kind === 'address' && o.streetKey === f.streetKey)));
     if (prev) {
+      prev.name ||= f.name;
       if (f.text.length > prev.text.length) { prev.text = f.text; prev.key = f.key; }
       continue;
     }
@@ -385,6 +429,7 @@ export function extractAddresses(text) {
       hint = scanTime(ctx);
     }
     const item = { text: f.text, raw: f.raw, kind: f.kind };
+    if (f.name) item.name = asTyped(f.name, String(text));
     if (hint) { item.note = hint.phrases.join('; '); item.time = hint.time; }
     return item;
   });

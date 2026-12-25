@@ -3,6 +3,7 @@
 // so it is saved with his list (js/sync.js). Rows come from fetchSignups (js/access.js) and are joined
 // per home by mergeSignups (js/signups.js). js/app.js passes in everything that touches the route.
 import { sameHome } from './signups.js';
+import { callBox } from './phonebook.js';
 import { el, toast } from './ui.js';
 
 const CHECK_MS = 25000;
@@ -87,7 +88,7 @@ const newsText = ({ known, times, names }) => [names.length && `New name: ${name
 
 /**
  * o: { before: the element the section goes above, route(), fetchRows(), merge(rows, stops), find(address),
- *      add(places) -> { added: stops, already: n }, busy(), sorting(), changed(route), stopName(stop) }
+ *      add(places) -> { added: stops, already: n }, busy(), sorting(), changed(route), stopName(stop), gotRows(rows) }
  */
 export function createInbox(o) {
   const box = el('section', { class: 'signups', id: 'signup-box', 'aria-label': 'Church sign-ups', hidden: true });
@@ -105,7 +106,7 @@ export function createInbox(o) {
     asking = true;
     try {
       const got = await o.fetchRows();
-      if (!stopped && Array.isArray(got)) { rows = got; draw(); }
+      if (!stopped && Array.isArray(got)) { rows = got; draw(); o.gotRows(got); }
     } catch { /* nothing changes on the screen; the next check tries again */ } finally { asking = false; }
   }
 
@@ -166,6 +167,7 @@ export function createInbox(o) {
         el('strong', {}, title),
         title === e.address ? null : el('span', {}, e.address),
         el('span', {}, homeText(e.from, e.to)),
+        e.phones.length ? callBox(e.phones) : null,
         note ? el('span', { class: 'signup-note' }, note) : null,
         bad ? el('span', { class: 'signup-bad', role: 'alert' }, bad.text) : null),
       el('div', { class: 'signup-acts' }, buttons));

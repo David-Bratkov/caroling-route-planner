@@ -67,7 +67,13 @@
       <div class="field su-field">
         <label for="su-name"><span data-t="name">Фамилия</span> <span class="opt" data-t="optional">(необязательно)</span></label>
         <input id="su-name" name="household" type="text" class="su-input" maxlength="80" autocomplete="family-name"
-          autocapitalize="words" enterkeyhint="send" data-ph="namePh" placeholder="Братковы">
+          autocapitalize="words" enterkeyhint="next" data-ph="namePh" placeholder="Братковы">
+      </div>
+
+      <div class="field su-field">
+        <label for="su-phone"><span data-t="phone">Телефон</span> <span class="opt" data-t="optional">(необязательно)</span></label>
+        <input id="su-phone" name="phone" type="tel" inputmode="tel" class="su-input" maxlength="60" autocomplete="tel"
+          enterkeyhint="send" data-ph="phonePh" placeholder="(360) 555-0123">
       </div>
 
       <div class="su-hp" aria-hidden="true">

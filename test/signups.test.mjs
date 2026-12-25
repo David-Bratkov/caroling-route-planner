@@ -74,7 +74,7 @@ test('newest times win, all names stay, the fullest address and the key hold', (
     { address: '12 SE Oak Street', household: '', ready_from: 'soon', no_after: '20:30' },
   ]);
   const [e] = mergeSignups([rows[2], rows[0], rows[3], rows[1], rows[1]], []);
-  assert.deepEqual(e, { key: `signup-1-${Date.parse(rows[0].created)}`, ids: [1, 2, 3, 4], address: '12 SE Oak St, Portland, OR 97267', ...P, from: '19:00', to: '20:30', names: ['Bratfake', 'Petfake'], createdLatest: rows[3].created, onRoute: null, changed: false, maybe: false });
+  assert.deepEqual(e, { key: `signup-1-${Date.parse(rows[0].created)}`, ids: [1, 2, 3, 4], address: '12 SE Oak St, Portland, OR 97267', ...P, from: '19:00', to: '20:30', names: ['Bratfake', 'Petfake'], phones: [], createdLatest: rows[3].created, onRoute: null, changed: false, maybe: false });
   assert.equal(mergeSignups(rows.slice(0, 1), [])[0].key, e.key);
 });
 
