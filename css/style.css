@@ -277,7 +277,8 @@ body[data-view="admin"] main { padding-bottom: calc(110px + env(safe-area-inset-
 .form-error .btn { display: flex; margin-top: 8px; }
 
 .plan-sum { margin: 6px 2px 2px; color: var(--c-text-muted); font-size: 0.95rem; }
-.plan-sum.has-late { color: var(--c-bad); }
+.plan-sum span { display: block; }
+.plan-sum .late { color: var(--c-bad); }
 .best-line { display: block; color: var(--c-focus); font-weight: 600; font-size: var(--fs-small); min-height: 36px; padding: 0 2px; text-align: left; }
 
 /* house list */

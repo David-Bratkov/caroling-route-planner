@@ -655,6 +655,13 @@ function fieldInline(id, label, type, value, field, placeholder) {
   );
 }
 
+/** 5880 -> "1 hour 38 minutes" */
+function longTime(sec) {
+  const min = Math.max(1, Math.round(sec / 60));
+  const h = Math.floor(min / 60), m = min % 60;
+  return [h && `${h} hour${h === 1 ? '' : 's'}`, m && `${m} minute${m === 1 ? '' : 's'}`].filter(Boolean).join(' ');
+}
+
 /** Times, the summary line and the "best order" line, updated in place. */
 function refreshPlan() {
   const route = activeRoute();
@@ -687,8 +694,14 @@ function refreshPlan() {
   if (!pl) { sum.textContent = 'Getting drive times...'; return; }
   const p = pl.plan;
   const late = lateCount(p);
-  sum.textContent = `About ${fmtMin((p.finishTime - pl.problem.startTime) / 1000)} from ${startName(route)} if you leave now (done by ${fmtTime(p.finishTime)})${late ? `, ${late} late` : ''}${pl.used === 'straight' ? '. Rough times.' : ''}`;
-  sum.classList.toggle('has-late', !!late);
+  const n = pl.problem.stops.length;
+  const lines = [
+    `If you leave now, you'll finish around ${fmtTime(p.finishTime)}.`,
+    `That's ${longTime((p.finishTime - pl.problem.startTime) / 1000)} for ${n === 1 ? '1 house' : `all ${n} houses`}, with driving.`,
+  ];
+  if (late) lines.push(`${late === 1 ? '1 house' : `${late} houses`} will be late.`);
+  if (pl.used === 'straight') lines.push('Times are rough right now.');
+  sum.replaceChildren(...lines.map((x) => el('span', x.endsWith('be late.') ? { class: 'late' } : {}, x)));
   if (!bestBtn || pl.problem.stops.length < 2) return;
   const b = bestFor(pl);
   const saves = (p.finishTime - b.best.finishTime) / 1000;

@@ -479,7 +479,7 @@ export function mountRun(root, opts = {}) {
       ui.label.textContent = 'Ready';
       ui.name.textContent = `${n} house${n === 1 ? '' : 's'}`;
       ui.addr.textContent = '';
-      ui.eta.textContent = n ? `Done about ${fmtTime(previewDone(now))} if you leave now` : '';
+      ui.eta.textContent = n ? `If you leave now, you'll finish around ${fmtTime(previewDone(now))}.` : '';
       setTarget(null);
       ui.main.textContent = 'Start';
       ui.main.dataset.act = 'start';
