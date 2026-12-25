@@ -206,8 +206,19 @@ function buildTrip(route) {
 function ensureRun(route) {
   const root = $('#run');
   if (!root) return null;
-  if (!run) run = mountRun(root, { trip: buildTrip(route), onPlan: () => { location.hash = '#admin'; }, onChange: () => renderAdmin() });
+  if (!run) run = mountRun(root, { trip: buildTrip(route), onPlan: () => { location.hash = '#admin'; }, onChange: () => renderAdmin(), onReorder: reorderFromRun });
   return run;
+}
+
+/** The leader picked a different next house on the run screen: save that order to the plan. */
+function reorderFromRun(tokens) {
+  const route = activeRoute();
+  if (!route) return;
+  const rank = new Map(tokens.map((t, i) => [t, i]));
+  const placed = route.stops.filter((s) => rank.has(s.token)).sort((a, b) => rank.get(a.token) - rank.get(b.token));
+  let k = 0;
+  route.stops = route.stops.map((s) => (rank.has(s.token) ? placed[k++] : s));
+  persist();
 }
 
 const isRunning = (route) => !!(route && route.channelId && runActive(route.channelId));
@@ -867,12 +878,12 @@ function renderMap(route) {
 
 // ------------------------------------------------------------------ share sheet
 
-function displayUrl(channelId, token) {
+/** The one live page for carolers and families: current and next house only. */
+function displayUrl(channelId) {
   const u = new URL('display.html', location.href);
   u.hash = '';
   u.search = '';
   u.searchParams.set('c', channelId);
-  if (token) u.searchParams.set('h', token);
   return u.toString();
 }
 
@@ -904,20 +915,6 @@ async function openShare() {
   ensureIds(route);
   persist();
   setText('#share-general', displayUrl(route.channelId));
-  const list = $('#share-list');
-  if (list) {
-    list.innerHTML = '';
-    validStops(route).forEach((s) => {
-      const id = `share-${s.id}`;
-      list.append(el('li', { class: 'share-row' },
-        el('div', { class: 'share-text' },
-          el('div', { class: 'share-label' }, stopName(s)),
-          el('code', { class: 'share-url', id }, displayUrl(route.channelId, s.token)),
-        ),
-        el('button', { type: 'button', class: 'btn btn-small', dataset: { copyTarget: id }, 'aria-label': `Copy link for ${stopName(s)}` }, 'Copy'),
-      ));
-    });
-  }
   const code = $('#share-group');
   const seq = ++shareSeq;
   if (code) code.textContent = 'Building link...';

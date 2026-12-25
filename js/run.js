@@ -1,5 +1,8 @@
 // Carol Route: the RUN screen, shared by the organizer page (index.html#run) and the caroler
-// group link (go.html). One big button: Start, then Next house, then Finish.
+// group link (go.html). One big button per step, and nothing changes the house without a
+// confirm: Start (or "Done here, next house") shows "Next: <name>" with the drive time, and only
+// "Go to <name>" moves on and reveals the address. "Get directions" is the only thing that opens
+// a maps app. Then "We're here" (GPS can mark it too), and "Finish" after the last house.
 //
 // trip = { name, channelId, roadTimes, start {label,lat,lng} (the church by default),
 //          startLegs [seconds from the start to each stop], stops: [{ token, publicName, label,
@@ -9,7 +12,7 @@
 // Progress lives in localStorage per channel ('carolroute.go.<channelId>'), keyed by stop token,
 // so a reload resumes and the organizer can reorder or add houses mid-run.
 // Arrival is detected by GPS (within 80 m) when location works; otherwise the house counts
-// as reached once its ETA has passed. Families get the public status via live.js.
+// as reached once its ETA has passed. The live page (display.html) gets the current and next house via live.js.
 import { buildStatus, publishStatus, subscribe } from './live.js';
 import * as store from './store.js';
 import { el, fmtTime, fmtMin, toast, metersBetween } from './ui.js';
@@ -75,9 +78,10 @@ export function mountRun(root, opts = {}) {
   let gpsAskedAt = 0;
   let noAutoFor = null; // token: an arrival there was undone, so do not re-detect it
   let wakeLock = null;
+  let confirm = null; // { tok, mark: 'visited'|'skipped'|null, skipped: [tokens], picking } while choosing the next house
 
   // ---- DOM (built once)
-  const dirMain = el('a', { class: 'btn run-dir', target: '_blank', rel: 'noopener', id: 'run-dir' }, 'Directions');
+  const dirMain = el('a', { class: 'btn run-dir', target: '_blank', rel: 'noopener', id: 'run-dir' }, 'Get directions');
   const dirAlt = el('p', { class: 'run-alt' });
   const ui = {
     top: el('p', { class: 'run-top' }),
@@ -86,6 +90,7 @@ export function mountRun(root, opts = {}) {
     addr: el('p', { class: 'run-addr' }),
     eta: el('p', { class: 'run-eta', id: 'run-eta' }),
     then: el('p', { class: 'run-then' }),
+    pick: el('div', { class: 'run-pick', id: 'run-pick', role: 'group', 'aria-label': 'Pick the next house' }),
     main: el('button', { type: 'button', class: 'btn btn-primary btn-huge run-main', id: 'run-main' }),
     links: el('p', { class: 'run-links' }),
     chan: el('p', { class: 'chan run-chan', id: 'run-chan' }, el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', { class: 'chan-text' }, '')),
@@ -94,6 +99,7 @@ export function mountRun(root, opts = {}) {
   root.append(
     ui.top,
     el('article', { class: 'run-card', 'aria-live': 'polite' }, ui.label, ui.name, ui.addr, ui.eta, dirMain, dirAlt),
+    ui.pick,
     ui.then,
     ui.main,
     ui.links,
@@ -102,7 +108,18 @@ export function mountRun(root, opts = {}) {
   ui.main.addEventListener('click', () => {
     const k = ui.main.dataset.act;
     if (k === 'plan') { if (opts.onPlan) opts.onPlan(); return; }
+    if (k === 'start') { openConfirm(null); return; }
+    if (k === 'done') { openConfirm('visited'); return; }
+    if (k === 'go') { goTo(); return; }
+    if (k === 'finish') { confirm = { tok: null, mark: 'visited', skipped: [], picking: false }; goTo(); return; }
     act(k);
+  });
+  ui.pick.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tok]');
+    if (!b || !confirm) return;
+    confirm.tok = b.dataset.tok;
+    confirm.picking = false;
+    render();
   });
   dirAlt.addEventListener('click', (e) => { const a = e.target.closest('a[data-app]'); if (a) { store.setPref('navApp', a.dataset.app); setTimeout(render, 0); } });
 
@@ -179,7 +196,11 @@ export function mountRun(root, opts = {}) {
       const target = t.phase === 'traveling' ? rem[0] : rem[1];
       if (target) etaNextMs = Math.max(0, target.arrive - now);
     } else if (t.phase === 'not-started') list = trip.stops;
-    return buildStatus({ routeName: trip.name, stops: list.map((s) => ({ token: s.token, publicLabel: s.publicName })), currentIndex: ci, state: t.phase, etaNextMs, now });
+    return buildStatus({
+      routeName: trip.name,
+      stops: list.map((s) => ({ token: s.token, publicLabel: s.publicName, address: s.label, lat: s.lat, lng: s.lng })),
+      currentIndex: ci, state: t.phase, etaNextMs, sinceMs: t.phase === 'at-stop' ? t.since : undefined, now,
+    });
   }
 
   async function publish() {
@@ -204,11 +225,6 @@ export function mountRun(root, opts = {}) {
   }
 
   // ---- directions
-  function openDirections(s) {
-    if (!s || !Number.isFinite(s.lat)) return;
-    try { window.open(NAV_APPS[navApp()].url(s), '_blank', 'noopener'); } catch { /* blocked: the link is on screen */ }
-  }
-
   function setTarget(s) {
     const ok = s && Number.isFinite(s.lat);
     dirMain.hidden = !ok;
@@ -216,7 +232,7 @@ export function mountRun(root, opts = {}) {
     if (!ok) return;
     const pref = navApp();
     dirMain.href = NAV_APPS[pref].url(s);
-    dirMain.textContent = 'Directions';
+    dirMain.textContent = 'Get directions';
     dirMain.setAttribute('aria-label', `Directions to ${nameOf(s)} in ${NAV_APPS[pref].name}`);
     dirAlt.innerHTML = '';
     Object.keys(NAV_APPS).filter((k) => k !== pref).forEach((k, i) => {
@@ -227,6 +243,7 @@ export function mountRun(root, opts = {}) {
 
   // ---- actions
   function act(kind, at) {
+    confirm = null;
     const now = Date.now();
     let t = prog.track;
     if (kind === 'start') {
@@ -235,7 +252,6 @@ export function mountRun(root, opts = {}) {
       prog = { leader: true, track: t };
       foreign = false;
       noAutoFor = null;
-      openDirections(trip.stops[0]);
     } else {
       if (!t || !prog.leader) return;
       if (kind === 'undo') {
@@ -257,17 +273,80 @@ export function mountRun(root, opts = {}) {
           if (kind === 'next' || t.phase === 'at-stop') t.from = t.cur;
           noAutoFor = null;
           if (!nx) t.phase = 'finished';
-          else { t.phase = 'traveling'; t.cur = nx; openDirections(byTok(nx)); }
+          else { t.phase = 'traveling'; t.cur = nx; }
           t.since = now;
         } else return;
         if (t.history.length > 50) t.history.shift();
       }
     }
+    commit();
+  }
+
+  function commit() {
     saveProgress(trip.channelId, prog);
     render();
     publish();
     syncSensors();
     if (opts.onChange) opts.onChange(prog);
+  }
+
+  // ---- choosing the next house (nothing is published until "Go to")
+  const live = () => !!(prog.leader && running());
+  function candidates() {
+    const base = live() ? upcoming(prog.track) : trip.stops.map((s) => s.token);
+    return base.filter((tok) => !confirm.skipped.includes(tok));
+  }
+  function openConfirm(mark) {
+    confirm = { tok: null, mark, skipped: [], picking: false };
+    confirm.tok = candidates()[0] || null;
+    render();
+  }
+
+  /** Move stop tok right after stop afterTok (or to the front), keeping the travel matrix in step. */
+  function moveAfter(tok, afterTok) {
+    const order = trip.stops.map((s, i) => i);
+    const from = trip.stops.findIndex((s) => s.token === tok);
+    if (from < 0) return;
+    order.splice(from, 1);
+    const a = afterTok ? order.findIndex((i) => trip.stops[i].token === afterTok) : -1;
+    order.splice(a + 1, 0, from);
+    if (order.every((v, i) => v === i)) return;
+    const D = trip.durations;
+    trip = {
+      ...trip,
+      stops: order.map((i) => trip.stops[i]),
+      startLegs: trip.startLegs ? order.map((i) => trip.startLegs[i]) : trip.startLegs,
+      durations: D ? order.map((i) => order.map((j) => (D[i] ? D[i][j] : null))) : D,
+    };
+    if (opts.onReorder) opts.onReorder(trip.stops.map((s) => s.token));
+  }
+
+  function goTo() {
+    const c = confirm;
+    if (!c) return;
+    confirm = null;
+    const now = Date.now();
+    let t = prog.track;
+    if (!live()) {
+      if (!c.tok) { render(); return; }
+      moveAfter(c.tok, null);
+      t = { phase: 'traveling', cur: c.tok, from: null, since: now, firstLegSec: null, firstFor: null, firstFixed: false, status: {}, history: [] };
+      c.skipped.forEach((k) => { t.status[k] = 'skipped'; });
+      prog = { leader: true, track: t };
+      foreign = false;
+      noAutoFor = null;
+    } else {
+      t.history.push(JSON.parse(JSON.stringify({ ...t, history: undefined })));
+      if (t.history.length > 50) t.history.shift();
+      t.status[t.cur] = c.mark || 'visited';
+      if (c.mark !== 'skipped' || t.phase === 'at-stop') t.from = t.cur;
+      c.skipped.forEach((k) => { t.status[k] = 'skipped'; });
+      noAutoFor = null;
+      if (!c.tok) t.phase = 'finished';
+      else { moveAfter(c.tok, t.cur); t.phase = 'traveling'; t.cur = c.tok; }
+      t.since = now;
+    }
+    commit();
   }
 
   /** Become the leader, picking up where the live status says the group is. */
@@ -373,15 +452,18 @@ export function mountRun(root, opts = {}) {
     if (!prog.leader && follow && follow.state !== 'not-started') return renderFollower();
 
     const done = t ? trip.stops.filter((s) => t.status[s.token] === 'visited').length : 0;
-    ui.top.textContent = `${trip.name}${t && t.phase !== 'not-started' ? ` · ${done} of ${n} sung` : ''}${foreign ? ' · Another phone is also leading' : ''}`;
+    ui.top.textContent = `${trip.name}${t && t.phase !== 'not-started' && t.phase !== 'finished' ? ` · ${done} of ${n} sung` : ''}${foreign ? ' · Another phone is also leading' : ''}`;
+    ui.pick.innerHTML = '';
+    ui.pick.hidden = true;
+    if (confirm && (prog.leader || !running())) return renderConfirm(addLinks);
+    confirm = null;
 
-    if (!t || t.phase === 'not-started') {
-      const first = trip.stops[0];
-      ui.label.textContent = 'First house';
-      ui.name.textContent = nameOf(first);
-      ui.addr.textContent = first ? first.label : '';
-      ui.eta.textContent = `${n} house${n === 1 ? '' : 's'}, done about ${fmtTime(previewDone(now))} if you leave now`;
-      setTarget(first);
+    if (!t || t.phase === 'not-started' || (t.phase === 'finished' && !prog.leader)) {
+      ui.label.textContent = 'Ready';
+      ui.name.textContent = `${n} house${n === 1 ? '' : 's'}`;
+      ui.addr.textContent = '';
+      ui.eta.textContent = n ? `Done about ${fmtTime(previewDone(now))} if you leave now` : '';
+      setTarget(null);
       ui.main.textContent = 'Start';
       ui.main.dataset.act = 'start';
       ui.main.hidden = !n;
@@ -405,23 +487,67 @@ export function mountRun(root, opts = {}) {
     ui.label.textContent = t.phase === 'traveling' ? 'Heading to' : 'Singing at';
     ui.name.textContent = nameOf(cur);
     ui.addr.textContent = cur ? cur.label : '';
+    const nx = rem[1] && byTok(rem[1].tok);
+    const leading = prog.leader;
     if (t.phase === 'traveling') {
       const mins = Math.max(1, Math.round((r0.arrive - now) / 60000));
       ui.eta.textContent = `Arrive about ${fmtTime(r0.arrive)} (${mins} min)${r0.late ? ', running late' : ''}`;
       setTarget(cur);
+      ui.main.textContent = "We're here";
+      ui.main.dataset.act = 'arrive';
     } else {
+      ui.label.textContent = 'Singing at';
       ui.eta.textContent = `Here since ${fmtTime(t.since)}`;
       setTarget(null);
+      ui.then.textContent = nx ? '' : 'Last house';
+      ui.main.textContent = nx ? 'Done here, next house' : 'Finish';
+      ui.main.dataset.act = nx ? 'done' : 'finish';
     }
-    const nx = rem[1] && byTok(rem[1].tok);
-    ui.then.textContent = nx ? `Then ${nameOf(nx)}, about ${fmtTime(rem[1].arrive)}` : 'Last house';
-    const leading = prog.leader;
-    ui.main.textContent = nx ? 'Next house' : 'Finish';
-    ui.main.dataset.act = 'next';
     ui.main.hidden = !leading;
     if (leading) {
-      addLinks(t.history.length ? link('Undo', () => act('undo'), 'run-undo') : null, link('Skip this house', () => act('skip'), 'run-skip'), foreign ? link('Let the other phone lead', stepDown) : null);
+      addLinks(t.history.length ? link('Undo', () => act('undo'), 'run-undo') : null, t.phase === 'traveling' ? link('Skip this house', () => openConfirm('skipped'), 'run-skip') : null, foreign ? link('Let the other phone lead', stepDown) : null);
     } else addLinks(link('Lead from this phone', takeOver, 'run-lead'));
+  }
+
+  /** "Next: <name>" with the drive time. Name only: the address shows after "Go to". */
+  function renderConfirm(addLinks) {
+    const t = prog.track;
+    const isLive = live();
+    const c = confirm;
+    const list = candidates();
+    if (c.tok && !list.includes(c.tok)) c.tok = list[0] || null; // houses changed under us
+    const s = c.tok && byTok(c.tok);
+    setTarget(null);
+    ui.addr.textContent = '';
+    ui.then.textContent = '';
+    ui.main.hidden = false;
+    if (!s) {
+      ui.label.textContent = 'No houses left';
+      ui.name.textContent = isLive ? 'That was the last one' : 'Every house is skipped';
+      ui.eta.textContent = '';
+      ui.main.textContent = 'Finish';
+      ui.main.dataset.act = 'go';
+      ui.main.hidden = !isLive;
+    } else {
+      ui.label.textContent = isLive ? 'Next' : 'First house';
+      ui.name.textContent = nameOf(s);
+      const sec = isLive ? leg(t, t.cur, c.tok) : leg({}, null, c.tok);
+      ui.eta.textContent = `About ${fmtMin(sec)} drive`;
+      ui.main.textContent = `Go to ${nameOf(s)}`;
+      ui.main.dataset.act = 'go';
+    }
+    if (c.picking) {
+      ui.pick.hidden = false;
+      for (const tok of list) {
+        const x = byTok(tok);
+        ui.pick.append(el('button', { type: 'button', class: 'btn run-pick-item' + (tok === c.tok ? ' is-current' : ''), dataset: { tok }, 'aria-pressed': tok === c.tok ? 'true' : 'false' }, nameOf(x)));
+      }
+    }
+    addLinks(
+      list.length > 1 ? link(c.picking ? 'Close list' : 'Pick a different house', () => { c.picking = !c.picking; render(); }, 'run-pickother') : null,
+      s ? link('Skip it', () => { c.skipped.push(c.tok); c.tok = candidates()[0] || null; c.picking = false; render(); }, 'run-skipit') : null,
+      link('Back', () => { confirm = null; render(); }, 'run-cancel'),
+    );
   }
 
   function renderFollower() {
@@ -487,7 +613,8 @@ export function mountRun(root, opts = {}) {
   if (prog.leader && prog.track && prog.track.phase !== 'not-started') publish();
 
   return {
-    start: () => act('start'),
+    /** Start shows the confirm step for house 1; nothing moves until "Go to". */
+    start: () => openConfirm(null),
     /** New stop order or houses from the organizer: keep progress by token. */
     update(next) {
       trip = next;

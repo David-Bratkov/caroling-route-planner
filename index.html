@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Carol Route: caroling route planner</title>
-  <meta name="description" content="Plan the best caroling route, then share live arrival updates with each household.">
+  <meta name="description" content="Plan the best caroling route, then share one live page with carolers and families.">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#12352b">
   <link rel="manifest" href="manifest.webmanifest">
@@ -139,19 +139,17 @@
         <h2 id="share-h" class="sheet-title">Share</h2>
         <button type="button" class="btn btn-ghost icon-btn" data-close aria-label="Close">&times;</button>
       </div>
-      <h3 class="sub">Other carolers' phones</h3>
-      <p class="hint">Holds every address, so send it only to your group. Their phones follow yours.</p>
+      <h3 class="sub">Live page: carolers and families</h3>
+      <p class="hint">One link for everyone. Shows only the current and next house with their addresses, never the whole route.</p>
+      <div class="share-row">
+        <code class="share-url clamp" id="share-general"></code>
+        <button type="button" class="btn btn-small btn-primary" data-copy-target="share-general">Copy</button>
+      </div>
+      <h3 class="sub">Backup leader</h3>
+      <p class="hint">Only for a caroler who may need to take over leading from their phone. It holds every address, so keep it in your group.</p>
       <div class="share-row">
         <code class="share-url clamp" id="share-group"></code>
-        <button type="button" class="btn btn-small btn-primary" id="copy-group-link">Send</button>
-      </div>
-      <h3 class="sub">Each household</h3>
-      <p class="hint">Families only see if you are at their door, on the way, next, or how many stops away. Never addresses.</p>
-      <ul class="share-list" id="share-list"></ul>
-      <h3 class="sub">TV or group chat (everyone)</h3>
-      <div class="share-row">
-        <code class="share-url" id="share-general"></code>
-        <button type="button" class="btn btn-small" data-copy-target="share-general">Copy</button>
+        <button type="button" class="btn btn-small" id="copy-group-link">Send</button>
       </div>
     </div>
   </dialog>

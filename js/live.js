@@ -1,11 +1,13 @@
 // Live-status channel for the caroling route planner.
 //
 // The leader's phone keeps the full route private. It publishes only a minimal
-// status (route name, state, current and next public labels, and how many stops
-// away each remaining house is, keyed by an opaque per-house token) as a
-// RETAINED MQTT message on `carolroute/v1/<channelId>`, over secure WebSocket
-// to a public broker. Retained means a household page that opens later gets the
-// latest status immediately. Addresses and coordinates are never published.
+// status (route name, state, the current and next house with their public
+// label, address and coordinates, and how many stops away each remaining house
+// is, keyed by an opaque per-house token) as a RETAINED MQTT message on
+// `carolroute/v1/<channelId>`, over secure WebSocket to a public broker.
+// Retained means a live page that opens later gets the latest status
+// immediately. Only the current and next house carry an address; the rest of
+// the route (other addresses, names, coordinates) is never published.
 //
 // Transport: mqtt.js v5, lazily imported from a CDN as an ES module. (ntfy.sh
 // was dropped: it rejects publishes that carry an Origin header, so browsers
@@ -17,6 +19,7 @@ const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
 const STATES = new Set(['not-started', 'at-stop', 'traveling', 'finished']);
 const MAX_LABEL = 40;
 const MAX_ROUTE_NAME = 60;
+const MAX_ADDRESS = 120;
 export const MAX_MESSAGE_BYTES = 16384; // our status is tiny; guard against runaway input
 export const MQTT_CDN = 'https://unpkg.com/mqtt@5.10.1/dist/mqtt.esm.js';
 // Tried in order; we rotate to the next one after repeated connect failures.
@@ -64,12 +67,22 @@ function cleanText(s, max) {
  * etaNextMs is a duration (ms from now) until the next arrival: arrival at
  * current while traveling (current.eta), arrival at next while at a stop
  * (next.eta). Both become absolute epoch ms so stale messages stay correct.
+ * Each stop may carry address, lat, lng; only current and next publish them.
+ * sinceMs (epoch ms) is when they reached current; published as current.since
+ * while at a stop.
  */
-export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNextMs, now } = {}) {
+export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNextMs, sinceMs, now } = {}) {
   if (!STATES.has(state)) throw new Error('invalid state: ' + state);
   const list = Array.isArray(stops) ? stops : [];
   const updatedAt = typeof now === 'number' ? now : Date.now();
-  const pick = (s) => ({ token: String(s.token), label: cleanText(s.publicLabel, MAX_LABEL) });
+  const coord = (n) => (Number.isFinite(Number(n)) && n !== null && n !== '' ? Math.round(Number(n) * 1e5) / 1e5 : null);
+  const pick = (s) => ({
+    token: String(s.token),
+    label: cleanText(s.publicLabel, MAX_LABEL),
+    address: cleanText(s.address, MAX_ADDRESS),
+    lat: coord(s.lat),
+    lng: coord(s.lng),
+  });
   let ci = Number.isInteger(currentIndex) ? currentIndex : -1;
   if (state === 'not-started') ci = -1;
   ci = Math.max(-1, Math.min(ci, list.length - 1));
@@ -81,13 +94,14 @@ export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNex
   if (state !== 'finished') {
     if (ci >= 0) {
       const c = pick(list[ci]);
-      current = { token: c.token, label: c.label, eta: state === 'traveling' ? eta : null };
+      const since = state === 'at-stop' && Number.isFinite(sinceMs) ? Math.round(sinceMs) : null;
+      current = { ...c, eta: state === 'traveling' ? eta : null, since };
       away[c.token] = 0;
     }
     for (let i = ci + 1; i < list.length; i++) away[String(list[i].token)] = i - ci;
     if (ci + 1 < list.length) {
       const n = pick(list[ci + 1]);
-      next = { token: n.token, label: n.label, eta: state === 'traveling' ? null : eta };
+      next = { ...n, eta: state === 'traveling' ? null : eta };
     }
   }
   return {
@@ -436,9 +450,9 @@ export function viewForHousehold(status, token, { now = Date.now() } = {}) {
   return { headline: 'Already visited, thank you', detail: 'We hope you enjoyed the carols!', tone: 'visited' };
 }
 
-/** General screen: current and next labels only. */
+/** The shared live page: current and next house (label and address) only. */
 export function viewForPublic(status, { now = Date.now() } = {}) {
-  if (!status) return { headline: 'Waiting for the carolers', current: null, next: null, currentEtaMinutes: null, nextEtaMinutes: null, state: null };
+  if (!status) return { headline: 'Waiting for the carolers', current: null, next: null, currentAddress: '', nextAddress: '', currentEtaMinutes: null, nextEtaMinutes: null, state: null };
   const headline = {
     'not-started': 'Carolers have not started yet',
     'at-stop': status.current ? `Singing for ${status.current.label}` : 'Singing now',
@@ -449,6 +463,8 @@ export function viewForPublic(status, { now = Date.now() } = {}) {
     headline,
     current: status.current ? status.current.label : null,
     next: status.next ? status.next.label : null,
+    currentAddress: (status.current && status.current.address) || '',
+    nextAddress: (status.next && status.next.address) || '',
     currentEtaMinutes: status.current ? etaMinutes(status.current.eta, now) : null,
     nextEtaMinutes: status.next ? etaMinutes(status.next.eta, now) : null,
     state: status.state,

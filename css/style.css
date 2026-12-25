@@ -345,12 +345,8 @@ dialog.sheet {
 }
 
 .share-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--c-border); }
-.share-text { flex: 1; min-width: 0; }
 .share-row > code { flex: 1; min-width: 0; }
-.share-list { list-style: none; padding: 0; margin: 0; }
-.share-label { font-weight: 600; }
 .share-url { display: block; color: var(--c-text-muted); font-size: 0.75rem; overflow-wrap: anywhere; }
-.share-list .share-url { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .share-url.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* map pins (Leaflet divIcons) */
@@ -497,3 +493,34 @@ body:not([data-view="admin"]) .toast { bottom: calc(24px + env(safe-area-inset-b
 .ac-person .ac-top { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .ac-person .ac-sub { font-size: 0.8rem; color: var(--c-text-muted); overflow-wrap: anywhere; }
 .ac-tag { font-size: 0.7rem; font-weight: 700; border: 1px solid currentColor; border-radius: var(--radius-pill); padding: 0 7px; color: var(--c-good); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- shared live page (display.html) */
+
+.live {
+  max-width: 560px; margin: 0 auto; min-height: 100vh; min-height: 100dvh;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+  position: relative; z-index: 1;
+}
+.live-top { color: var(--c-text-muted); font-size: var(--fs-small); font-weight: 600; margin: 4px 56px 0 2px; overflow-wrap: anywhere; min-height: 28px; display: flex; align-items: center; }
+.live-you { margin: 0; padding: 10px 14px; border-radius: var(--radius); background: var(--c-accent); color: #fff; font-weight: 700; font-size: 1.05rem; text-align: center; }
+.live-you[data-tone="soon"] { background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border); }
+.live-empty { text-align: center; padding: 28px 4px 8px; }
+.live-headline { font-size: clamp(1.8rem, 8vw, 2.6rem); margin: 0 0 8px; overflow-wrap: anywhere; }
+.live-detail { color: var(--c-text-muted); margin: 0; }
+.live-detail:empty { display: none; }
+.live-now { margin: 0; }
+.live-now .run-alt:has(> [hidden]:only-child) { display: none; }
+.live-next { border: 1px solid var(--c-border); border-radius: var(--radius); padding: 14px var(--space); background: color-mix(in srgb, var(--c-surface) 55%, transparent); }
+.live-next .run-label { color: var(--c-text-muted); }
+:root:not([data-theme="light"]) .live-next .run-label { color: var(--c-text-muted); }
+.live-next-name { font-size: 1.45rem; margin: 2px 0 4px; overflow-wrap: anywhere; }
+.live-next .run-addr { margin-bottom: 2px; }
+.live-next-eta { font-weight: 600; margin: 0; }
+.live-next-eta:empty { display: none; }
+.live-foot { margin-top: auto; display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; align-items: center; color: var(--c-text-muted); font-size: var(--fs-small); padding-top: 8px; }
+
+/* run screen: pick a different next house */
+.run-pick { display: grid; gap: 6px; margin: 0 0 12px; }
+.run-pick-item { width: 100%; justify-content: flex-start; text-align: left; }
+.run-pick-item.is-current { border-color: var(--c-accent); font-weight: 700; }

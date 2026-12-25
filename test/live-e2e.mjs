@@ -15,8 +15,9 @@ const brokers = process.env.BROKER ? [process.env.BROKER] : DEFAULT_BROKERS;
 
 const channelId = 'e2etest' + newChannelId();
 const stops = [
-  { token: 'aaaaaaaaaa', publicLabel: 'The Smiths', address: 'SHOULD NOT LEAK' },
-  { token: 'bbbbbbbbbb', publicLabel: 'The Lees', address: 'SHOULD NOT LEAK' },
+  { token: 'aaaaaaaaaa', publicLabel: 'The Smiths', address: '1 Test St' },
+  { token: 'bbbbbbbbbb', publicLabel: 'The Lees', address: '2 Test St' },
+  { token: 'cccccccccc', publicLabel: 'The Third', address: 'SHOULD NOT LEAK' },
 ];
 const status = buildStatus({ routeName: 'E2E test', stops, currentIndex: 0, state: 'traveling', etaNextMs: 180000 });
 

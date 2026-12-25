@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Carolers on the way</title>
+  <title>Carolers live</title>
   <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#12352b">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -18,26 +19,36 @@
 </head>
 <body class="display-page">
   <div class="snow" aria-hidden="true"></div>
-  <main class="display" id="display" data-tone="waiting">
-    <p class="display-route" id="d-route"></p>
-    <section class="display-main" aria-live="polite" aria-atomic="true">
-      <h1 class="display-headline" id="d-headline">Waiting for the carolers</h1>
-      <p class="display-detail" id="d-detail">This page updates by itself. Keep it open.</p>
+  <main class="live" id="display" data-tone="waiting">
+    <p class="live-top" id="d-route"></p>
+    <p class="live-you" id="d-you" hidden></p>
+
+    <section class="live-empty" id="d-empty" aria-live="polite">
+      <h1 class="live-headline" id="d-headline">Waiting for the carolers</h1>
+      <p class="live-detail" id="d-detail">This page updates by itself. Keep it open.</p>
     </section>
-    <section class="display-public" id="d-public" hidden aria-live="polite">
-      <div class="dp-item">
-        <div class="dp-label" id="d-cur-label">Now</div>
-        <div class="dp-value" id="d-current">None</div>
-      </div>
-      <div class="dp-item">
-        <div class="dp-label">Next</div>
-        <div class="dp-value" id="d-next">None</div>
-      </div>
-    </section>
-    <footer class="display-foot">
+
+    <article class="run-card live-now" id="d-now" hidden aria-live="polite">
+      <p class="run-label" id="d-now-label">Now</p>
+      <h1 class="run-name" id="d-now-name"></h1>
+      <p class="run-addr" id="d-now-addr"></p>
+      <p class="run-eta" id="d-now-eta"></p>
+      <a class="btn run-dir" id="d-dir" target="_blank" rel="noopener" hidden>Get directions</a>
+      <p class="run-alt"><button type="button" class="linklike" id="d-copy" hidden>Copy address</button></p>
+    </article>
+
+    <article class="live-next" id="d-next" hidden aria-live="polite">
+      <p class="run-label" id="d-next-label">Next</p>
+      <h2 class="live-next-name" id="d-next-name"></h2>
+      <p class="run-addr" id="d-next-addr"></p>
+      <p class="live-next-eta" id="d-next-eta"></p>
+    </article>
+
+    <footer class="live-foot">
       <span class="chan" id="d-chan"><span class="dot" aria-hidden="true"></span><span class="chan-text">Connecting...</span></span>
       <span id="d-updated"></span>
     </footer>
   </main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

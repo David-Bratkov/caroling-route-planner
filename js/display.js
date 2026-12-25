@@ -1,6 +1,11 @@
-// Household / TV screen. Shows only what live.js publishes: no addresses, never the full route.
-import { subscribe, viewForHousehold, viewForPublic } from './live.js';
+// The one live page for carolers and families (display.html?c=<channel>[&h=<token>]).
+// Shows only what live.js publishes: the current house and the next house, each with its
+// address. Never the full route. With an h param (old per-house links) a small line on top
+// says where that household stands ("You are next!"); the rest of the page is the same.
+import { subscribe, viewForHousehold } from './live.js';
+import { NAV_APPS, navApp } from './run.js';
 import { fmtTime } from './tz.js';
+import { toast, copyText } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -17,26 +22,63 @@ function ago(ms) {
   return fmtTime(ms);
 }
 
+const mins = (eta) => Math.max(1, Math.ceil((eta - Date.now()) / 60000));
+const hasPlace = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng);
+
+function showEmpty(headline, detail) {
+  $('d-empty').hidden = false;
+  $('d-headline').textContent = headline;
+  $('d-detail').textContent = detail || '';
+}
+
 function render() {
   const s = last;
-  $('d-route').textContent = s && s.routeName ? s.routeName : '';
+  $('d-route').textContent = s && s.routeName ? s.routeName : 'Carolers live';
+  $('d-updated').textContent = s ? `Updated ${ago(s.updatedAt)}` : '';
+
   if (token) {
     const v = viewForHousehold(s, token);
-    $('display').dataset.tone = v.tone;
-    $('d-headline').textContent = v.headline;
-    $('d-detail').textContent = v.detail;
-  } else {
-    const v = viewForPublic(s);
-    $('display').dataset.tone = s ? (s.state === 'at-stop' ? 'here' : s.state === 'finished' ? 'done' : s.state === 'traveling' ? 'coming' : 'idle') : 'waiting';
-    $('d-headline').textContent = v.headline;
-    const eta = v.state === 'traveling' ? v.currentEtaMinutes : v.nextEtaMinutes;
-    $('d-detail').textContent = eta ? `${v.state === 'traveling' ? 'Arriving' : 'Next stop'} in about ${eta} minute${eta === 1 ? '' : 's'}.` : (s ? '' : 'This page updates by itself. Keep it open.');
-    $('d-public').hidden = !s || s.state === 'finished' || s.state === 'not-started';
-    $('d-cur-label').textContent = v.state === 'traveling' ? 'On the way to' : 'Singing for';
-    $('d-current').textContent = v.current || 'None';
-    $('d-next').textContent = v.next || 'None';
+    const show = s && ['here', 'coming', 'next', 'soon'].includes(v.tone);
+    $('d-you').hidden = !show;
+    $('d-you').textContent = show ? v.headline : '';
+    $('d-you').dataset.tone = v.tone;
   }
-  $('d-updated').textContent = s ? `Updated ${ago(s.updatedAt)}` : '';
+
+  const cur = s && s.state !== 'finished' ? s.current : null;
+  const nxt = s && s.state !== 'finished' ? s.next : null;
+  $('display').dataset.tone = !s ? 'waiting' : s.state === 'at-stop' ? 'here' : s.state === 'traveling' ? 'coming' : s.state === 'finished' ? 'done' : 'idle';
+
+  // Now
+  $('d-now').hidden = !cur;
+  $('d-empty').hidden = true;
+  if (!s) showEmpty('Waiting for the carolers', 'This page updates by itself. Keep it open.');
+  else if (s.state === 'finished') showEmpty('Caroling is done for tonight', 'Thank you, and merry Christmas!');
+  else if (s.state === 'not-started') showEmpty('Carolers have not started yet', 'This page updates by itself. Keep it open.');
+  if (cur) {
+    $('d-now-label').textContent = s.state === 'traveling' ? 'Now: on the way to' : 'Now: singing at';
+    $('d-now-name').textContent = cur.label || 'Next house';
+    $('d-now-addr').textContent = cur.address || '';
+    $('d-now-eta').textContent = s.state === 'traveling'
+      ? (cur.eta ? `Arriving about ${fmtTime(cur.eta)} (${mins(cur.eta)} min)` : 'On the way')
+      : (cur.since ? `Singing here since ${fmtTime(cur.since)}` : 'Singing here now');
+    const dir = $('d-dir');
+    dir.hidden = !hasPlace(cur);
+    if (hasPlace(cur)) {
+      const app = NAV_APPS[navApp()];
+      dir.href = app.url(cur);
+      dir.setAttribute('aria-label', `Directions to ${cur.label || 'this house'} in ${app.name}`);
+    }
+    $('d-copy').hidden = !cur.address;
+  }
+
+  // Next (before the start this is the first house)
+  $('d-next').hidden = !nxt;
+  if (nxt) {
+    $('d-next-label').textContent = s.state === 'not-started' ? 'First house' : 'Next';
+    $('d-next-name').textContent = nxt.label || 'Next house';
+    $('d-next-addr').textContent = nxt.address || '';
+    $('d-next-eta').textContent = nxt.eta ? `About ${fmtTime(nxt.eta)} (${mins(nxt.eta)} min)` : (s.state === 'traveling' ? 'After this one' : '');
+  }
 }
 
 function setChan(state) {
@@ -46,7 +88,13 @@ function setChan(state) {
   el.querySelector('.chan-text').textContent = text;
 }
 
-// Keep the screen awake (TVs, phones propped on a windowsill).
+$('d-copy').addEventListener('click', async () => {
+  const a = last && last.current && last.current.address;
+  if (!a) return;
+  toast((await copyText(a)) ? 'Address copied' : 'Could not copy');
+});
+
+// Keep the screen awake (phones on the dashboard or propped on a windowsill).
 let lock = null;
 async function wake() {
   if (!('wakeLock' in navigator) || document.hidden || lock) return;
@@ -57,18 +105,17 @@ async function wake() {
 }
 
 if (!channel) {
-  $('d-headline').textContent = 'This link is missing its code';
-  $('d-detail').textContent = 'Ask the organizer to send the link again.';
+  showEmpty('This link is missing its code', 'Ask the organizer to send the link again.');
   setChan('offline');
 } else {
   try {
     subscribe(channel, (s) => { last = s; render(); }, { onState: setChan });
+    render();
+    setInterval(() => { if (!document.hidden) render(); }, 15000); // keep ETA minutes and "updated" fresh
+    wake();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); render(); } });
   } catch {
-    $('d-headline').textContent = 'This link does not look right';
-    $('d-detail').textContent = 'Ask the organizer to send the link again.';
+    showEmpty('This link does not look right', 'Ask the organizer to send the link again.');
+    setChan('offline');
   }
-  render();
-  setInterval(render, 15000); // keep ETA minutes and "updated" fresh
-  wake();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); render(); } });
 }
