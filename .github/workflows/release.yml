@@ -1,0 +1,57 @@
+# Every push to main: all tests, then the image on real Docker. Only when both pass, the branch
+# "release" moves to that commit, and the church host picks it up from there (live/update.sh).
+name: Release
+on:
+  push:
+    branches: [main]
+permissions: {}
+concurrency:
+  group: release
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: node --test test/*.test.mjs
+      - run: python3 -m py_compile serve.py
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: live/ci-test.sh "$GITHUB_SHA" "$(git rev-parse HEAD^)"
+      - name: The updater's tests on Alpine, as on the church host
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src "$(sed -n 's/^FROM \(node:[^ ]*\) AS build/\1/p' live/Dockerfile)" \
+            sh -c 'apk add -q git && node --test test/update.test.mjs'
+  release:
+    needs: [tests, image]
+    if: github.repository == 'David-Bratkov/caroling-route-planner' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Move the branch "release" to this commit, forward only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release" --silent; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/release" -f sha="$GITHUB_SHA" -F force=false --silent
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/heads/release -f sha="$GITHUB_SHA" --silent
+          fi
