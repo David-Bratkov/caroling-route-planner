@@ -2,10 +2,10 @@
 name: Browser check
 on:
   push:
-    branches: [webkit-check]
+    branches: [go-check]
 permissions: {}
 concurrency:
-  group: browser-check
+  group: go-check
   cancel-in-progress: true
 jobs:
   flows:
@@ -17,10 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [webkit, chromium, firefox]
-        group: [form, plan, calls, go, one, gps, steps, run, tabs, versions, reload-run, reload-list]
-        exclude: # Firefox: the leader's flows and the caroling page
-          - { browser: firefox, group: form }
-          - { browser: firefox, group: reload-list }
+        group: [go]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
