@@ -383,21 +383,47 @@ export function parseMapsUrl(url) {
   const ll = u.searchParams.get('ll');
   if (ll) { const m = ll.split(',').map(Number); if (m.length === 2 && m.every(Number.isFinite)) return { lat: m[0], lng: m[1] }; }
   const place = u.pathname.match(/\/place\/([^/]+)/);
-  if (place) return { text: decodeURIComponent(place[1]).replace(/\+/g, ' ') };
+  if (place) {
+    const pin = u.pathname.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/); // the place itself, not where the map was scrolled to
+    let text = place[1].replace(/\+/g, ' ');
+    try { text = decodeURIComponent(text); } catch { /* as it is */ }
+    return { text, ...(pin ? { pin: { lat: +pin[1], lng: +pin[2] } } : {}) };
+  }
   if (at) return { lat: +at[1], lng: +at[2] };
+  return null;
+}
+
+/** Where a short link points. The browser may not look by itself, so the server does it for the leader. */
+async function openShortLink(url) {
+  const a = readAccess();
+  if (!sync || !a) {
+    const r = await fetch(new URL('../api/resolve?u=' + encodeURIComponent(url), import.meta.url));
+    return r.ok ? (await r.json()).url : null;
+  }
+  for (let hop = 0; hop < 3; hop++) {
+    const d = await call({ a: 'link', secret: a.secret, url: url.replace(/^http:/i, 'https:') }, { signal: AbortSignal.timeout(15000) });
+    if (!d.ok) return null;
+    if (d.url) return d.url;
+    url = d.next;
+  }
   return null;
 }
 
 async function placeFromMapsLink(text, bias) {
   let url = text.trim();
   if (SHORT_LINK.test(url)) {
-    const r = await fetch(new URL('../api/resolve?u=' + encodeURIComponent(url), import.meta.url)).catch(() => null);
-    if (!r || !r.ok) throw new Error('Short map links only work on the hosted demo. Open the link and paste the address text instead.');
-    url = (await r.json()).url;
+    url = await openShortLink(url).catch(() => null);
+    if (!url) throw new Error('That short map link could not be opened. Open it yourself and paste the address here.');
   }
   const hit = parseMapsUrl(url);
   if (!hit) throw new Error('Could not read an address from that map link. Paste the address text instead.');
-  if (hit.text) return findHouse(hit.text, { bias });
+  if (hit.text) {
+    let found = null;
+    try { found = await findHouse(hit.text, { bias }); } catch (e) { if (!hit.pin) throw e; }
+    if (found && (!found.approx || !hit.pin)) return found;
+    if (/[a-z]{3}/i.test(hit.text)) return { label: hit.text, ...hit.pin, source: 'link' }; // a place Google knows by name
+    Object.assign(hit, hit.pin);
+  }
   return { label: `Pin at ${hit.lat.toFixed(5)}, ${hit.lng.toFixed(5)}`, lat: hit.lat, lng: hit.lng, source: 'link' };
 }
 

@@ -93,6 +93,16 @@ function sawHim(b, now, hash) {
   return ['set', row('seen', { hash, at: now, body: JSON.stringify({ screen: s.screen, sheet: tok(s.sheet) ? s.sheet : '', step }) })];
 }
 
+/** One short map link to look up (op "follow"). Only Google's two short-link hosts, 20 a minute. */
+function followLink(url, now, memory) {
+  const m = text(url, 300) && /^https:\/\/(maps\.app\.goo\.gl\/|goo\.gl\/maps\/)([A-Za-z0-9_-]{4,64})\/?(\?[^\s#]*)?$/.exec(url);
+  if (!m) return no('bad link');
+  memory.links = (memory.links || []).filter((t) => now - t < 60000);
+  if (memory.links.length >= 20) return no('busy');
+  memory.links.push(now);
+  return { ...say(null, 'follow'), url: `https://${m[1]}${m[2]}` };
+}
+
 const lists = (rows) => rows.filter((r) => r && typeof r.rid === 'string' && r.rid.startsWith('v:')).sort((a, b) => b.ver - a.ver);
 const current = (rows) => lists(rows).find((r) => r.state === 'latest') || null;
 const opened = (r) => (r ? { id: Number(r.ver), savedAt: Number(r.ver), changedAt: Number(r.at), houses: Number(r.code), state: JSON.parse(r.body) } : null);
@@ -124,7 +134,7 @@ function saveList(rows, b, now, onlyIfEmpty) {
   return say({ ok: true, state: 'approved', accepted: wins, latest: opened(wins ? rec : top) }, 'set', rec);
 }
 
-function decide({ owner, body, headers, rows, now }) {
+function decide({ owner, body, headers, rows, now, memory = {} }) {
   const b = body && typeof body === 'object' ? body : {};
   const h = headers || {};
   const at = {};
@@ -136,6 +146,7 @@ function decide({ owner, body, headers, rows, now }) {
     if (b.a === 'all') return say({ ok: true, rows: rows.filter((r) => r && r.rid).map((r) => row(r.rid, r.rid.startsWith('v:') ? { ...r, body: '' } : r)) });
     if (b.a === 'save') return saveList(rows, b, now, true); // David's houses never replace the leader's
     const rid = b.row && b.row.rid;
+    if (b.a === 'link') return followLink(b.url, now, memory);
     if (b.a === 'read') return at[rid] ? say({ ok: true, row: row(rid, at[rid]) }) : no('not found');
     if (typeof rid !== 'string' || !/^(access|r:[0-9a-f]{64})$/.test(rid)) return no('bad row');
     if (b.a === 'set') return say({ ok: true }, 'set', row(rid, b.row));
@@ -158,6 +169,7 @@ function decide({ owner, body, headers, rows, now }) {
       const lead = at.lead && at.lead.body ? JSON.parse(at.lead.body) : null;
       return say({ ok: true, state: 'approved', now, latest: opened(current(rows)), progress: lead ? { [lead.channelId]: { at: Number(at.lead.at), track: lead.track } } : {} }, ...sawHim(b, now, hash));
     }
+    if (b.a === 'link') return followLink(b.url, now, memory);
     if (b.a === 'seen') return say({ ok: true, state: 'approved' }, ...sawHim(b, now, hash));
     if (b.a === 'history') { const top = current(rows); return say({ ok: true, state: 'approved', versions: lists(rows).map((r) => ({ id: Number(r.ver), savedAt: Number(r.ver), houses: Number(r.code), latest: r === top })) }); }
     if (b.a === 'version') {

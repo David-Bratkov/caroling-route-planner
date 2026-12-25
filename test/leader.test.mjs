@@ -230,3 +230,22 @@ test('the viewer page cannot reach the live channel, n8n or this server', async 
   const connect = /connect-src ([^;]*)/.exec(r.headers.get('content-security-policy'))[1];
   assert.ok(!/self|\*|mqtt|hivemq|n8n|wss/.test(connect), connect);
 });
+
+test('short map links: approved phone only, only Google\'s two hosts, one hop at a time, limited', async () => {
+  const a = await ask('A');
+  const link = (url) => pub({ a: 'link', secret: a.s, url });
+  n8n.links = { 'https://maps.app.goo.gl/AbC123xyz': 'https://www.google.com/maps/place/1+Fake+St/@45.1,-122.1,17z', 'https://goo.gl/maps/xyz987': 'https://maps.app.goo.gl/AbC123xyz?g_st=ic', 'https://maps.app.goo.gl/evil': 'http://127.0.0.1:5678/', 'https://maps.app.goo.gl/evil2': 'https://www.google.com.evil.example/maps/' };
+  assert.equal((await link('https://maps.app.goo.gl/AbC123xyz')).state, 'waiting');
+  assert.deepEqual(n8n.followed, []);
+  await act('approve', (await view()).requests[0].id);
+  assert.match((await link('https://maps.app.goo.gl/AbC123xyz?g_st=ic')).url, /place\/1\+Fake/);
+  assert.equal((await link('https://goo.gl/maps/xyz987')).next, 'https://maps.app.goo.gl/AbC123xyz');
+  assert.equal((await link('https://maps.app.goo.gl/evil')).ok, false);
+  assert.equal((await link('https://maps.app.goo.gl/evil2')).ok, false);
+  const n = n8n.followed.length;
+  for (const bad of ['http://maps.app.goo.gl/AbC123xyz', 'https://maps.app.goo.gl@127.0.0.1/AbC123', 'https://maps.app.goo.gl.evil.example/AbC123', 'https://127.0.0.1/maps/abcd', 'https://goo.gl/abcdef', 'https://maps.app.goo.gl:8080/abcdef', 'https://maps.app.goo.gl/../abcd', 'https://maps.app.goo.gl/abcd#@x', 7, null]) assert.equal((await link(bad)).ok, false, String(bad));
+  assert.equal(n8n.followed.length, n);
+  let busy = 0;
+  for (let i = 0; i < 25; i++) if ((await link('https://maps.app.goo.gl/AbC123xyz')).error === 'busy') busy++;
+  assert.ok(busy >= 5);
+});
