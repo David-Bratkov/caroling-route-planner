@@ -42,3 +42,10 @@ export function moveTo(stops, track, ids, draggedId) {
   const houses = slots.map((i) => stops[i]).sort((a, b) => first(b) - first(a) || wraps(a) - wraps(b) || rank.get(a.id) - rank.get(b.id));
   return fill(stops, slots, houses);
 }
+
+// ---- a finished run and houses added after it
+export const CARRY_ON_MS = 2 * 3600e3;
+/** A run that finished longer ago than this (a test run at noon) counts as not started. An unfinished run never does. */
+export const isOldRun = (track, now = Date.now()) => !!track && track.phase === 'finished' && !(now - track.since <= CARRY_ON_MS);
+/** Finished just now, with houses that are neither sung nor skipped: the run can carry on. */
+export const canCarryOn = (track, stops, now = Date.now()) => !!track && track.phase === 'finished' && !isOldRun(track, now) && stops.some((s) => !track.status[s.token]);

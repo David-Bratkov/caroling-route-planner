@@ -63,6 +63,9 @@ function newsFor(e, rec, stop, rows) {
   return { times, names };
 }
 
+/** "2 new sign-ups", or '' when none wait. */
+export const waitingText = (n) => (n ? `${n} new sign-up${n === 1 ? '' : 's'}` : '');
+
 /** Which homes to show where: { fresh, changed: [{ e, stop, known, times, names }], later }. rows: the sign-ups behind entries. */
 export function sortEntries(entries, route, rows) {
   const out = { fresh: [], changed: [], later: [] };
@@ -88,7 +91,7 @@ const newsText = ({ known, times, names }) => [names.length && `New name: ${name
 
 /**
  * o: { before: the element the section goes above, route(), fetchRows(), merge(rows, stops), find(address),
- *      add(places) -> { added: stops, already: n }, busy(), sorting(), changed(route), stopName(stop), gotRows(rows) }
+ *      add(places) -> { added: stops, already: n }, busy(), sorting(), changed(route), stopName(stop), gotRows(rows), waiting(n): how many new ones }
  */
 export function createInbox(o) {
   const box = el('section', { class: 'signups', id: 'signup-box', 'aria-label': 'Church sign-ups', hidden: true });
@@ -181,6 +184,7 @@ export function createInbox(o) {
     const route = o.route();
     if (stopped || !route || o.sorting()) return;
     const { fresh, changed, later } = sortEntries(entries(), route, rows);
+    o.waiting(fresh.length);
     const now = JSON.stringify([fresh, later, changed.map((x) => [x.e, newsText(x), o.stopName(x.stop), x.stop.earliest, x.stop.latest]), [...trouble], working]);
     if (now === shown) return; // nothing moves under a finger for no reason
     shown = now;
@@ -211,6 +215,6 @@ export function createInbox(o) {
   return {
     check, draw,
     working: () => working,
-    stop() { stopped = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); removeEventListener('online', onVisible); box.remove(); },
+    stop() { stopped = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); removeEventListener('online', onVisible); box.remove(); o.waiting(0); },
   };
 }

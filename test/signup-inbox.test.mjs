@@ -1,7 +1,8 @@
 // What the leader's list view offers from the church sign-ups (js/signup-inbox.js). Made-up addresses.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyNews, decide, homeText, keepDecisions, sortEntries } from '../js/signup-inbox.js';
+import { readFileSync } from 'node:fs';
+import { applyNews, decide, homeText, keepDecisions, sortEntries, waitingText } from '../js/signup-inbox.js';
 import { mergeSignups } from '../js/signups.js';
 
 const row = (id, x = {}) => ({ id, household: 'Oak', address: '101 SE Oak St, Portland, OR 97267', lat: 45.42, lng: -122.62, ready_from: '18:00', no_after: '21:00', created: `2025-12-2${id}T10:00:00Z`, ...x });
@@ -105,4 +106,18 @@ test('what he hid stays hidden when the family sends again with a fuller address
   const rows = [row(1, { address: '101 Oak St, Portland' }), row(2)], route = { stops: [] };
   decide(route, mergeSignups(rows.slice(0, 1), []), 'hidden');
   assert.equal(look(rows, route), '0,0,1');
+});
+
+test('the count of waiting sign-ups: only new homes, and nothing at all when there are none', () => {
+  assert.deepEqual([0, 1, 2].map(waitingText), ['', '1 new sign-up', '2 new sign-ups']);
+  // showWaiting of js/app.js, cut out of the file: the page itself needs a browser.
+  const src = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
+  const a = src.indexOf('function showWaiting'), code = src.slice(a, src.indexOf('\n}\n', a) + 2);
+  const node = () => ({ hidden: true, textContent: '', replaceChildren(...k) { this.kids = k; } });
+  const badge = node(), line = node();
+  const show = new Function('$', 'el', 'waitingText', `${code}\nreturn showWaiting;`)((s) => (s === '#signup-count' ? badge : line), (t, x, text) => text, waitingText);
+  show(2);
+  assert.deepEqual([badge.hidden, line.hidden, line.textContent, badge.kids.join('')], [false, false, '2 new sign-ups', '2, 2 new sign-ups']);
+  show(0);
+  assert.deepEqual([badge.hidden, line.hidden, line.textContent, badge.kids.length], [true, true, '', 0]);
 });

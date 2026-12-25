@@ -11,15 +11,15 @@ import { newChannelId, newStopToken } from './live.js';
 import * as store from './store.js';
 import './intake.js';
 import { SAMPLE_ROUTE } from './sample.js';
-import { mountRun, runActive, loadProgress, canCarryOn } from './run.js';
+import { mountRun, runActive, loadProgress } from './run.js';
 import { holdReload } from './reload.js';
 import { createSync, packState, versionDate } from './sync.js';
 import { call, fetchSignups, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
 import { callBox, createPhonebook, showCalls } from './phonebook.js';
 import { mergeSignups, sameHome } from './signups.js';
-import { createInbox, homeText, keepDecisions } from './signup-inbox.js';
+import { createInbox, homeText, keepDecisions, waitingText } from './signup-inbox.js';
 import { createRouteMap } from './map.js';
-import { movableSlots, moveBy, moveTo } from './order.js';
+import { canCarryOn, movableSlots, moveBy, moveTo } from './order.js';
 import { PRIVATE } from './config.js';
 import { qrCode } from './qr.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, carolLink, toCaroling } from './ui.js';
@@ -1478,6 +1478,19 @@ function showFrom(v) {
   if (sheet && sheet.matches('dialog') && !sheet.open) openDialog(sheet);
 }
 
+/** New sign-ups: a count on the Houses tab, and a line at the top of Houses that goes to them. */
+function showWaiting(n) {
+  const text = waitingText(n), badge = $('#signup-count'), line = $('#signup-jump');
+  badge.hidden = line.hidden = !n;
+  if (line.textContent === text) return;
+  badge.replaceChildren(...(n ? [el('span', { 'aria-hidden': 'true' }, String(n)), el('span', { class: 'sr-only' }, `, ${text}`)] : []));
+  line.textContent = text;
+}
+function goToSignups() {
+  const h = $('#signup-box h2');
+  if (h) scrollBy(0, h.getBoundingClientRect().top - $('#add-stop').getBoundingClientRect().bottom - 8);
+}
+
 function startSync() {
   const a = readAccess();
   if (VIEW || PRIVATE || !a || a.state !== 'approved') return;
@@ -1501,6 +1514,7 @@ function startSync() {
     inbox = createInbox({
       before: $('.houses'), route: activeRoute, fetchRows: () => fetchSignups(a.secret), merge: mergeSignups, find: (a) => lookupAny(a, biasPoint()),
       add: addSignups, busy: () => adding || bulkBusy, sorting: () => document.documentElement.classList.contains('is-sorting'), changed: afterChange, stopName,
+      waiting: showWaiting,
       gotRows: (rows) => { if (phonebook && phonebook.keep(rows)) { paintCalls(); syncRun(activeRoute()); } },
     });
   }
@@ -1525,6 +1539,7 @@ function wire() {
   on('#clear-houses', 'click', clearHouses);
   on('#end-run', 'click', endRun);
   on('#share-btn', 'click', openShare);
+  on('#signup-jump', 'click', goToSignups);
   on('#best-order', 'click', applyBest);
 
   on('#route-name', 'input', (e) => { const r = activeRoute(); r.name = e.target.value.trim() || 'Caroling'; persist(); });
@@ -1554,7 +1569,7 @@ function wire() {
   on('#map-later', 'click', () => movePicked(1));
   on('#map-close', 'click', () => pickHouse(null));
   on('#map-all', 'click', () => { if (routeMap) routeMap.showAll(); });
-  on('#open-more', 'click', () => openDialog($('#more')));
+  on('#open-more', 'click', () => { renderAdmin(); openDialog($('#more')); }); // its fields are filled on every tab
   $$('dialog.sheet').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
   $$('[data-close]').forEach((b) => b.addEventListener('click', () => { const d = b.closest('dialog'); if (d) d.close(); }));
   on('#more', 'click', (e) => { if (e.target.closest('a[href^="#"], [data-then-close]')) $('#more').close(); });

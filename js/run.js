@@ -19,6 +19,7 @@ import { buildStatus, publishStatus, subscribe } from './live.js';
 import * as store from './store.js';
 import { el, fmtTime, fmtMin, toast, copyText, metersBetween, carolLink } from './ui.js';
 import { PRIVATE } from './config.js';
+import { canCarryOn, isOldRun } from './order.js';
 import { showCalls } from './phonebook.js';
 
 const ARRIVE_M = 80;
@@ -46,7 +47,7 @@ const progressKey = (c) => 'carolroute.go.' + c;
 export function loadProgress(channelId) {
   try {
     const p = JSON.parse(localStorage.getItem(progressKey(channelId)));
-    if (p && p.track && p.track.status && !Array.isArray(p.track.status) && typeof p.track.phase === 'string') return { leader: !!p.leader, track: p.track };
+    if (p && p.track && p.track.status && !Array.isArray(p.track.status) && typeof p.track.phase === 'string' && !isOldRun(p.track)) return { leader: !!p.leader, track: p.track };
   } catch { /* ignore */ }
   return { leader: false, track: null };
 }
@@ -54,9 +55,6 @@ export function loadProgress(channelId) {
 function saveProgress(channelId, p) {
   try { localStorage.setItem(progressKey(channelId), JSON.stringify(p)); } catch { /* private mode */ }
 }
-
-/** A finished run with houses that are neither sung nor skipped (added after Finish): it can carry on. */
-export const canCarryOn = (track, stops) => !!(track && track.phase === 'finished' && stops.some((s) => !track.status[s.token]));
 
 export function runActive(channelId) {
   const p = loadProgress(channelId);
@@ -93,6 +91,7 @@ export function mountRun(root, opts = {}) {
   let noAutoFor = null; // token: an arrival there was undone, so do not re-detect it
   let wakeLock = null;
   const viewOnly = !!opts.viewOnly; // David's host page: shows a run, never sends or decides anything
+  let clearing = false; // "Start over" asks once before the marks go
   let confirm = null; // { tok, mark: 'visited'|'skipped'|null, skipped: [tokens], picking } while choosing the next house
 
   // ---- DOM (built once)
@@ -130,7 +129,9 @@ export function mountRun(root, opts = {}) {
   const showPhones = (s) => showCalls(ui.call, (s && opts.phones && opts.phones(s.token)) || []);
   ui.main.addEventListener('click', () => {
     ui.call.callsAt = Date.now(); // a double tap on the big button must never call: the screen moves under the finger
+    if (expire()) { render(); return; }
     const k = ui.main.dataset.act;
+    if (k === 'clear') { clearRun(); return; }
     if (k === 'plan') { if (opts.onPlan) opts.onPlan(); return; }
     if (k === 'start') { openConfirm(null); return; }
     if (k === 'done') { openConfirm('visited'); return; }
@@ -275,6 +276,7 @@ export function mountRun(root, opts = {}) {
   // ---- actions
   function act(kind, at) {
     confirm = null;
+    clearing = false;
     const now = Date.now();
     let t = prog.track;
     if (kind === 'start') {
@@ -323,12 +325,31 @@ export function mountRun(root, opts = {}) {
 
   // ---- choosing the next house (nothing is published until "Go to")
   const live = () => !!(prog.leader && running());
+  /** Forget a run that finished long ago, also when the page stayed open since. True when it just did. */
+  function expire() {
+    if (!isOldRun(prog.track)) return false;
+    prog = { leader: false, track: null };
+    confirm = null;
+    clearing = false;
+    return true;
+  }
+  /** Back to not started: no marks. Returns the old progress for Undo. */
+  function clearRun() {
+    const old = JSON.parse(JSON.stringify(prog));
+    clearing = false;
+    if (prog.track) { prog.track = { ...prog.track, phase: 'not-started', status: {}, history: [] }; saveProgress(trip.channelId, prog); publish(); }
+    syncSensors();
+    render();
+    if (opts.onChange) opts.onChange(prog);
+    return old;
+  }
   const carry = () => prog.leader && canCarryOn(prog.track, trip.stops);
   function candidates() {
     const base = live() || carry() ? upcoming(prog.track) : trip.stops.map((s) => s.token);
     return base.filter((tok) => !confirm.skipped.includes(tok));
   }
   function openConfirm(mark) {
+    clearing = false;
     confirm = { tok: null, mark, skipped: [], picking: false };
     confirm.tok = candidates()[0] || null;
     render();
@@ -481,6 +502,7 @@ export function mountRun(root, opts = {}) {
   function link(text, fn, id) { return el('button', { type: 'button', class: 'linklike', id, onclick: fn }, text); }
 
   function render() {
+    expire();
     draw();
     const t = prog.track;
     showPhones(byTok(confirm ? confirm.tok : t && (t.phase === 'traveling' || t.phase === 'at-stop') ? t.cur : null));
@@ -498,7 +520,8 @@ export function mountRun(root, opts = {}) {
     const n = trip.stops.length;
     const addLinks = (...ls) => ls.filter(Boolean).forEach((l) => { ui.links.append(l); });
 
-    if (!prog.leader && follow && follow.state !== 'not-started') return renderFollower();
+    // In the planner a finished status from elsewhere is nothing to follow: it may be from hours ago.
+    if (!prog.leader && follow && follow.state !== 'not-started' && !(opts.onPlan && follow.state === 'finished')) return renderFollower();
 
     const done = t ? trip.stops.filter((s) => t.status[s.token] === 'visited').length : 0;
     const count = t && t.phase !== 'not-started' && (t.phase !== 'finished' || carry()) ? `${done} of ${n} sung` : '';
@@ -521,6 +544,19 @@ export function mountRun(root, opts = {}) {
       if (!n && opts.onPlan) { ui.main.textContent = 'Add houses'; ui.main.dataset.act = 'plan'; ui.main.hidden = false; }
       return;
     }
+    if (t.phase !== 'finished') clearing = false;
+    if (clearing) {
+      ui.label.textContent = 'Start over';
+      ui.name.textContent = 'Clear the marks?';
+      ui.addr.textContent = '';
+      ui.eta.textContent = 'Every house goes back to not sung.';
+      setTarget(null);
+      ui.main.textContent = 'Yes, start over';
+      ui.main.dataset.act = 'clear';
+      addLinks(link('Back', () => { clearing = false; render(); }, 'run-cancel'));
+      return;
+    }
+    const again = opts.onPlan && n ? link('Start over', () => { clearing = true; render(); }, 'run-again') : null;
     if (carry()) {
       const left = upcoming(t).length;
       ui.label.textContent = 'Not done yet';
@@ -530,6 +566,7 @@ export function mountRun(root, opts = {}) {
       setTarget(null);
       ui.main.textContent = 'Carry on';
       ui.main.dataset.act = 'start';
+      addLinks(again);
       return;
     }
     if (t.phase === 'finished') {
@@ -541,7 +578,7 @@ export function mountRun(root, opts = {}) {
       ui.main.textContent = 'Add more houses';
       ui.main.dataset.act = 'plan';
       ui.main.hidden = !opts.onPlan || !prog.leader;
-      if (prog.leader) addLinks(t.history.length ? link('Undo', () => act('undo'), 'run-undo') : null, opts.onPlan && n ? link('Start over', () => openConfirm(null), 'run-again') : null);
+      if (prog.leader) addLinks(t.history.length ? link('Undo', () => act('undo'), 'run-undo') : null, again);
       return;
     }
     const cur = byTok(t.cur);
@@ -680,6 +717,7 @@ export function mountRun(root, opts = {}) {
     start: () => openConfirm(null),
     /** New stop order or houses from the organizer: keep progress by token. */
     update(next) {
+      expire();
       trip = next;
       const t = prog.track;
       if (t) {
@@ -698,15 +736,9 @@ export function mountRun(root, opts = {}) {
       render();
     },
     /** End the run on this phone (families see "not started"). Returns the old progress for Undo. */
-    end() {
-      const old = JSON.parse(JSON.stringify(prog));
-      if (prog.track) { prog.track = { ...prog.track, phase: 'not-started', status: {}, history: [] }; saveProgress(trip.channelId, prog); publish(); }
-      syncSensors();
-      render();
-      return old;
-    },
+    end: clearRun,
     restore(old) { prog = old; saveProgress(trip.channelId, prog); publish(); syncSensors(); render(); },
-    progress: () => prog,
+    progress: () => { expire(); return prog; },
     unsent: () => unsent,
     /** View only: show this progress, and the "Next" question if the leader is looking at it. */
     peek(track, step) {

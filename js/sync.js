@@ -5,6 +5,7 @@
 // Rules: the newer list wins and the other one is always in the server's history first. An empty
 // list is never sent. A phone with a run underway keeps its own list. Run progress is saved apart
 // from the lists and only comes back when someone taps "Continue".
+import { isOldRun } from './order.js';
 import { TZ } from './tz.js';
 
 const META_KEY = 'carolroute.sync';
@@ -132,7 +133,8 @@ export function createSync(o) {
     const r = o.getState().routes[0];
     const p = r && all && all.map[r.channelId];
     const on = p && p.track && (p.track.phase === 'traveling' || p.track.phase === 'at-stop') && all.now - p.at < RUN_FRESH_MS;
-    if (!on || readProgress() || !r.stops.some((s) => s.token === p.track.cur)) { o.onRun(null); return null; }
+    const mine = readProgress();
+    if (!on || (mine && !isOldRun(mine.track)) || !r.stops.some((s) => s.token === p.track.cur)) { o.onRun(null); return null; }
     const sung = r.stops.filter((s) => p.track.status[s.token] === 'visited').length;
     o.onRun({ sung, houses: r.stops.length });
     return { track: p.track, channelId: r.channelId };
