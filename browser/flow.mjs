@@ -82,6 +82,7 @@ const shot = (p, f) => p.screenshot({ path: `${OUT}/${kind}-${f}.png` });
 const houses = (p) => p.$$eval('#stop-list li.stop .stop-name', (a) => a.map((x) => x.textContent));
 const add = async (p, t) => { await p.fill('#stop-address', t); await p.click('#add-stop-btn'); await p.waitForFunction((k) => [...document.querySelectorAll('#stop-list .stop-name')].some((x) => x.textContent.startsWith(k)), t.split(' ')[0] + ' '); };
 const fits = async (p, l) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), l + ' is wider than the phone');
+const ready = async () => { await p.waitForSelector('#stop-list li.stop:visible'); await sleep(300); };
 let failed = 0;
 const flow = async (name, f, p) => { const t = Date.now(); try { await f(); console.log('ok  ', name, Date.now() - t, 'ms'); } catch (e) { failed++; console.log('FAIL', name, e.message.slice(0, 500), (e.stack.match(/flow\.mjs:\d+/g) || []).slice(0, 2).join()); if (p && p()) await shot(p(), 'FAIL-' + name.replace(/\W+/g, '-')).catch(() => {}); } };
 
@@ -119,8 +120,19 @@ await flow('Upload image', async () => {
   await p.setInputFiles('#image-file', W + '/houses.png'); await text(p, '#found-h', 'Found|No addr|Could not', 90000); await shot(p, '08-found'); assert.match(await p.textContent('#found-h'), /Found 2/); await p.tap('#found-add'); await p.waitForFunction(() => document.querySelectorAll('#stop-list li.stop').length === 6);
   if (await p.isVisible('#found-dlg')) await p.keyboard.press('Escape');
 }, () => p);
+await flow('New sign-ups: Add, Not now, Add all, Times changed', async () => {
+  const at = (m) => new Date(Date.now() - m * 60000).toISOString(), row = (id, k, name, a, z, m) => ({ id, household: name, address: `${k} Fake Street, Portland, OR 97267`, lat: 45.40 + ((k * 5) % 19) / 900, lng: -122.62 + ((k * 7) % 23) / 900, ready_from: a, no_after: z, created: at(m) });
+  const before = (await houses(p)).length, card = (t) => p.locator('#signup-box li.signup', { hasText: t }), check = () => p.evaluate(() => dispatchEvent(new Event('online')));
+  n.signups = [row(1, 131, 'Family One', '18:00', '21:00', 50), row(2, 135, 'Family Two', '18:30', '20:00', 40), row(3, 139, 'Family Three', '17:00', '19:00', 30), row(4, 142, 'Family Four', '19:00', '21:30', 20)];
+  await check(); await text(p, '#signup-box', 'New sign-ups'); assert.equal(await p.locator('#signup-box li.signup').count(), 4); await fits(p, 'sign-ups'); await p.locator('#signup-box').scrollIntoViewIfNeeded(); await shot(p, '08b-signups');
+  const len = (k) => p.waitForFunction((x) => document.querySelectorAll('#stop-list li.stop').length === x, k);
+  await card('Family One').getByText('Add', { exact: true }).tap(); await len(before + 1); await card('Family Two').getByText('Not now').tap(); await text(p, '#signup-box', 'Not now \\(1\\)');
+  await p.locator('#signup-box .signup-all').tap(); await len(before + 3); await sleep(500); await p.locator('#signup-box summary').tap(); await card('Family Two').getByText('Add', { exact: true }).tap(); await len(before + 4);
+  n.signups.push(row(5, 131, 'Family One', '19:15', '20:45', 0)); await check(); await text(p, '#signup-box', 'Times changed'); await shot(p, '08c-times'); await card('Family One').getByText('Update', { exact: true }).tap(); await p.waitForFunction(() => /7:15 PM to 8:45 PM/.test(document.querySelector('#stop-list').textContent)); await fits(p, 'list with times');
+  await sleep(3000); await p.reload(); await ready(); await sleep(1500); assert.equal((await houses(p)).length, before + 4); assert.ok(await p.isHidden('#signup-box'), 'nothing left to decide after a reload');
+}, () => p);
 await flow('Share and the caroling link', async () => {
-  await p.reload(); await p.waitForSelector('#share-btn:visible'); await p.tap('#share-btn'); await p.waitForSelector('#share-qr svg'); await shot(p, '09-share'); await fits(p, 'share');
+  await p.reload(); await ready(); await p.tap('#share-btn'); await p.waitForSelector('#share-qr svg'); await shot(p, '09-share'); await fits(p, 'share');
   code = await p.evaluate(() => JSON.parse(localStorage['carolroute.state.v1']).routes[0].channelId); assert.ok((await p.evaluate(() => document.querySelector('#share-dlg').innerHTML + [...document.querySelectorAll('#share-dlg input')].map((x) => x.value))).includes('2026#' + code)); await p.tap('#share-dlg [data-close]');
   await c.goto(O + '2026#' + code); await text(c, '#d-headline', M); await shot(c, '10-before');
 }, () => p);
@@ -138,6 +150,6 @@ await flow('run: start, arrive, next house', async () => {
 await flow('new version mid-run', async () => { const at = await p.textContent('#run-name'); await down(); await up('B'); await p.reload(); await p.waitForSelector('#run-main:visible'); assert.equal(await p.evaluate(() => window.__ver), 'B'); assert.equal(await p.textContent('#run-name'), at); await p.close(); p = await L.ctx.newPage(); await p.goto(O); await p.waitForSelector('#run-main:visible'); assert.equal(await p.textContent('#run-name'), at); await p.tap('#run-main'); await label('singing'); }, () => p);
 await flow('church service down and back', async () => { await down(); await sleep(800); const t = Date.now(); await p.tap('#run-main'); await p.tap('#run-main'); await label('on the way'); console.log('      by the backup after', Date.now() - t, 'ms'); await up('B'); await p.reload(); await p.waitForSelector('#run-main:visible'); await sleep(9000); await p.tap('#run-main'); await label('singing'); await c.reload(); await label('singing'); }, () => p);
 await flow('home server down', async () => { n.down = true; try { await p.reload(); await p.waitForSelector('#run-main:visible'); await p.tap('#run-main'); await p.tap('#run-main'); await label('on the way'); } finally { n.down = false; } }, () => p);
-await flow('finish', async () => { for (let i = 0; i < 16 && !/Back to plan/.test(await p.textContent('#run-main')); i++) { await p.tap('#run-main'); await sleep(500); } await text(c, '#d-headline', 'done for tonight', 30000); await shot(c, '15-done'); await shot(p, '16-finished'); }, () => p);
+await flow('finish', async () => { for (let i = 0; i < 40 && !/Back to plan/.test(await p.textContent('#run-main')); i++) { await p.tap('#run-main'); await sleep(500); } await text(c, '#d-headline', 'done for tonight', 30000); await shot(c, '15-done'); await shot(p, '16-finished'); }, () => p);
 console.log('refused hosts', [...refused].join(' ') || 'none'); console.log('errors said by pages:'); for (const x of new Set(said)) console.log('  ', x);
 console.log(failed ? `${failed} FAILED` : 'ALL OK'); await b.close(); kids.forEach((k) => k.kill()); process.exit(failed ? 1 : 0);
