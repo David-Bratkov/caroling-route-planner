@@ -282,3 +282,37 @@ test('the build gives every page one version, and a new one when a file changes'
   writeFileSync(join(src, 'js/order.js'), '// changed');
   assert.notEqual(build(), one);
 });
+
+test('an older status that was held up never lands on top of a newer one', async (t) => {
+  const { url, getPass } = await setup(t);
+  const code = 'codeLate', now = Date.now(), b = broker();
+  const { topic } = await sealed(code, status('x'));
+  const kept = async () => (await (await fetch(`${url}/now/${topic.split('/').pop()}`)).json()).message;
+  const opts = { service: url, mqttImpl: b };
+  let free, asked = false;
+  const slow = new Promise((r) => { free = r; }); // the older one waits for its pass
+  const old = publishStatus(code, status('Old house', now - 1000), { ...opts, getPass: async (x) => { asked = true; await slow; return getPass(x); } });
+  await until(() => asked);
+  assert.equal((await publishStatus(code, status('New house', now), { ...opts, getPass })).ok, true);
+  const newest = await kept();
+  assert.ok(newest);
+  free();
+  await old;
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await kept(), newest);
+});
+
+test('a write still on its way is dropped when a newer status is sent', async (t) => {
+  const real = globalThis.fetch, dropped = [], sent = [];
+  t.after(() => { globalThis.fetch = real; });
+  globalThis.fetch = (u, o) => (sent.push(1) === 1
+    ? new Promise((_, no) => o.signal.addEventListener('abort', () => { dropped.push(1); no(new Error('aborted')); }))
+    : Promise.resolve(new Response('{"ok":true}')));
+  const opts = { service: 'http://x.invalid/live', mqttImpl: broker(), getPass: async () => 'p' };
+  const old = publishStatus('codeWay', status('Old'), opts);
+  await until(() => sent.length === 1);
+  assert.equal((await publishStatus('codeWay', status('New'), opts)).ok, true);
+  assert.equal(dropped.length, 1);
+  await old;
+  assert.equal(sent.length, 2, 'the older one does not try again');
+});
