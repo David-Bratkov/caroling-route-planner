@@ -10,5 +10,10 @@ Owner: David. He talks from the Claude phone app, often by voice. Short plain re
 - Live status: MQTT over WSS (HiveMQ), js/live.js. Times always Pacific (js/tz.js). Routes start at Ebenezer Church (js/store.js DEFAULT_START). Dark mode default (js/theme.js).
 - Decisions: one route per session; phone first (iPhone, some Samsung), clean and simple; Start, then Done here / next house, confirm the next house by name before its address shows, separate Get directions; no Bratkov Digital branding yet; functionality before visuals.
 - Build board (view only, screenshots): https://claude.ai/artifact/7mxZtHJkfurjptM7k5seEw (artifact slug 36ddcd5d-0889-432d-9d5c-cac5496ffbcc, db items/<id> with images from shots/*.png). Do not poll it.
-- Workflow: hand larger pieces to subagents to keep this chat lean; test with Playwright (node_modules in /home/david/.claude/jobs/b771a59a/tmp/pw or install your own), look at screenshots before saying done, commit and push to main when tests pass.
+- Token rules for this chat (David, 2026-12-25). Every message David sends resends this whole chat, so keep the chat itself tiny:
+  - This chat is a dispatcher. Do not read code, run tests, or open screenshots here. For each change, start ONE background general-purpose subagent (not a fork: forks copy this whole chat) with a short brief: the change in David's words, the files likely involved, "test it, look at your own screenshots, commit and push when tests pass, update the board item, reply in under 60 words".
+  - David sends bursts of quick messages. If a subagent for that topic is still running, pass the new message to it with SendMessage instead of starting another. Otherwise start a new one. Answer him in one short sentence.
+  - Never Read images or big files here; never paste tool output into chat. Relay only the subagent's short result.
+  - When this chat passes about 80k tokens or the topic changes, tell David to send /clear (CLAUDE.md reloads, nothing is lost: the repo and board hold the state).
+- Subagent workflow: test with Playwright (node_modules in /home/david/.claude/jobs/b771a59a/tmp/pw or install your own), look at screenshots before saying done, commit and push to main when tests pass.
 - Server rules in ~/.claude/CLAUDE.md apply (docker, systemctl, sudo, caddy, /etc need a direct question to David).
