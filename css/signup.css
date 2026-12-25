@@ -15,6 +15,7 @@ input[type="time"].su-input::-webkit-calendar-picker-indicator { margin-left: 4p
 .su-sure p { grid-column: 1 / -1; margin: 0; font-size: 1.15rem; font-weight: 600; }
 .su-sure .btn { min-height: 58px; }
 .su-send { margin-top: 8px; min-height: 64px; font-size: 1.35rem; }
+.su-glad { margin: 14px 0 0; text-align: center; color: var(--c-text-muted); }
 .su .form-error { font-size: 1.05rem; margin: 0 0 10px; }
 .su .ac-list [role="option"] { font-size: 1.05rem; padding: 12px 14px; }
 .su-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
