@@ -29,8 +29,11 @@ cd "$(dirname "$0")" || exit 1
 U=$PWD/update
 mkdir -p "$U" || exit 1
 
-exec 9>"$U/lock"
-flock -n 9 || exit 0 # another one is still busy; the lock ends with its process
+MODE=${1:-cron}
+exec 9>"$U/lock" # the lock ends with this process
+if [ "$MODE" = cron ]; then flock -n 9 || exit 0; else flock 9; fi
+# Without the lock in the child: Alpine's timeout leaves a helper behind for a second.
+limit() { timeout "$@" 9>&-; }
 
 # The same message again (every minute) is written once.
 log() {
@@ -55,10 +58,10 @@ running_commit() {
 }
 
 # HTTP status of a page
-code() { timeout 10 wget -S -O /dev/null "$1" 2>&1 | sed -n 's/.*HTTP\/1\.[01] \([0-9][0-9][0-9]\).*/\1/p' | head -n 1; }
+code() { limit 10 wget -S -O /dev/null "$1" 2>&1 | sed -n 's/.*HTTP\/1\.[01] \([0-9][0-9][0-9]\).*/\1/p' | head -n 1; }
 # Healthy, and the commit we expect? (Versions before 2026-12-25 do not say their commit.)
 healthy() {
-  answer=$(timeout 10 wget -q -O - "$1/live/health" 2>/dev/null)
+  answer=$(limit 10 wget -q -O - "$1/live/health" 2>/dev/null)
   case $answer in '{"ok":true}'|'{"ok":true,"commit":"'"$2"'"}') ;; *) false ;; esac
 }
 # Does this commit work at this address? pages: on or off
@@ -96,7 +99,7 @@ test_image() {
 start() {
   set_env "$1" || { why="cannot write .env"; return 1; }
   why="does not start"
-  timeout 180 docker compose up -d --no-build "$NAME" >/dev/null 2>&1 || return 1
+  limit 180 docker compose up -d --no-build "$NAME" >/dev/null 2>&1 || return 1
   [ "$(running_commit)" = "$1" ] || return 1
   at=$(docker port "$NAME" 8091/tcp 2>/dev/null | head -n 1)
   [ -n "$at" ] || return 1
@@ -133,9 +136,8 @@ clean() {
 }
 
 # Only a clear "no" from inside the container counts. No answer, or an older version: wait.
-no_run() { [ "$(timeout 10 docker exec "$NAME" wget -q -O - http://127.0.0.1:8091/live/run 2>/dev/null)" = no ]; }
+no_run() { [ "$(limit 10 docker exec "$NAME" wget -q -O - http://127.0.0.1:8091/live/run 2>/dev/null)" = no ]; }
 
-MODE=${1:-cron}
 BRANCH=release
 case $MODE in
   cron) [ ! -e "$U/pause" ] || exit 0 ;;
@@ -166,7 +168,7 @@ if [ "$MODE" = rollback ]; then
   exit
 fi
 
-want=$(timeout 30 git ls-remote "$REPO" "refs/heads/$BRANCH" 2>/dev/null | sed -n "s|^\([0-9a-f]*\)[[:space:]]refs/heads/$BRANCH\$|\1|p")
+want=$(limit 30 git ls-remote "$REPO" "refs/heads/$BRANCH" 2>/dev/null | sed -n "s|^\([0-9a-f]*\)[[:space:]]refs/heads/$BRANCH\$|\1|p")
 [ -n "$want" ] || stop "GitHub does not answer, or there is no branch $BRANCH"
 is_sha "$want" || stop "GitHub sent something that is not a commit"
 [ "$want" != "$have" ] || exit 0
@@ -180,7 +182,7 @@ G=$U/commits.git
 if [ ! -d "$G" ]; then
   git init -q --bare "$G" && git -C "$G" config gc.auto 0 && git -C "$G" remote add origin "$REPO" || { rm -rf "$G"; stop "git does not work"; }
 fi
-timeout 60 git -C "$G" fetch -q --no-tags --filter=tree:0 origin "+refs/heads/$BRANCH:refs/heads/$BRANCH" 2>/dev/null || stop "GitHub does not answer"
+limit 60 git -C "$G" fetch -q --no-tags --filter=tree:0 origin "+refs/heads/$BRANCH:refs/heads/$BRANCH" 2>/dev/null || stop "GitHub does not answer"
 [ "$(git -C "$G" rev-parse "refs/heads/$BRANCH" 2>/dev/null)" = "$want" ] || exit 0 # moved this second: next minute
 git -C "$G" merge-base --is-ancestor "$have" "$want" 2>/dev/null || stop "refused $(short "$want"): it does not come after $(short "$have")"
 
@@ -190,7 +192,7 @@ if ! has_image "$want"; then
   free=$(df -Pk "$(docker info -f '{{.DockerRootDir}}' 2>/dev/null)" 2>/dev/null | awk 'NR==2 {print $4}')
   [ "${free:-0}" -ge "$NEED_KB" ] || stop "$(short "$want") waits: not enough free disk space"
   log "building $(short "$want")"
-  if ! COMMIT=$want timeout 900 docker compose build "$NAME" > "$U/build.log" 2>&1; then
+  if ! COMMIT=$want limit 900 docker compose build "$NAME" > "$U/build.log" 2>&1; then
     mark_failed "$want"
     stop "FAILED $(short "$want"): the build. See update/build.log. Still on $(short "$have")"
   fi
