@@ -197,8 +197,8 @@ test('with the pages on: only the site files, compressed, checked on every load'
   const { url } = await setup(t, { site: pages(dir) });
   const base = url.replace('/live', '');
   const get = (p, h) => fetch(base + p, { headers: h });
-  for (const p of ['/', '/lead', '/lead.html', '/display.html?c=abc', '/2026', '/signup', '/qr', '/signup.html', '/js/live.js', '/css/style.css', '/manifest.webmanifest', '/vendor/tesseract-5.1.1/eng.traineddata.gz']) assert.equal((await get(p)).status, 200, p);
-  for (const p of ['/.git/config', '/CLAUDE.md', '/TODO.md', '/serve.py', '/test/live.test.mjs', '/host/approve.html', '/approve', '/n8n/carol-leader.js', '/live', '/server.mjs', '/site.json', '/js/live.js.gzip', '/js/view-boot.js', '/js/..%2fserver.mjs', '/%2e%2e/server.mjs', '/constructor', '/2027', '/2026/', '/2026/x']) assert.equal((await get(p)).status, 404, p);
+  for (const p of ['/', '/lead', '/lead.html', '/display.html?c=abc', '/2026', '/signup', '/qr', '/signup.html', '/js/live.js', '/css/style.css', '/manifest.webmanifest', '/favicon.ico', '/icons/apple-touch-icon.png', '/icons/preview-signup.png', '/vendor/tesseract-5.1.1/eng.traineddata.gz']) assert.equal((await get(p)).status, 200, p);
+  for (const p of ['/.git/config', '/CLAUDE.md', '/TODO.md', '/serve.py', '/test/live.test.mjs', '/host/approve.html', '/approve', '/n8n/carol-leader.js', '/live', '/server.mjs', '/site.json', '/js/live.js.gzip', '/js/view-boot.js', '/js/..%2fserver.mjs', '/%2e%2e/server.mjs', '/constructor', '/2027', '/404', '/404.html', '/2026/', '/2026/x']) assert.equal((await get(p)).status, 404, p);
   const js = await get('/js/live.js');
   assert.equal(await js.text(), readFileSync(new URL('../js/live.js', import.meta.url), 'utf8'));
   assert.equal(js.headers.get('content-encoding'), 'gzip');
@@ -267,7 +267,7 @@ test('health names the running commit for any page; the question about a run is 
 test('the build gives every page one version, and a new one when a file changes', (t) => {
   const root = fileURLToPath(new URL('..', import.meta.url)), src = mkdtempSync(join(tmpdir(), 'carol-src-'));
   t.after(() => rmSync(src, { recursive: true, force: true }));
-  for (const f of ['index.html', 'display.html', 'go.html', 'lead.html', 'signup.html', 'qr.html', 'manifest.webmanifest', 'css', 'js', 'live']) cpSync(join(root, f), join(src, f), { recursive: true });
+  for (const f of ['index.html', 'display.html', 'go.html', 'lead.html', 'signup.html', 'qr.html', '404.html', 'favicon.ico', 'manifest.webmanifest', 'css', 'js', 'live']) cpSync(join(root, f), join(src, f), { recursive: true });
   const build = () => {
     const out = mkdtempSync(join(src, 'out-'));
     execFileSync(process.execPath, [join(src, 'live/build.mjs'), src, out]);

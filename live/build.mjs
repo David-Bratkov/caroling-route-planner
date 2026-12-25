@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 const [src, out] = process.argv.slice(2).map((x) => resolve(x));
-const PAGES = ['index.html', 'display.html', 'go.html', 'lead.html', 'signup.html', 'qr.html', 'manifest.webmanifest'];
+const PAGES = ['index.html', 'display.html', 'go.html', 'lead.html', 'signup.html', 'qr.html', 'manifest.webmanifest', 'favicon.ico', '404.html'];
 const FOLDERS = ['css', 'js', 'vendor', 'icons', 'assets'];
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -40,7 +40,7 @@ const list = {};
 for (const f of files) {
   const type = TYPES[extname(f)];
   let body = readFileSync(join(src, f));
-  if (extname(f) === '.html') {
+  if (extname(f) === '.html' && f !== '404.html') { // the not-found page opens at any address and has nothing to reload
     if (!body.includes(HEAD)) throw new Error('no ' + HEAD + ' in ' + f);
     body = Buffer.from(body.toString().replace(HEAD, `${HEAD}<meta name="carol-version" content="${version}"><script type="module" src="js/reload.js"></script>`));
   }
