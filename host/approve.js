@@ -295,14 +295,12 @@ async function load() {
     if ($('err').dataset.net) { $('err').textContent = ''; delete $('err').dataset.net; }
   } catch (e) { $('err').textContent = 'Cannot check right now. Trying again.'; $('err').dataset.net = '1'; }
 }
-// Church sign-ups are only visible here. David can send them to the leader, who pastes them in.
+// Church sign-ups, only to look at: the leader's planner shows them by itself (js/signup-inbox.js).
 async function signups() {
   try {
     const r = await fetch('api/signups', { cache: 'no-store' }), rows = r.ok ? (await r.json()).rows.filter((x) => x.address) : [];
     if (!rows.length) return;
-    const b = el('button', 'btn btn-big', 'Copy the sign-ups');
-    b.onclick = () => copy(rows.map((x) => x.address + (x.no_after ? ' before ' + x.no_after : '')).join('\n'), b, 'Copied');
-    $('signups').append(el('h2', '', 'Church sign-ups'), el('p', 'hint', 'Copy them and text them to the leader. He pastes the text into the address box.'), houseList(rows.map((x) => ({ name: x.household || '', label: x.address })), count(rows.length)), b);
+    $('signups').append(el('h2', '', 'Church sign-ups'), el('p', 'hint', 'The leader sees these by himself, in his list. You do not have to send them.'), houseList(rows.map((x) => ({ name: x.household || '', label: x.address })), count(rows.length)));
   } catch { /* not available */ }
 }
 $('link').textContent = SITE + 'lead';

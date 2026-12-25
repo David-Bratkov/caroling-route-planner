@@ -12,7 +12,9 @@ import './intake.js';
 import { SAMPLE_ROUTE } from './sample.js';
 import { mountRun, runActive, loadProgress } from './run.js';
 import { createSync, packState, versionDate } from './sync.js';
-import { call, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
+import { call, fetchSignups, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
+import { mergeSignups, sameHome } from './signups.js';
+import { createInbox, homeText, keepDecisions } from './signup-inbox.js';
 import { createRouteMap } from './map.js';
 import { movableSlots, moveBy, moveTo } from './order.js';
 import { PRIVATE } from './config.js';
@@ -38,6 +40,7 @@ let sync = null; // the leader's copy on the server (js/sync.js); null when this
 
 const VIEW = window.CAROL_VIEW || null; // David's host page is only looking (js/view-boot.js)
 let activity = null; // debugging log (js/activity.js), leader's phone only, switched by David
+let inbox = null; // church sign-ups in the list view (js/signup-inbox.js), leader's phone only
 let step = null; // the "Next house" question on the run screen, if it is open
 
 const activeRoute = () => state.routes.find((r) => r.id === state.activeRouteId) || null;
@@ -450,6 +453,27 @@ function pushStop(route, place, extra = {}) {
   return s;
 }
 
+/** The house on the list that is this same home, if any. Another apartment is another home. */
+const onList = (route, place) => route.stops.find((s) => sameHome(s, place) === 'same') || null;
+/** A house on the list that may be this same home (an apartment left out, another ZIP): the leader decides. */
+const maybeOn = (route, place) => route.stops.find((s) => sameHome(s, place) === 'maybe') || null;
+const alreadyText = (s) => `${stopName(s)} is already on the list.`;
+
+/** Church sign-ups the leader tapped Add on: [{ label, lat, lng, publicName, earliest, latest }]. Null while busy. */
+async function addSignups(places) {
+  const route = activeRoute();
+  if (!route || bulkBusy) return null;
+  bulkBusy = true;
+  try {
+    const added = [];
+    for (const { publicName, earliest, latest, ...place } of places) if (!onList(route, place)) added.push(pushStop(route, place, { publicName, earliest, latest }));
+    persist();
+    renderStops();
+    await placeMany(route, added);
+    return { added };
+  } finally { bulkBusy = false; }
+}
+
 /**
  * Move `stop` (already in route.stops) to its best spot. While a run is underway only spots
  * after the current house are used. Returns { prev, addedSec, atEnd } or null.
@@ -476,9 +500,16 @@ function autoPlace(route, stop) {
   return { prev: prevIdx ? stops[prevIdx - 1] : null, addedSec: best.addedSec, atEnd: best.position === best.order.length - 1 };
 }
 
-async function addStopFromPlace(place) {
+async function addStopFromPlace(place, anyway = false) {
   const route = activeRoute();
   if (!route || !place || !Number.isFinite(place.lat)) return;
+  const twin = onList(route, place);
+  if (twin) { setText('#add-stop-error', alreadyText(twin)); return; }
+  const near = !anyway && maybeOn(route, place), ask = $('#add-stop-error');
+  if (near && ask) {
+    ask.replaceChildren(`This may be ${stopName(near)}, ${near.label}, already on the list.`, el('button', { type: 'button', class: 'btn', onclick: () => { ask.textContent = ''; addStopFromPlace(place, true); } }, 'Add it anyway'));
+    return;
+  }
   const s = pushStop(route, place, place.publicName ? { publicName: place.publicName } : {});
   const input = $('#stop-address');
   if (input) input.value = '';
@@ -548,13 +579,13 @@ async function placeMany(route, added) {
 
 /**
  * Look up several houses and put each at its best spot (used by intake.js).
- * houses: [{ address, name, latest, anyway }]. Returns { added, failed }, both lists of those same
- * objects. A house whose number is not on the map fails once, then goes in when sent again (anyway).
+ * houses: [{ address, name, latest, anyway }]. Returns { added, failed, already }, lists of those same
+ * objects (already: on the list before, not added again). A house whose number is not on the map fails once, then goes in when sent again (anyway).
  */
 export async function addHouses(houses, onProgress = () => {}) {
   const route = activeRoute();
-  const added = [], failed = [], stops = [];
-  if (!route || bulkBusy) return { added, failed: houses.slice(), busy: bulkBusy };
+  const added = [], failed = [], already = [], stops = [];
+  if (!route || bulkBusy) return { added, failed: houses.slice(), already, busy: bulkBusy };
   bulkBusy = true;
   try {
     for (let i = 0; i < houses.length; i++) {
@@ -564,8 +595,11 @@ export async function addHouses(houses, onProgress = () => {}) {
       let place = null;
       try { place = await lookupAny(x.address, biasPoint()); } catch { /* counted as not found */ }
       if (place && place.approx && !x.anyway) { x.anyway = x.address; place = null; }
-      if (place) {
-        stops.push(pushStop(route, place, { publicName: x.name || '', latest: x.latest || '' }));
+      x.maybe = false;
+      if (place && !x.anyway && !onList(route, place) && maybeOn(route, place)) { x.maybe = true; x.anyway = x.address; place = null; }
+      if (place && onList(route, place)) already.push(x);
+      else if (place) {
+        stops.push(pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '' }));
         added.push(x);
         renderStops();
       } else failed.push(x);
@@ -575,7 +609,7 @@ export async function addHouses(houses, onProgress = () => {}) {
     persist();
     if (stops.length) await placeMany(route, stops);
   } finally { bulkBusy = false; }
-  return { added, failed };
+  return { added, failed, already };
 }
 
 // ================================================================== plan screen
@@ -603,6 +637,7 @@ function renderAdmin() {
   if (endRun) endRun.hidden = !running;
   renderWho();
   renderStops();
+  if (inbox) inbox.draw();
   refreshPlan();
   renderPicked();
   renderMap(route);
@@ -633,6 +668,7 @@ function renderStops() {
           el('span', { class: 'stop-text' },
             el('span', { class: 'stop-name' }, nm),
             el('span', { class: 'stop-sub' }, subOf(s)),
+            el('span', { class: 'stop-sub stop-home' }, homeText(s.earliest, s.latest)),
           ),
           el('time', { class: 'stop-time' }),
         ),
@@ -641,6 +677,7 @@ function renderStops() {
       el('div', { class: 'stop-panel', id: `sp-${s.id}`, hidden: !open },
         el('div', { class: 'stop-fields' },
           fieldInline(`sn-${s.id}`, 'Family name', 'text', s.publicName, 'publicName', 'The Garcias'),
+          fieldInline(`se-${s.id}`, 'Home from', 'time', s.earliest, 'earliest'),
           fieldInline(`sl-${s.id}`, 'Come before', 'time', s.latest, 'latest'),
         ),
         el('div', { class: 'stop-acts' },
@@ -785,7 +822,8 @@ function onStopListEvent(e) {
     planMemo = null;
     persist();
     // Later, so the row does not move under a finger that is already on a button.
-    if (f === 'publicName') setTimeout(() => { const n = $('.stop-name', li); if (n) n.textContent = stopName(s); const u = $('.stop-sub', li); if (u) u.textContent = subOf(s); }, 300);
+    if (f !== 'publicName') setTimeout(() => { const n = $('.stop-home', li); if (n) n.textContent = homeText(s.earliest, s.latest); }, 300);
+    else setTimeout(() => { const n = $('.stop-name', li); if (n) n.textContent = stopName(s); const u = $('.stop-sub', li); if (u) u.textContent = subOf(s); }, 300);
     refreshPlan();
     syncRun(route);
   }
@@ -1192,6 +1230,7 @@ function accessEnded(why, secret) {
   const saved = sync.clean();
   sync.stop();
   sync = null;
+  if (inbox) { inbox.stop(); inbox = null; }
   if (activity) { activity.stop(); activity = null; }
   if (now) saveAccess({ ...now, state: 'new', said: why });
   if (run) { run.destroy(); run = null; const root = $('#run'); if (root) root.innerHTML = ''; }
@@ -1235,7 +1274,7 @@ const midEdit = () => !!(adding || bulkBusy || placing || currentView() === 'run
 function adoptSaved(saved) {
   const next = store.importJSON(JSON.stringify(saved));
   const cur = activeRoute();
-  if (cur) next.routes[0].provider = cur.provider;
+  if (cur) { next.routes[0].provider = cur.provider; keepDecisions(next.routes[0], cur); }
   next.routes.forEach(ensureIds);
   if (run) { run.destroy(); run = null; const root = $('#run'); if (root) root.innerHTML = ''; }
   state = next;
@@ -1400,6 +1439,12 @@ function startSync() {
       if (replaced && first) offerBring(before);
     },
   });
+  if ($('.houses')) {
+    inbox = createInbox({
+      before: $('.houses'), route: activeRoute, fetchRows: () => fetchSignups(a.secret), merge: mergeSignups, find: (a) => lookupAny(a, biasPoint()),
+      add: addSignups, busy: () => adding || bulkBusy, sorting: () => document.documentElement.classList.contains('is-sorting'), changed: afterChange, stopName,
+    });
+  }
   on('#open-versions', 'click', openVersions);
   on('#run-offer-btn', 'click', continueRun);
   const go = () => { if (sync) sync.sync(); };
@@ -1532,7 +1577,7 @@ function init() {
   if (!location.hash) history.replaceState(null, '', isRunning(route) ? '#run' : '#admin');
   if (isRunning(route)) ensureRun(route);
   showView();
-  if (sync) sync.sync();
+  if (sync) sync.sync().then(() => { if (inbox) inbox.check(); });
 }
 
 init();
