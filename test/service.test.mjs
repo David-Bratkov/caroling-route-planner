@@ -316,3 +316,17 @@ test('a write still on its way is dropped when a newer status is sent', async (t
   await old;
   assert.equal(sent.length, 2, 'the older one does not try again');
 });
+
+test('an older status that arrives after a newer one is dropped', async (t) => {
+  const { url, write, pass } = await setup(t);
+  const one = await sealed('codeA', status('One')), two = await sealed('codeA', status('Two')), three = await sealed('codeA', status('Three'));
+  const now = async () => (await (await fetch(`${url}/now/${one.topic}`)).json()).message;
+  const early = await pass(one.topic);
+  await new Promise((r) => setTimeout(r, 5));
+  const late = await pass(one.topic);
+  assert.equal((await write({ ...two, pass: late })).status, 200);
+  assert.equal((await write({ ...one, pass: early })).status, 200, 'the phone need not try again');
+  assert.equal(await now(), two.message);
+  assert.equal((await write({ ...three, pass: late })).status, 200, 'the last pass again, while the home server is away');
+  assert.equal(await now(), three.message);
+});
