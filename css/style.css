@@ -311,8 +311,9 @@ body[data-view="admin"] main { padding-bottom: calc(110px + env(safe-area-inset-
 .stop-sub { font-size: var(--fs-small); line-height: 1.35; color: var(--c-text-muted); overflow-wrap: anywhere; }
 .stop-time { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 0.95rem; }
 .stop-panel { padding: 4px 12px 12px; border-top: 1px solid var(--c-border); }
-.stop-fields { display: grid; grid-template-columns: 1fr 9rem; gap: 8px 10px; margin-top: 8px; }
-.stop-fields .field { margin: 0; }
+.stop-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin-top: 8px; }
+.stop-fields .field { margin: 0; min-width: 0; }
+.stop-fields .field:first-child { grid-column: 1 / -1; }
 .stop-acts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 14px; }
 .save-status { margin: 2px 2px 0; color: var(--c-text-muted); font-size: var(--fs-small); }
 .save-status[data-state="unsaved"] { color: var(--c-text); font-weight: 600; }
@@ -344,6 +345,24 @@ html.is-sorting, html.is-sorting body { -webkit-user-select: none; user-select: 
 }
 .plan-bar #share-btn { min-width: 110px; background: transparent; }
 @media (min-width: 640px) { .plan-bar { left: 50%; transform: translateX(-50%); width: 600px; border-radius: var(--radius) var(--radius) 0 0; border: 1px solid var(--c-border); } }
+
+/* church sign-ups above the houses (js/signup-inbox.js) */
+.signups { margin: 12px 0 16px; }
+.signups h2 { margin: 0 2px 8px; }
+.signups ul { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 10px; }
+.signup { padding: 12px; border: 1px solid var(--c-warn-border); border-radius: var(--radius); background: var(--c-surface); }
+.signup-text { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.signup-text strong { font-size: 1.05rem; }
+.signup-text span:empty, .stop-home:empty { display: none; }
+.signup-note { color: var(--c-focus); font-weight: 600; }
+.signup-bad { color: var(--c-bad); }
+.signup-acts { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+.signup-acts .btn { flex: 1; min-height: 54px; }
+.signup-acts .linklike { color: var(--c-text-muted); padding: 0 8px; }
+.signup-all { width: 100%; min-height: 54px; }
+.signup-later summary { min-height: var(--tap); display: flex; align-items: center; color: var(--c-text-muted); cursor: pointer; padding: 0 2px; text-decoration: underline; }
+.signup-later .signup { border-color: var(--c-border); }
+body[data-tab="map"] .signups { display: none; }
 
 /* what this page is, and the way in for a phone that is not the leader's */
 .page-role { margin: 0 2px 8px; font-weight: 700; color: var(--c-label); font-size: var(--fs-small); }

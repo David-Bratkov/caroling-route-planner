@@ -14,9 +14,12 @@ export const KEYS = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyE
 const linkCode = readFileSync(new URL('../n8n/carol-link.js', import.meta.url), 'utf8');
 export const linkReply = new Function(linkCode.split('// n8n part')[0] + '\nreturn linkReply;')();
 
+const signupsCode = readFileSync(new URL('../n8n/carol-signups.js', import.meta.url), 'utf8');
+export const signupsReply = new Function(signupsCode.split('// n8n part')[0] + '\nreturn signupsReply;')();
+
 export function fakeN8n(key) {
   const { decide } = loadDecide(key);
-  const n = { table: new Map(), down: false, delay: 0, memory: {}, links: {}, followed: [] }; // links: { short link: where it points }
+  const n = { table: new Map(), down: false, delay: 0, memory: {}, links: {}, followed: [], signups: [] }; // links: { short link: where it points }
   n.server = createServer(async (req, res) => {
     const cors = { 'Access-Control-Allow-Origin': req.headers.origin || '*', 'Access-Control-Allow-Headers': 'content-type' };
     if (req.method === 'OPTIONS') { res.writeHead(204, cors).end(); return; }
@@ -31,6 +34,7 @@ export function fakeN8n(key) {
     const d = decide({ owner, body, headers: req.headers, rows, now: n.now || Math.min(Date.now(), Date.parse('2026-12-27T00:00:00Z')), memory: n.memory });
     if (d.op === 'sign') d.reply.pass = `${d.reply.given}.${sign('RSA-SHA256', Buffer.from(d.sign), KEYS.privateKey).toString('base64')}`; // the "Sign pass" step
     if (d.op === 'follow') { n.followed.push(d.url); d.reply = linkReply({ headers: { location: n.links[d.url] } }); }
+    if (d.op === 'signups') d.reply = signupsReply(n.signups);
     if (d.op === 'set') n.table.set(d.row.rid, d.row);
     if (d.op === 'del') n.table.delete(d.row.rid);
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }).end(JSON.stringify(d.reply));

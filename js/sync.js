@@ -13,7 +13,7 @@ const SAVE_MS = 1500;
 const TIMEOUT_MS = 10000;
 const RUN_FRESH_MS = 12 * 3600e3;
 
-const ROUTE_KEYS = ['id', 'name', 'start', 'endMode', 'end', 'date', 'time', 'minutesPerHouse', 'channelId'];
+const ROUTE_KEYS = ['id', 'name', 'start', 'endMode', 'end', 'date', 'time', 'minutesPerHouse', 'channelId', 'signups'];
 const STOP_KEYS = ['id', 'label', 'lat', 'lng', 'publicName', 'earliest', 'latest', 'minutes', 'token'];
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 

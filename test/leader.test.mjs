@@ -10,6 +10,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeN8n, loadDecide } from './fake-n8n.mjs';
+import { fetchSignups } from '../js/access.js';
 
 const KEY = 'test-owner-key';
 const dir = mkdtempSync(join(tmpdir(), 'carol-lead-'));
@@ -31,7 +32,7 @@ before(async () => {
   for (let i = 0; i < 100; i++) { try { await fetch(base + '/approve'); break; } catch { await sleep(50); } }
 });
 after(async () => { proc.kill('SIGKILL'); await n8n.stop(); rmSync(dir, { recursive: true, force: true }); });
-beforeEach(() => { n8n.table.clear(); n8n.down = false; n8n.delay = 0; n8n.now = 0; });
+beforeEach(() => { n8n.table.clear(); n8n.down = false; n8n.delay = 0; n8n.now = 0; n8n.signups = []; });
 
 const post = (path, body, headers = {}) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, ...headers }, body: JSON.stringify(body) });
 const listOf = (ns) => ({ version: 2, seenStarters: [], routes: [{ id: 'r', name: 'Test', channelId: 'chan', stops: ns.map((n) => ({ id: 's' + n, token: 't' + n, label: `${n} Fake St`, lat: 45, lng: -122 })) }] });
@@ -281,4 +282,42 @@ test('debugging log: approved phone only, known fields only, moved to this serve
   assert.equal((await send(1, ev)).log, false);
   assert.equal([...n8n.table.keys()].some((k) => k.startsWith('log:')), false);
   assert.equal((await view()).log, false);
+});
+
+test('church sign-ups: only the approved leader gets them, clean and oldest first', async () => {
+  const good = { household: 'Fake <b>\u202e', address: ' 1  Fake St ', lat: 45, lng: null, ready_from: '18:00', no_after: 'x', created: '2026-12-25T18:00:00Z', note: 'private', createdAt: 'x' };
+  n8n.signups = [{ ...good, id: 2, address: 'x'.repeat(5000) }, { ...good, id: 1 }, {}];
+  const send = (b) => pub(b);
+  const a = await ask('Sam'), other = await ask('Kim');
+  const refused = async (s) => { const d = await pub({ a: 'signups', secret: s }); assert.ok(!('signups' in d) && !JSON.stringify(d).includes('Fake'), JSON.stringify(d)); await assert.rejects(fetchSignups(s, send)); };
+  for (const s of [undefined, '', 'x', secret(), a.s]) await refused(s);
+  const id = (await view()).requests.find((r) => r.code === a.code).id;
+  await act('approve', id);
+  const list = await fetchSignups(a.s, send);
+  assert.deepEqual(list[0], { id: 1, household: 'Fake b', address: '1 Fake St', lat: 45, lng: null, ready_from: '18:00', no_after: '', created: '2026-12-25T18:00:00Z' });
+  assert.deepEqual([list.length, list[1].address.length], [2, 200]);
+  n8n.signups = Array.from({ length: 600 }, (_, i) => ({ ...good, id: i + 1 }));
+  const many = await fetchSignups(a.s, send);
+  assert.deepEqual([many.length, many[0].id, many[499].id], [500, 101, 600]);
+  n8n.signups = [];
+  assert.deepEqual(await fetchSignups(a.s, send), []);
+  await refused(other.s);
+  await act('remove', id);
+  await refused(a.s);
+});
+
+test('sign-ups he added or hid are saved with the list; a list without them stays as it was', async () => {
+  const a = await ask('Sam');
+  await hand([1, 2]);
+  await act('approve', (await view()).requests[0].id);
+  const old = (await get(a.s)).latest;
+  assert.ok(!('signups' in old.state.routes[0]));
+  const put = (signups, base) => { const state = structuredClone(old.state); state.routes[0].signups = signups; return pub({ a: 'save', secret: a.s, state, base, changedAgoMs: 0, edited: true }); };
+  assert.equal((await put([], old.id)).latest.id, old.id, 'an empty field is the same list, not a new version');
+  const ok = { k: 'signup-1', s: 'added', at: '2026-12-25T18:00:00Z' };
+  const r = await put([ok, { ...ok, s: 'x' }, { ...ok, k: 'x'.repeat(201) }, { ...ok, at: 5 }, null, { ...ok, k: 'signup-2', s: 'hidden', more: 1 }], old.id);
+  assert.equal(r.accepted, true);
+  assert.deepEqual((await get(a.s)).latest.state.routes[0].signups, [ok, { ...ok, k: 'signup-2', s: 'hidden' }]);
+  assert.equal((await view()).list.houses.length, 2, 'the host page still reads it');
+  assert.equal((await put(Array(400).fill(ok), r.latest.id)).latest.state.routes[0].signups.length, 300);
 });

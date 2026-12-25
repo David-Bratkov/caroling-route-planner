@@ -125,15 +125,15 @@ function init() {
     let res;
     try {
       res = await addHouses(chosen, (i, n) => { progress.value = Math.round((i / n) * 100); });
-    } catch (e) { console.warn('Adding houses failed', e); res = { added: [], failed: chosen }; }
+    } catch (e) { console.warn('Adding houses failed', e); res = { added: [], failed: chosen, already: [] }; }
     adding = false;
     items = res.failed;
+    const n = (res.already || []).length;
+    const had = n ? `${n === 1 ? res.already[0].name || res.already[0].address : plural(n, 'house')} ${n === 1 ? 'is' : 'are'} already on the list. ` : '';
     if (res.busy) { show('Still adding other houses, try again'); return; }
-    if (items.length) { show('Not on the map. Check the number and street.'); return; }
+    if (items.length) { show(`${had}${items.every((x) => x.maybe) ? 'This may be a house already on the list. Check the address.' : 'Not on the map. Check the number and street.'}`); return; }
     dlg.close();
-    // "Home after" has no field on a house, so say it instead of dropping it.
-    const after = res.added.filter((x) => x.earliest).map((x) => `${x.name || x.address}: ${timeLabel({ earliest: x.earliest })}`);
-    toast([`Added ${plural(res.added.length, 'house')}`, ...after].join('. '));
+    toast(had + (res.added.length ? `Added ${plural(res.added.length, 'house')}` : ''), had ? { ms: 7000 } : {});
   });
 }
 
