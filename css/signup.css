@@ -24,3 +24,31 @@ input[type="time"].su-input::-webkit-calendar-picker-indicator { margin-left: 4p
 .su-thanks { text-align: center; padding: 48px 8px; outline: none; }
 .su-star { font-size: 3.5rem; line-height: 1; color: var(--c-focus); margin-bottom: 16px; }
 .su-again { font-size: 1.1rem; }
+
+/* the 12-hour wheels on iPhone and iPad (js/time-wheel.js) */
+.su-input[hidden] { display: none !important; }
+.tw-box { display: block; width: 100%; text-align: left; color: var(--c-text); background: var(--c-input-bg); border: 1px solid var(--c-border); border-radius: var(--radius-sm);
+  font-family: inherit; font-size: 21px; font-weight: 600; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+html:not(.tw-keys) .tw-box:focus { outline: none; }
+html.tw-open { overflow: hidden; }
+.tw { --row: 48px; --rows: 5; position: fixed; inset: auto 0 0; width: 100%; max-width: 560px; max-height: none; margin: 0 auto; padding: 0; border: 0;
+  border-radius: 18px 18px 0 0; background: var(--c-bg-2); color: var(--c-text); touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.tw::backdrop { background: var(--c-overlay); }
+.tw-in { padding: 8px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+.tw-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; }
+.tw-title { margin: 0; font-size: 1.25rem; }
+.tw-cancel { flex: none; min-height: 48px; padding: 0 6px; background: none; border: 0; color: var(--c-text-muted); font: inherit; cursor: pointer; }
+.tw-wheels { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); max-width: 340px; margin: 4px auto 16px; }
+.tw-wheels::before { content: ""; position: absolute; left: 0; right: 0; top: calc(var(--row) * (var(--rows) - 1) / 2); height: var(--row); border-radius: 10px; background: var(--c-surface); border: 1px solid var(--c-border); }
+.tw-wheel { position: relative; height: calc(var(--row) * var(--rows)); overflow-x: hidden; overflow-y: scroll; scroll-snap-type: y mandatory; overscroll-behavior: contain; touch-action: pan-y;
+  scrollbar-width: none; border-radius: 10px; cursor: pointer;
+  -webkit-mask-image: linear-gradient(transparent, #000 35%, #000 65%, transparent); mask-image: linear-gradient(transparent, #000 35%, #000 65%, transparent); }
+.tw-wheel::-webkit-scrollbar { display: none; }
+.tw-wheel::before, .tw-wheel::after { content: ""; display: block; height: calc(var(--row) * (var(--rows) - 1) / 2); }
+.tw-wheel:focus { outline: none; }
+.tw-keys .tw-wheel:focus { box-shadow: inset 0 0 0 3px var(--c-focus); }
+.tw-row { height: var(--row); line-height: var(--row); text-align: center; font-size: 25px; font-variant-numeric: tabular-nums; color: var(--c-text-muted); scroll-snap-align: center; }
+.tw-row[aria-selected="true"] { color: var(--c-text); font-weight: 700; }
+.tw-done { width: 100%; min-height: 60px; font-size: 1.3rem; }
+@media (max-height: 480px) { .tw { --rows: 3; } }
+@media (prefers-reduced-motion: no-preference) { .tw[open] { animation: tw-up 0.22s ease-out; } @keyframes tw-up { from { transform: translateY(100%); } } }

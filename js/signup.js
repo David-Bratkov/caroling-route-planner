@@ -18,7 +18,7 @@ const T = {
     to: 'Please come before',
     name: 'Name',
     optional: '(optional)',
-    namePh: 'The Bratkov family',
+    namePh: 'Bratkov',
     send: 'Send',
     sending: 'Sending...',
     thanks: "Thank you! We'll see you soon.",
@@ -33,6 +33,7 @@ const T = {
     errSend: 'Could not send. Check your internet and try again.',
     lang: 'Русский',
     docTitle: 'Carolers at your home',
+    wheel: { hour: 'Hour', minute: 'Minutes', half: 'AM or PM', done: 'Done', cancel: 'Cancel' },
   },
   ru: {
     title: 'Колядки у вашего дома',
@@ -43,7 +44,7 @@ const T = {
     to: 'До какого времени',
     name: 'Фамилия',
     optional: '(необязательно)',
-    namePh: 'Семья Братковых',
+    namePh: 'Братковы',
     send: 'Отправить',
     sending: 'Отправляем...',
     thanks: 'Спасибо! До скорой встречи.',
@@ -58,6 +59,7 @@ const T = {
     errSend: 'Не удалось отправить. Проверьте интернет и попробуйте ещё раз.',
     lang: 'English',
     docTitle: 'Колядки у вашего дома',
+    wheel: { hour: 'Часы', minute: 'Минуты', half: 'AM или PM', done: 'Готово', cancel: 'Отмена' },
   },
 };
 
@@ -91,11 +93,22 @@ function pickLang() {
 }
 
 // ---------------------------------------------------------------- times
-// The phone's own time picker, any minute. The value is always 24-hour "HH:MM". A tap anywhere in
+// The phone's own time picker, any minute, except on iPhone and iPad (below). The value is always 24-hour "HH:MM". A tap anywhere in
 // the box opens it.
 for (const box of [from, to]) {
   box.addEventListener('click', () => { try { box.showPicker(); } catch { /* the phone opens it itself */ } });
   box.addEventListener('input', () => { showError(''); askSure(false); });
+}
+// Apple's picker shows 24-hour time when the phone's region does, so there we use our own 12-hour wheels.
+// Until they are loaded, or if they cannot be, the phone's own picker works.
+const apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (apple) {
+  import('./time-wheel.js').then(({ wheelFor }) => {
+    for (const box of [from, to]) {
+      const swap = () => wheelFor(box, () => ({ title: T[lang][box === from ? 'from' : 'to'], ...T[lang].wheel }));
+      if (document.activeElement === box) box.addEventListener('blur', swap, { once: true }); else swap();
+    }
+  }).catch(() => { /* the phone's own picker stays */ });
 }
 const show = (hhmm) => {
   const [h, mm] = hhmm.split(':').map(Number);
