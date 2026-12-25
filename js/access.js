@@ -29,6 +29,14 @@ export async function call(body, { signal, keepalive = false } = {}) {
   return r.json();
 }
 
+/** The church sign-ups, oldest first, one per time the form was sent (js/signups.js makes homes of them).
+    Only for the approved leader. Throws when offline or not (or no longer) the leader. */
+export async function fetchSignups(secret, send = call) {
+  const d = await send({ a: 'signups', secret }, { signal: AbortSignal.timeout(10000) });
+  if (!d.ok || d.state !== 'approved' || !Array.isArray(d.signups)) throw new Error(d.error || d.state || 'refused');
+  return d.signups;
+}
+
 const PASS = 'carolroute.pass';
 /** Gets the pass that lets this phone write to the live service (live/server.mjs): a new one for every
     send, or the last one while the server gives no good answer. '' only when David removed this phone. */

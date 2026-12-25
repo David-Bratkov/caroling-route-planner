@@ -84,7 +84,9 @@ function cleanState(s) {
   }
   const st = r.start;
   const start = st && num(st.lat) !== null && num(st.lng) !== null && text(st.label, 300) ? { ...(text(st.name, 120) ? { name: st.name } : {}), label: st.label, lat: st.lat, lng: st.lng } : null;
-  return { version: 2, routes: [{ id: r.id, name: text(r.name, 120) ? r.name : 'Caroling', start, endMode: 'none', end: null, date: text(r.date, 10) ? r.date : '', time: hhmm(r.time), minutesPerHouse: num(r.minutesPerHouse) || 5, channelId: r.channelId, stops }], seenStarters: [] };
+  // Church sign-ups he added or hid. Left out when there are none, so older lists keep their hash.
+  const signups = (Array.isArray(r.signups) ? r.signups : []).filter((x) => x && text(x.k, 200) && x.k && (x.s === 'added' || x.s === 'hidden') && text(x.at, 40)).slice(0, 300).map((x) => ({ k: x.k, s: x.s, at: x.at }));
+  return { version: 2, routes: [{ id: r.id, name: text(r.name, 120) ? r.name : 'Caroling', start, endMode: 'none', end: null, date: text(r.date, 10) ? r.date : '', time: hhmm(r.time), minutesPerHouse: num(r.minutesPerHouse) || 5, channelId: r.channelId, stops, ...(signups.length ? { signups } : {}) }], seenStarters: [] };
 }
 
 /** Which screen the leader is on, for David's host page. Known words and ids only. */
@@ -208,6 +210,7 @@ function decide({ owner, body, headers, rows, now, memory = {} }) {
     }
     if (b.a === 'pass') return livePass(b.topic, now);
     if (b.a === 'link') return followLink(b.url, now, memory);
+    if (b.a === 'signups') return say({ ok: false, error: 'offline' }, 'signups'); // the "Read sign-ups" step answers
     if (b.a === 'log') return saveLog(rows, b.log, now, hash);
     if (b.a === 'seen') return say({ ok: true, state: 'approved' }, ...sawHim(b, now, hash));
     if (b.a === 'history') { const top = current(rows); return say({ ok: true, state: 'approved', versions: lists(rows).map((r) => ({ id: Number(r.ver), savedAt: Number(r.ver), houses: Number(r.code), latest: r === top })) }); }
