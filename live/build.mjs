@@ -30,9 +30,20 @@ const policy = (html) => [
   "frame-ancestors 'self' https://server.tailc426bf.ts.net:8946", // David's page shows the caroling page inside
 ].join('; ');
 
+// The version open pages compare (js/reload.js): changes only when a file phones load changes.
+const all = createHash('sha256');
+for (const f of files) all.update(f + '\0').update(createHash('sha256').update(readFileSync(join(src, f))).digest());
+const version = all.digest('hex').slice(0, 16);
+const HEAD = '<meta charset="utf-8">';
+
 const list = {};
 for (const f of files) {
-  const body = readFileSync(join(src, f)), type = TYPES[extname(f)];
+  const type = TYPES[extname(f)];
+  let body = readFileSync(join(src, f));
+  if (extname(f) === '.html') {
+    if (!body.includes(HEAD)) throw new Error('no ' + HEAD + ' in ' + f);
+    body = Buffer.from(body.toString().replace(HEAD, `${HEAD}<meta name="carol-version" content="${version}"><script type="module" src="js/reload.js"></script>`));
+  }
   mkdirSync(dirname(join(out, 'site', f)), { recursive: true });
   writeFileSync(join(out, 'site', f), body);
   const x = { type, etag: createHash('sha256').update(body).digest('hex').slice(0, 24), size: body.length };
@@ -43,6 +54,9 @@ for (const f of files) {
 const { WORD } = await import(pathToFileURL(join(src, 'js/config.js')));
 if (!/^[a-z0-9-]{2,30}$/.test(WORD) || list['/' + WORD]) throw new Error('bad WORD in js/config.js');
 list['/' + WORD] = { ...list['/display.html'], file: '/display.html' }; // the carolers' link
+const now = JSON.stringify({ version });
+writeFileSync(join(out, 'site', 'version.json'), now);
+list['/version.json'] = { type: 'application/json', etag: version, size: now.length };
 writeFileSync(join(out, 'site.json'), JSON.stringify(list));
 for (const f of ['server.mjs', 'public-key.pem', 'package.json']) cpSync(join(src, 'live', f), join(out, f));
 if (/^[0-9a-f]{40}$/.test(process.env.COMMIT || '')) writeFileSync(join(out, 'commit'), process.env.COMMIT); // shown in /live/health

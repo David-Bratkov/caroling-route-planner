@@ -244,6 +244,8 @@ export function createSync(o) {
     version: () => meta.base,
     /** Is everything on this phone in the server's history? */
     clean: () => meta.base != null && !dirty() && !orphan,
+    /** Is something on this phone still on its way to the server? */
+    unsent: () => dirty() || !!orphan || !!progressRaw(),
     stop() { clearTimeout(timer); stopped = true; },
     async history() { return (await call('planner/history')).versions; },
     /** Is this version what the planner shows right now? */

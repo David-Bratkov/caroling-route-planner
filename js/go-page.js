@@ -9,7 +9,8 @@
 // This module also exports the link codec for the organizer page (js/app.js).
 // The page itself only boots when loaded by go.html (body[data-page="go"]); the run
 // screen is js/run.js, the same one the organizer uses.
-import { mountRun, tripDurations } from './run.js';
+import { mountRun, runActive, tripDurations } from './run.js';
+import { holdReload } from './reload.js';
 
 // ================================================================== link codec
 
@@ -159,7 +160,10 @@ async function boot() {
   try { R = await decodeRouteLink(value); } catch (e) { showError(e.message); return; }
   try { localStorage.setItem(LAST_KEY, value); } catch { /* ignore */ }
   document.title = `${R.name}: Carol Route`;
-  mountRun(document.getElementById('run'), { trip: tripFromLink(R) });
+  let asking = false; // the "Next house" question is open
+  let run = null;
+  holdReload(() => asking || runActive(R.channelId) || (run && run.unsent()));
+  run = mountRun(document.getElementById('run'), { trip: tripFromLink(R), onStep: (s) => { asking = !!s; } });
 }
 
 if (typeof document !== 'undefined' && document.body && document.body.dataset.page === 'go') boot();

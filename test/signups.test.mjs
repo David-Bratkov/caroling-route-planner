@@ -74,7 +74,7 @@ test('newest times win, all names stay, the fullest address and the key hold', (
     { address: '12 SE Oak Street', household: '', ready_from: 'soon', no_after: '20:30' },
   ]);
   const [e] = mergeSignups([rows[2], rows[0], rows[3], rows[1], rows[1]], []);
-  assert.deepEqual(e, { key: 'signup-1', ids: [1, 2, 3, 4], address: '12 SE Oak St, Portland, OR 97267', ...P, from: '19:00', to: '20:30', names: ['Bratfake', 'Petfake'], createdLatest: rows[3].created, onRoute: null, changed: false, maybe: false });
+  assert.deepEqual(e, { key: `signup-1-${Date.parse(rows[0].created)}`, ids: [1, 2, 3, 4], address: '12 SE Oak St, Portland, OR 97267', ...P, from: '19:00', to: '20:30', names: ['Bratfake', 'Petfake'], createdLatest: rows[3].created, onRoute: null, changed: false, maybe: false });
   assert.equal(mergeSignups(rows.slice(0, 1), [])[0].key, e.key);
 });
 
@@ -102,7 +102,7 @@ test('nothing is lost and nothing breaks on odd rows', () => {
 
 test('the key holds when a family sends again, with another name, times or spelling', () => {
   const list = ['12 SE Oak St', { address: '12 s.e. oak street, Portland OR', household: 'Other', ready_from: '19:00' }, { address: '12 Southeast Oak St, Portland, OR 97267, USA', household: '', ...P }];
-  for (let n = 1; n <= 3; n++) assert.deepEqual(merge(list.slice(0, n)).map((e) => e.key), ['signup-1']);
+  for (let n = 1; n <= 3; n++) assert.deepEqual(merge(list.slice(0, n)).map((e) => e.key), [merge(list.slice(0, 1))[0].key]);
 });
 
 test('sameHome for typed and pasted houses', () => {
