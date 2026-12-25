@@ -411,8 +411,8 @@ class Leader:
                 self._set(rid, **{**req, "state": "approved"})
                 self._removed(rows, a["hash"])
             elif do == "remove":
+                self._removed(rows, a["hash"])  # first, so his page says "removed" and not "someone else leads"
                 self._set("access", hash="", state="locked", at=now_ms())
-                self._removed(rows, a["hash"])
                 self._call("del", row={"rid": "list"})
             elif do in ("reopen", "lock"):
                 self._set("access", **keep, state="open" if do == "reopen" else "locked")
