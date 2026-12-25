@@ -1,0 +1,1225 @@
+{
+ "as_of": "2026-12-25",
+ "user_agent": "caroling-route-planner-research/0.1 (one-off comparison, <40 requests)",
+ "places": [
+  {
+   "name": "Vancouver City Hall",
+   "address": "415 W 6th St, Vancouver, WA 98660",
+   "photon": {
+    "lat": 45.6253785,
+    "lon": -122.6755144,
+    "label": "Vancouver City Hall, 415, West 6th Street, Vancouver, Washington, 98660",
+    "osm_key": "amenity",
+    "osm_value": "townhall",
+    "type": "house",
+    "ms": 837
+   },
+   "nominatim": {
+    "lat": 45.6253785,
+    "lon": -122.6755144,
+    "label": "Vancouver City Hall, 415, West 6th Street, Esther Short, Vancouver, Clark County, Washington, 98660, United States",
+    "type": "townhall",
+    "addresstype": "amenity",
+    "ms": 315
+   },
+   "photon_vs_nominatim_m": 0.0
+  },
+  {
+   "name": "Vancouver Community Library",
+   "address": "901 C St, Vancouver, WA 98660",
+   "photon": {
+    "lat": 45.6285006,
+    "lon": -122.6688271,
+    "label": "Vancouver Community Library, 901, C Street, Vancouver, Washington, 98660",
+    "osm_key": "amenity",
+    "osm_value": "library",
+    "type": "house",
+    "ms": 772
+   },
+   "nominatim": {
+    "lat": 45.6285006,
+    "lon": -122.6688271,
+    "label": "Vancouver Community Library, 901, C Street, Esther Short, Vancouver, Clark County, Washington, 98660, United States",
+    "type": "library",
+    "addresstype": "amenity",
+    "ms": 338
+   },
+   "photon_vs_nominatim_m": 0.0
+  },
+  {
+   "name": "Esther Short Park",
+   "address": "605 Esther St, Vancouver, WA 98660",
+   "photon": {
+    "lat": 45.6260963,
+    "lon": -122.6757394,
+    "label": "Slocum House, 605, Esther Street, Vancouver, Washington, 98660",
+    "osm_key": "building",
+    "osm_value": "yes",
+    "type": "house",
+    "ms": 843
+   },
+   "nominatim": {
+    "lat": 45.6260963,
+    "lon": -122.6757394,
+    "label": "Slocum House, 605, Esther Street, Esther Short, Vancouver, Clark County, Washington, 98660, United States",
+    "type": "yes",
+    "addresstype": "building",
+    "ms": 619
+   },
+   "photon_vs_nominatim_m": 0.0
+  },
+  {
+   "name": "St. James Catholic Church",
+   "address": "218 W 12th St, Vancouver, WA 98660",
+   "photon": {
+    "lat": 45.628744,
+    "lon": -122.6866312,
+    "label": "Vancouver, 1301, West 11th Street, Vancouver, Washington, 98660",
+    "osm_key": "building",
+    "osm_value": "train_station",
+    "type": "house",
+    "ms": 890
+   },
+   "nominatim": {
+    "lat": 45.6303875,
+    "lon": -122.6729934,
+    "label": "218, West 12th Street, Esther Short, Vancouver, Clark County, Washington, 98660, United States",
+    "type": "house",
+    "addresstype": "place",
+    "ms": 513
+   },
+   "photon_vs_nominatim_m": 1076.1
+  },
+  {
+   "name": "Hudson's Bay High School",
+   "address": "1601 E McLoughlin Blvd, Vancouver, WA 98663",
+   "photon": {
+    "lat": 45.631215,
+    "lon": -122.6558175,
+    "label": "Hudson's Bay High School, 1601, East McLoughlin Boulevard, Vancouver, Washington, 98663",
+    "osm_key": "amenity",
+    "osm_value": "school",
+    "type": "house",
+    "ms": 771
+   },
+   "nominatim": {
+    "lat": 45.631215,
+    "lon": -122.6558175,
+    "label": "Hudson's Bay High School, 1601, East McLoughlin Boulevard, Central Park, Vancouver, Clark County, Washington, 98663, United States",
+    "type": "school",
+    "addresstype": "amenity",
+    "ms": 646
+   },
+   "photon_vs_nominatim_m": 0.0
+  },
+  {
+   "name": "Marshall Community Center",
+   "address": "1009 E McLoughlin Blvd, Vancouver, WA 98663",
+   "photon": {
+    "lat": 45.6334607,
+    "lon": -122.6611815,
+    "label": "Marshall Community Center, 1009, East McLoughlin Boulevard, Vancouver, Washington, 98663",
+    "osm_key": "amenity",
+    "osm_value": "community_centre",
+    "type": "house",
+    "ms": 996
+   },
+   "nominatim": {
+    "lat": 45.6334607,
+    "lon": -122.6611815,
+    "label": "Marshall Community Center, 1009, East McLoughlin Boulevard, Central Park, Vancouver, Clark County, Washington, 98663, United States",
+    "type": "community_centre",
+    "addresstype": "amenity",
+    "ms": 139
+   },
+   "photon_vs_nominatim_m": 0.0
+  },
+  {
+   "name": "Fort Vancouver High School",
+   "address": "5700 E 18th St, Vancouver, WA 98661",
+   "photon": {
+    "lat": 45.6371561,
+    "lon": -122.6116328,
+    "label": "Fort Vancouver High School, 5700, East 18th Street, Vancouver, Washington, 98661",
+    "osm_key": "amenity",
+    "osm_value": "school",
+    "type": "house",
+    "ms": 744
+   },
+   "nominatim": {
+    "lat": 45.6371561,
+    "lon": -122.6116328,
+    "label": "Fort Vancouver High School, 5700, East 18th Street, Meadow Homes, Vancouver, Clark County, Washington, 98661, United States",
+    "type": "school",
+    "addresstype": "amenity",
+    "ms": 933
+   },
+   "photon_vs_nominatim_m": 0.0
+  },
+  {
+   "name": "Cascade Park Community Library",
+   "address": "600 NE 136th Ave, Vancouver, WA 98684",
+   "photon": {
+    "lat": 45.6251546,
+    "lon": -122.5355843,
+    "label": "Cascade Park Community Library, 600, Northeast 136th Avenue, Vancouver, Washington, 98684",
+    "osm_key": "amenity",
+    "osm_value": "library",
+    "type": "house",
+    "ms": 758
+   },
+   "nominatim": {
+    "lat": 45.6251546,
+    "lon": -122.5355843,
+    "label": "Cascade Park Community Library, 600, Northeast 136th Avenue, Fircrest, Vancouver, Clark County, Washington, 98684, United States",
+    "type": "library",
+    "addresstype": "amenity",
+    "ms": 144
+   },
+   "photon_vs_nominatim_m": 0.0
+  }
+ ],
+ "matrix_coords_source": "nominatim",
+ "matrix_coords": [
+  [
+   45.6253785,
+   -122.6755144
+  ],
+  [
+   45.6285006,
+   -122.6688271
+  ],
+  [
+   45.6260963,
+   -122.6757394
+  ],
+  [
+   45.6303875,
+   -122.6729934
+  ],
+  [
+   45.631215,
+   -122.6558175
+  ],
+  [
+   45.6334607,
+   -122.6611815
+  ],
+  [
+   45.6371561,
+   -122.6116328
+  ],
+  [
+   45.6251546,
+   -122.5355843
+  ]
+ ],
+ "osrm": {
+  "url": "https://router.project-osrm.org/table/v1/driving/...?annotations=duration,distance",
+  "ms": 565,
+  "bytes": 4009,
+  "code": "Ok",
+  "durations_s": [
+   [
+    0,
+    146.4,
+    36.5,
+    118.6,
+    361.3,
+    317.6,
+    761.7,
+    947.5
+   ],
+   [
+    162.9,
+    0,
+    121.5,
+    65.1,
+    214.9,
+    191.7,
+    629,
+    975.8
+   ],
+   [
+    130.2,
+    109.9,
+    0,
+    82.1,
+    324.8,
+    281.1,
+    725.2,
+    959.9
+   ],
+   [
+    135.2,
+    65,
+    101.5,
+    0,
+    249.6,
+    199,
+    643.1,
+    954.3
+   ],
+   [
+    383.1,
+    220.2,
+    341.7,
+    270.8,
+    0,
+    136.3,
+    554.8,
+    1017.1
+   ],
+   [
+    334.3,
+    184.6,
+    294.9,
+    199.1,
+    132.3,
+    0,
+    568,
+    1055.3
+   ],
+   [
+    792.9,
+    630,
+    751.5,
+    677.8,
+    566.3,
+    565,
+    0,
+    854.4
+   ],
+   [
+    993.4,
+    935.8,
+    945.5,
+    977.7,
+    983.7,
+    1042.7,
+    835.3,
+    0
+   ]
+  ],
+  "distances_m": [
+   [
+    0,
+    1066.4,
+    193.9,
+    909,
+    2649.4,
+    2409.1,
+    9034.8,
+    14999
+   ],
+   [
+    1116.9,
+    0,
+    923.8,
+    497.1,
+    1583,
+    1442.6,
+    6016.7,
+    15251.2
+   ],
+   [
+    862.1,
+    872.5,
+    0,
+    715.2,
+    2455.6,
+    2215.2,
+    8840.9,
+    15172.3
+   ],
+   [
+    959.6,
+    497.1,
+    771.1,
+    0,
+    1935.4,
+    1500,
+    8125.8,
+    15143.4
+   ],
+   [
+    2655.5,
+    1538.5,
+    2462.4,
+    2025.2,
+    0,
+    712.1,
+    4029.4,
+    10841.2
+   ],
+   [
+    2459.6,
+    1328.8,
+    2264.5,
+    1500,
+    712.1,
+    0,
+    4694,
+    11741.5
+   ],
+   [
+    7079.1,
+    5962.2,
+    6886.1,
+    6448.9,
+    4201.7,
+    4688.7,
+    0,
+    8731.2
+   ],
+   [
+    14610.6,
+    14294.8,
+    14393.8,
+    14654.7,
+    10783.9,
+    11705.3,
+    8707.2,
+    0
+   ]
+  ],
+  "durations_min": [
+   [
+    0.0,
+    2.4,
+    0.6,
+    2.0,
+    6.0,
+    5.3,
+    12.7,
+    15.8
+   ],
+   [
+    2.7,
+    0.0,
+    2.0,
+    1.1,
+    3.6,
+    3.2,
+    10.5,
+    16.3
+   ],
+   [
+    2.2,
+    1.8,
+    0.0,
+    1.4,
+    5.4,
+    4.7,
+    12.1,
+    16.0
+   ],
+   [
+    2.3,
+    1.1,
+    1.7,
+    0.0,
+    4.2,
+    3.3,
+    10.7,
+    15.9
+   ],
+   [
+    6.4,
+    3.7,
+    5.7,
+    4.5,
+    0.0,
+    2.3,
+    9.2,
+    17.0
+   ],
+   [
+    5.6,
+    3.1,
+    4.9,
+    3.3,
+    2.2,
+    0.0,
+    9.5,
+    17.6
+   ],
+   [
+    13.2,
+    10.5,
+    12.5,
+    11.3,
+    9.4,
+    9.4,
+    0.0,
+    14.2
+   ],
+   [
+    16.6,
+    15.6,
+    15.8,
+    16.3,
+    16.4,
+    17.4,
+    13.9,
+    0.0
+   ]
+  ]
+ },
+ "valhalla": {
+  "url": "https://valhalla1.openstreetmap.de/sources_to_targets (POST, costing auto)",
+  "ms": 768,
+  "bytes": 13606,
+  "durations_s": [
+   [
+    0,
+    152,
+    45,
+    131,
+    382,
+    341,
+    907,
+    899
+   ],
+   [
+    179,
+    0,
+    120,
+    78,
+    230,
+    205,
+    646,
+    930
+   ],
+   [
+    155,
+    123,
+    0,
+    110,
+    353,
+    312,
+    753,
+    917
+   ],
+   [
+    158,
+    71,
+    98,
+    0,
+    286,
+    226,
+    669,
+    901
+   ],
+   [
+    436,
+    225,
+    377,
+    292,
+    0,
+    155,
+    655,
+    1053
+   ],
+   [
+    398,
+    187,
+    339,
+    254,
+    152,
+    0,
+    658,
+    1015
+   ],
+   [
+    900,
+    823,
+    841,
+    752,
+    731,
+    645,
+    0,
+    998
+   ],
+   [
+    969,
+    892,
+    910,
+    965,
+    1045,
+    1021,
+    983,
+    0
+   ]
+  ],
+  "distances_m": [
+   [
+    0.0,
+    1047.0,
+    193.0,
+    890.0,
+    2628.0,
+    2496.0,
+    10335.0,
+    14984.0
+   ],
+   [
+    1136.0,
+    0.0,
+    919.0,
+    501.0,
+    1581.0,
+    1396.0,
+    8064.0,
+    15889.0
+   ],
+   [
+    889.0,
+    876.0,
+    0.0,
+    719.0,
+    2457.0,
+    2325.0,
+    8842.0,
+    15160.0
+   ],
+   [
+    1029.0,
+    499.0,
+    812.0,
+    0.0,
+    1935.0,
+    1606.0,
+    8124.000000000001,
+    15131.0
+   ],
+   [
+    2997.0,
+    1537.0,
+    2780.0,
+    2017.9999999999998,
+    0.0,
+    711.0,
+    4310.0,
+    16472.0
+   ],
+   [
+    2873.0,
+    1413.0,
+    2656.0,
+    1894.0,
+    796.0,
+    0.0,
+    8055.0,
+    16347.999999999998
+   ],
+   [
+    9652.0,
+    9337.0,
+    9435.0,
+    10444.0,
+    4962.0,
+    4687.0,
+    0.0,
+    8723.0
+   ],
+   [
+    15600.0,
+    15285.0,
+    15383.0,
+    15776.0,
+    16595.0,
+    16410.0,
+    8700.0,
+    0.0
+   ]
+  ],
+  "durations_min": [
+   [
+    0.0,
+    2.5,
+    0.8,
+    2.2,
+    6.4,
+    5.7,
+    15.1,
+    15.0
+   ],
+   [
+    3.0,
+    0.0,
+    2.0,
+    1.3,
+    3.8,
+    3.4,
+    10.8,
+    15.5
+   ],
+   [
+    2.6,
+    2.0,
+    0.0,
+    1.8,
+    5.9,
+    5.2,
+    12.6,
+    15.3
+   ],
+   [
+    2.6,
+    1.2,
+    1.6,
+    0.0,
+    4.8,
+    3.8,
+    11.2,
+    15.0
+   ],
+   [
+    7.3,
+    3.8,
+    6.3,
+    4.9,
+    0.0,
+    2.6,
+    10.9,
+    17.6
+   ],
+   [
+    6.6,
+    3.1,
+    5.7,
+    4.2,
+    2.5,
+    0.0,
+    11.0,
+    16.9
+   ],
+   [
+    15.0,
+    13.7,
+    14.0,
+    12.5,
+    12.2,
+    10.8,
+    0.0,
+    16.6
+   ],
+   [
+    16.1,
+    14.9,
+    15.2,
+    16.1,
+    17.4,
+    17.0,
+    16.4,
+    0.0
+   ]
+  ]
+ },
+ "comparison": {
+  "note": "percent diff = |osrm-valhalla| / mean(osrm,valhalla) * 100, 56 off-diagonal pairs",
+  "duration_mean_abs_pct": 10.3,
+  "duration_median_abs_pct": 9.6,
+  "duration_max_abs_pct": 29.0,
+  "distance_mean_abs_pct": 10.6,
+  "distance_max_abs_pct": 52.7,
+  "pairs_valhalla_slower": 44,
+  "pairs_osrm_slower": 12,
+  "mean_valhalla_minus_osrm_s": 32.0,
+  "osrm_total_s_all_pairs": 27256.0,
+  "valhalla_total_s_all_pairs": 29048,
+  "pairs": [
+   {
+    "from": 0,
+    "to": 1,
+    "osrm_s": 146.4,
+    "valhalla_s": 152,
+    "pct_diff": 3.8
+   },
+   {
+    "from": 0,
+    "to": 2,
+    "osrm_s": 36.5,
+    "valhalla_s": 45,
+    "pct_diff": 20.9
+   },
+   {
+    "from": 0,
+    "to": 3,
+    "osrm_s": 118.6,
+    "valhalla_s": 131,
+    "pct_diff": 9.9
+   },
+   {
+    "from": 0,
+    "to": 4,
+    "osrm_s": 361.3,
+    "valhalla_s": 382,
+    "pct_diff": 5.6
+   },
+   {
+    "from": 0,
+    "to": 5,
+    "osrm_s": 317.6,
+    "valhalla_s": 341,
+    "pct_diff": 7.1
+   },
+   {
+    "from": 0,
+    "to": 6,
+    "osrm_s": 761.7,
+    "valhalla_s": 907,
+    "pct_diff": 17.4
+   },
+   {
+    "from": 0,
+    "to": 7,
+    "osrm_s": 947.5,
+    "valhalla_s": 899,
+    "pct_diff": 5.3
+   },
+   {
+    "from": 1,
+    "to": 0,
+    "osrm_s": 162.9,
+    "valhalla_s": 179,
+    "pct_diff": 9.4
+   },
+   {
+    "from": 1,
+    "to": 2,
+    "osrm_s": 121.5,
+    "valhalla_s": 120,
+    "pct_diff": 1.2
+   },
+   {
+    "from": 1,
+    "to": 3,
+    "osrm_s": 65.1,
+    "valhalla_s": 78,
+    "pct_diff": 18.0
+   },
+   {
+    "from": 1,
+    "to": 4,
+    "osrm_s": 214.9,
+    "valhalla_s": 230,
+    "pct_diff": 6.8
+   },
+   {
+    "from": 1,
+    "to": 5,
+    "osrm_s": 191.7,
+    "valhalla_s": 205,
+    "pct_diff": 6.7
+   },
+   {
+    "from": 1,
+    "to": 6,
+    "osrm_s": 629,
+    "valhalla_s": 646,
+    "pct_diff": 2.7
+   },
+   {
+    "from": 1,
+    "to": 7,
+    "osrm_s": 975.8,
+    "valhalla_s": 930,
+    "pct_diff": 4.8
+   },
+   {
+    "from": 2,
+    "to": 0,
+    "osrm_s": 130.2,
+    "valhalla_s": 155,
+    "pct_diff": 17.4
+   },
+   {
+    "from": 2,
+    "to": 1,
+    "osrm_s": 109.9,
+    "valhalla_s": 123,
+    "pct_diff": 11.2
+   },
+   {
+    "from": 2,
+    "to": 3,
+    "osrm_s": 82.1,
+    "valhalla_s": 110,
+    "pct_diff": 29.0
+   },
+   {
+    "from": 2,
+    "to": 4,
+    "osrm_s": 324.8,
+    "valhalla_s": 353,
+    "pct_diff": 8.3
+   },
+   {
+    "from": 2,
+    "to": 5,
+    "osrm_s": 281.1,
+    "valhalla_s": 312,
+    "pct_diff": 10.4
+   },
+   {
+    "from": 2,
+    "to": 6,
+    "osrm_s": 725.2,
+    "valhalla_s": 753,
+    "pct_diff": 3.8
+   },
+   {
+    "from": 2,
+    "to": 7,
+    "osrm_s": 959.9,
+    "valhalla_s": 917,
+    "pct_diff": 4.6
+   },
+   {
+    "from": 3,
+    "to": 0,
+    "osrm_s": 135.2,
+    "valhalla_s": 158,
+    "pct_diff": 15.6
+   },
+   {
+    "from": 3,
+    "to": 1,
+    "osrm_s": 65,
+    "valhalla_s": 71,
+    "pct_diff": 8.8
+   },
+   {
+    "from": 3,
+    "to": 2,
+    "osrm_s": 101.5,
+    "valhalla_s": 98,
+    "pct_diff": 3.5
+   },
+   {
+    "from": 3,
+    "to": 4,
+    "osrm_s": 249.6,
+    "valhalla_s": 286,
+    "pct_diff": 13.6
+   },
+   {
+    "from": 3,
+    "to": 5,
+    "osrm_s": 199,
+    "valhalla_s": 226,
+    "pct_diff": 12.7
+   },
+   {
+    "from": 3,
+    "to": 6,
+    "osrm_s": 643.1,
+    "valhalla_s": 669,
+    "pct_diff": 3.9
+   },
+   {
+    "from": 3,
+    "to": 7,
+    "osrm_s": 954.3,
+    "valhalla_s": 901,
+    "pct_diff": 5.7
+   },
+   {
+    "from": 4,
+    "to": 0,
+    "osrm_s": 383.1,
+    "valhalla_s": 436,
+    "pct_diff": 12.9
+   },
+   {
+    "from": 4,
+    "to": 1,
+    "osrm_s": 220.2,
+    "valhalla_s": 225,
+    "pct_diff": 2.2
+   },
+   {
+    "from": 4,
+    "to": 2,
+    "osrm_s": 341.7,
+    "valhalla_s": 377,
+    "pct_diff": 9.8
+   },
+   {
+    "from": 4,
+    "to": 3,
+    "osrm_s": 270.8,
+    "valhalla_s": 292,
+    "pct_diff": 7.5
+   },
+   {
+    "from": 4,
+    "to": 5,
+    "osrm_s": 136.3,
+    "valhalla_s": 155,
+    "pct_diff": 12.8
+   },
+   {
+    "from": 4,
+    "to": 6,
+    "osrm_s": 554.8,
+    "valhalla_s": 655,
+    "pct_diff": 16.6
+   },
+   {
+    "from": 4,
+    "to": 7,
+    "osrm_s": 1017.1,
+    "valhalla_s": 1053,
+    "pct_diff": 3.5
+   },
+   {
+    "from": 5,
+    "to": 0,
+    "osrm_s": 334.3,
+    "valhalla_s": 398,
+    "pct_diff": 17.4
+   },
+   {
+    "from": 5,
+    "to": 1,
+    "osrm_s": 184.6,
+    "valhalla_s": 187,
+    "pct_diff": 1.3
+   },
+   {
+    "from": 5,
+    "to": 2,
+    "osrm_s": 294.9,
+    "valhalla_s": 339,
+    "pct_diff": 13.9
+   },
+   {
+    "from": 5,
+    "to": 3,
+    "osrm_s": 199.1,
+    "valhalla_s": 254,
+    "pct_diff": 24.2
+   },
+   {
+    "from": 5,
+    "to": 4,
+    "osrm_s": 132.3,
+    "valhalla_s": 152,
+    "pct_diff": 13.9
+   },
+   {
+    "from": 5,
+    "to": 6,
+    "osrm_s": 568,
+    "valhalla_s": 658,
+    "pct_diff": 14.7
+   },
+   {
+    "from": 5,
+    "to": 7,
+    "osrm_s": 1055.3,
+    "valhalla_s": 1015,
+    "pct_diff": 3.9
+   },
+   {
+    "from": 6,
+    "to": 0,
+    "osrm_s": 792.9,
+    "valhalla_s": 900,
+    "pct_diff": 12.7
+   },
+   {
+    "from": 6,
+    "to": 1,
+    "osrm_s": 630,
+    "valhalla_s": 823,
+    "pct_diff": 26.6
+   },
+   {
+    "from": 6,
+    "to": 2,
+    "osrm_s": 751.5,
+    "valhalla_s": 841,
+    "pct_diff": 11.2
+   },
+   {
+    "from": 6,
+    "to": 3,
+    "osrm_s": 677.8,
+    "valhalla_s": 752,
+    "pct_diff": 10.4
+   },
+   {
+    "from": 6,
+    "to": 4,
+    "osrm_s": 566.3,
+    "valhalla_s": 731,
+    "pct_diff": 25.4
+   },
+   {
+    "from": 6,
+    "to": 5,
+    "osrm_s": 565,
+    "valhalla_s": 645,
+    "pct_diff": 13.2
+   },
+   {
+    "from": 6,
+    "to": 7,
+    "osrm_s": 854.4,
+    "valhalla_s": 998,
+    "pct_diff": 15.5
+   },
+   {
+    "from": 7,
+    "to": 0,
+    "osrm_s": 993.4,
+    "valhalla_s": 969,
+    "pct_diff": 2.5
+   },
+   {
+    "from": 7,
+    "to": 1,
+    "osrm_s": 935.8,
+    "valhalla_s": 892,
+    "pct_diff": 4.8
+   },
+   {
+    "from": 7,
+    "to": 2,
+    "osrm_s": 945.5,
+    "valhalla_s": 910,
+    "pct_diff": 3.8
+   },
+   {
+    "from": 7,
+    "to": 3,
+    "osrm_s": 977.7,
+    "valhalla_s": 965,
+    "pct_diff": 1.3
+   },
+   {
+    "from": 7,
+    "to": 4,
+    "osrm_s": 983.7,
+    "valhalla_s": 1045,
+    "pct_diff": 6.0
+   },
+   {
+    "from": 7,
+    "to": 5,
+    "osrm_s": 1042.7,
+    "valhalla_s": 1021,
+    "pct_diff": 2.1
+   },
+   {
+    "from": 7,
+    "to": 6,
+    "osrm_s": 835.3,
+    "valhalla_s": 983,
+    "pct_diff": 16.2
+   }
+  ]
+ },
+ "latency_summary_ms": {
+  "photon_mean": 826,
+  "photon_max": 996,
+  "nominatim_mean": 456,
+  "nominatim_max": 933,
+  "osrm_8x8": 565,
+  "valhalla_8x8": 768,
+  "photon_partial_query_s": [
+   0.8,
+   0.758
+  ]
+ },
+ "photon_partial_query_test": [
+  {
+   "q": "415 W 6th",
+   "top3": [
+    "Vancouver City Hall, 415 West 6th Street, Vancouver WA",
+    "415 Northeast 6th Street, Battle Ground WA",
+    "415 Northeast 6th Avenue, Hillsboro OR"
+   ]
+  },
+  {
+   "q": "901 C St Vanc",
+   "top3": [
+    "Vancouver Community Library, 901 C Street, Vancouver WA",
+    "901 C Street, Vancouver, Washington",
+    "901 T Street, Vancouver WA"
+   ]
+  }
+ ],
+ "geocode_notes": {
+  "identical_results": "7 of 8 addresses returned the exact same OSM object and coordinates from Photon and Nominatim (both index OpenStreetMap), so distance 0 m",
+  "esther_short_park": "605 Esther St matched Slocum House (a building inside the park), not the park polygon, in both services",
+  "st_james": "Photon returned a wrong building at 1301 W 11th St (1076 m away); Nominatim returned an interpolated point on W 12th St (addresstype place). Neither returned the church by name"
+ },
+ "valhalla_status": {
+  "version": "3.9.3-478164b",
+  "tileset_last_modified_utc": "2026-12-25T04:05:25Z"
+ },
+ "requests_sent": {
+  "photon": 10,
+  "nominatim": 8,
+  "osrm": 1,
+  "valhalla": 2,
+  "ntfy_cors_preflight_only": 1
+ },
+ "cost_model_assumptions": {
+  "organizers": 20,
+  "routes_per_organizer": 3,
+  "houses_per_route": 25,
+  "matrix_size": "26x26 (start + 25 houses) = 676 elements, over the 625 per-request cap so 2 requests",
+  "autocomplete_sessions": 2000,
+  "autocomplete_requests_per_session_assumed": 6,
+  "optimizations_per_route": 11,
+  "household_displays": 500
+ },
+ "cost_model_usd_per_season": {
+  "google_places_autocomplete": {
+   "billable_requests": 12000,
+   "free": 10000,
+   "cost": 5.66
+  },
+  "google_place_details_essentials": {
+   "calls": 2000,
+   "free": 10000,
+   "cost": 0
+  },
+  "google_matrix_naive_pro_traffic_every_run": {
+   "elements": 446160,
+   "cost": 3719.28
+  },
+  "google_matrix_naive_essentials_every_run": {
+   "elements": 446160,
+   "cost": 1834.64
+  },
+  "google_matrix_smart": {
+   "static_essentials_elements": 40560,
+   "static_cost": 152.8,
+   "traffic_pro_row_refresh_elements": 7800,
+   "traffic_cost": 28.0
+  },
+  "mapbox_matrix_static_once": {
+   "elements": 40560,
+   "free": 100000,
+   "cost": 0
+  },
+  "mapbox_search_box_sessions": {
+   "sessions": 2000,
+   "free": 500,
+   "cost": 4.5
+  },
+  "google_dynamic_maps": {
+   "loads_assumed": "20 organizers x 50 + 500 households x 4 = 3000",
+   "free": 10000,
+   "cost": 0
+  },
+  "supabase_realtime": "500 concurrent > 200 free cap: poll a cached JSON instead (free) or Supabase Pro $25/month (500 concurrent included)"
+ }
+}

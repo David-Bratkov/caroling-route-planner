@@ -1,0 +1,283 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  solveRoute, evaluateOrder, haversineMatrix, compareMatrices,
+} from '../js/optimize.js';
+
+const T0 = Date.UTC(2026, 11, 24, 1, 0, 0); // 5pm Pacific
+const MIN = 60 * 1000;
+
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function randomPoints(n, seed) {
+  const r = rng(seed);
+  return Array.from({ length: n }, () => ({ lat: 45.6 + r() * 0.1, lng: -122.6 + r() * 0.1 }));
+}
+
+function asymMatrix(n, seed) {
+  const r = rng(seed);
+  const { durations } = haversineMatrix(randomPoints(n, seed));
+  return durations.map((row, i) => row.map((d, j) => (i === j ? 0 : Math.round(d * (0.8 + r() * 0.5)))));
+}
+
+function permutations(arr) {
+  if (arr.length <= 1) return [arr.slice()];
+  const out = [];
+  arr.forEach((x, i) => {
+    const rest = arr.slice(0, i).concat(arr.slice(i + 1));
+    for (const p of permutations(rest)) out.push([x, ...p]);
+  });
+  return out;
+}
+
+function bruteForce(input) {
+  const n = input.durations.length;
+  const mids = [];
+  for (let i = 0; i < n; i++) if (i !== input.start && i !== input.end) mids.push(i);
+  let best = Infinity;
+  for (const p of permutations(mids)) {
+    const order = [input.start, ...p];
+    if (input.end != null) order.push(input.end);
+    best = Math.min(best, evaluateOrder(input, order).cost);
+  }
+  return best;
+}
+
+test('single stop', () => {
+  const r = solveRoute({ durations: [[0]], start: 0, startTime: T0, serviceSec: 300 });
+  assert.deepEqual(r.order, [0]);
+  assert.equal(r.legs.length, 0);
+  assert.equal(r.finishTime, T0);
+  assert.equal(r.unreachable, false);
+});
+
+test('two stops', () => {
+  const r = solveRoute({ durations: [[0, 120], [90, 0]], start: 0, startTime: T0, serviceSec: 300 });
+  assert.deepEqual(r.order, [0, 1]);
+  assert.equal(r.totalTravelSec, 120);
+  assert.equal(r.timeline[1].arrive, T0 + 120000);
+  assert.equal(r.timeline[1].depart, T0 + 420000);
+  assert.equal(r.finishTime, T0 + 420000);
+  assert.equal(r.method, 'exact');
+});
+
+test('three stops picks the shorter chain', () => {
+  // 0 -> 2 -> 1 is 100 + 100, 0 -> 1 -> 2 is 500 + 100
+  const D = [[0, 500, 100], [500, 0, 100], [100, 100, 0]];
+  const r = solveRoute({ durations: D, start: 0, startTime: T0, serviceSec: 0 });
+  assert.deepEqual(r.order, [0, 2, 1]);
+  assert.equal(r.totalTravelSec, 200);
+});
+
+test('fixed end is last and start is first', () => {
+  const D = asymMatrix(6, 3);
+  const r = solveRoute({ durations: D, start: 2, end: 4, startTime: T0, serviceSec: 120 });
+  assert.equal(r.order[0], 2);
+  assert.equal(r.order.at(-1), 4);
+  assert.equal(r.order.length, 6);
+  assert.deepEqual([...r.order].sort(), [0, 1, 2, 3, 4, 5]);
+  assert.equal(r.cost, bruteForce({ durations: D, start: 2, end: 4, startTime: T0, serviceSec: 120 }));
+});
+
+test('round trip returns to start', () => {
+  const D = asymMatrix(6, 4);
+  const input = { durations: D, start: 0, end: 0, startTime: T0, serviceSec: 60 };
+  const r = solveRoute(input);
+  assert.equal(r.order[0], 0);
+  assert.equal(r.order.at(-1), 0);
+  assert.equal(r.order.length, 7);
+  assert.equal(r.legs.length, 6);
+  assert.equal(r.cost, bruteForce(input));
+  // final stop (start again) has no singing time
+  assert.equal(r.timeline.at(-1).arrive, r.timeline.at(-1).depart);
+});
+
+test('asymmetric matrix uses the cheap direction', () => {
+  // going 0->1->2->0 is cheap, the reverse is expensive
+  const D = [[0, 10, 1000], [1000, 0, 10], [10, 1000, 0]];
+  const r = solveRoute({ durations: D, start: 0, end: 0, startTime: T0, serviceSec: 0 });
+  assert.deepEqual(r.order, [0, 1, 2, 0]);
+  assert.equal(r.totalTravelSec, 30);
+});
+
+test('exact equals brute force on random 7-stop instances', () => {
+  for (let s = 1; s <= 8; s++) {
+    const D = asymMatrix(7, s * 11);
+    const r = rng(s);
+    const windows = s % 2 === 0
+      ? D.map((_, i) => (i > 0 && r() < 0.4 ? { earliest: T0 + r() * 40 * MIN, latest: T0 + (20 + r() * 60) * MIN } : null))
+      : undefined;
+    for (const end of [null, 0, 6]) {
+      const input = { durations: D, start: 0, end, startTime: T0, serviceSec: 300, windows };
+      const res = solveRoute(input);
+      assert.equal(res.method, 'exact');
+      const bf = bruteForce(input);
+      assert.ok(Math.abs(res.cost - bf) < 1e-6, `seed ${s} end ${end}: exact ${res.cost} vs brute ${bf}`);
+    }
+  }
+});
+
+test('exact equals brute force with distance objective', () => {
+  for (let s = 1; s <= 4; s++) {
+    const { durations, distances } = haversineMatrix(randomPoints(7, s + 100));
+    const input = { durations, distances, start: 0, end: null, startTime: T0, serviceSec: 120, objective: 'distance' };
+    const res = solveRoute(input);
+    assert.ok(Math.abs(res.cost - bruteForce(input)) < 1e-6);
+    assert.equal(res.cost, res.totalDistanceM);
+  }
+});
+
+test('heuristic within 5% of exact on random 10-stop instances', () => {
+  for (let s = 1; s <= 10; s++) {
+    const D = asymMatrix(11, s * 7);
+    const base = { durations: D, start: 0, end: s % 2 ? null : 0, startTime: T0, serviceSec: 240 };
+    const ex = solveRoute({ ...base, method: 'exact' });
+    const he = solveRoute({ ...base, method: 'heuristic' });
+    assert.equal(he.method, 'heuristic');
+    assert.ok(he.cost <= ex.cost * 1.05 + 1e-6, `seed ${s}: heuristic ${he.cost} vs exact ${ex.cost}`);
+    assert.ok(he.cost >= ex.cost - 1e-6);
+  }
+});
+
+test('60 stops solves in under 1 second', () => {
+  const { durations, distances } = haversineMatrix(randomPoints(60, 99));
+  const t = performance.now();
+  const r = solveRoute({ durations, distances, start: 0, end: null, startTime: T0, serviceSec: 300 });
+  const ms = performance.now() - t;
+  assert.equal(r.method, 'heuristic');
+  assert.equal(r.order.length, 60);
+  assert.equal(new Set(r.order).size, 60);
+  assert.ok(ms < 1000, `took ${ms.toFixed(0)} ms`);
+  const asEntered = evaluateOrder({ durations, start: 0, startTime: T0, serviceSec: 300 }, [...Array(60).keys()]);
+  assert.ok(r.totalTravelSec < asEntered.totalTravelSec);
+});
+
+test('60 stops with windows and round trip stays under 1 second', () => {
+  const { durations } = haversineMatrix(randomPoints(60, 5));
+  const windows = durations.map((_, i) => (i % 10 === 3 ? { latest: T0 + 60 * MIN } : null));
+  const t = performance.now();
+  const r = solveRoute({ durations, start: 0, end: 0, startTime: T0, serviceSec: 180, windows });
+  assert.ok(performance.now() - t < 1000);
+  assert.equal(r.order.length, 61);
+});
+
+test('latest window pulls a stop early in the route', () => {
+  // stop 3 is on the far side, but must be visited by 5:20pm
+  const D = [
+    [0, 300, 600, 900],
+    [300, 0, 300, 600],
+    [600, 300, 0, 300],
+    [900, 600, 300, 0],
+  ];
+  const base = { durations: D, start: 0, startTime: T0, serviceSec: 600 };
+  const free = solveRoute(base);
+  assert.deepEqual(free.order, [0, 1, 2, 3]);
+  const windows = [null, null, null, { latest: T0 + 20 * MIN }];
+  const r = solveRoute({ ...base, windows });
+  assert.equal(r.order[1], 3);
+  assert.equal(r.totalLateSec, 0);
+  assert.equal(r.timeline[1].late, false);
+  // the unconstrained order would be late at stop 3
+  const naive = evaluateOrder({ ...base, windows }, [0, 1, 2, 3]);
+  assert.ok(naive.totalLateSec > 0);
+  assert.equal(naive.timeline[3].late, true);
+});
+
+test('earliest window causes waiting', () => {
+  const D = [[0, 60], [60, 0]];
+  const r = solveRoute({
+    durations: D, start: 0, startTime: T0, serviceSec: 300,
+    windows: [null, { earliest: T0 + 10 * MIN }],
+  });
+  const stop = r.timeline[1];
+  assert.equal(stop.arrive, T0 + 60000);
+  assert.equal(stop.waitSec, 540);
+  assert.equal(stop.depart, T0 + 10 * MIN + 300000);
+});
+
+test('earliest window: visit other stops while waiting', () => {
+  // stop 1 opens at +30 min; better to do 2 and 3 first than wait
+  const D = [
+    [0, 60, 120, 180],
+    [60, 0, 60, 120],
+    [120, 60, 0, 60],
+    [180, 120, 60, 0],
+  ];
+  const r = solveRoute({
+    durations: D, start: 0, end: 0, startTime: T0, serviceSec: 600,
+    windows: [null, { earliest: T0 + 30 * MIN }, null, null],
+  });
+  assert.equal(r.order.indexOf(1), 3);
+  const waits = r.timeline.reduce((s, x) => s + x.waitSec, 0);
+  assert.ok(waits < 30 * 60);
+});
+
+test('unreachable legs are avoided when possible', () => {
+  const D = [
+    [0, null, 100],
+    [100, 0, Infinity],
+    [100, 100, 0],
+  ];
+  const r = solveRoute({ durations: D, start: 0, startTime: T0, serviceSec: 0 });
+  assert.deepEqual(r.order, [0, 2, 1]);
+  assert.equal(r.unreachable, false);
+});
+
+test('unreachable flagged when unavoidable', () => {
+  const D = [[0, 100, undefined], [100, 0, null], [null, null, 0]];
+  const r = solveRoute({ durations: D, start: 0, startTime: T0, serviceSec: 0 });
+  assert.equal(r.unreachable, true);
+  assert.equal(r.order.length, 3);
+  const bad = r.legs.find((l) => l.travelSec === null);
+  assert.ok(bad);
+});
+
+test('serviceSec array applies per stop and start has none', () => {
+  const D = [[0, 60, 60], [60, 0, 60], [60, 60, 0]];
+  const r = evaluateOrder({ durations: D, start: 0, startTime: T0, serviceSec: [999, 120, 600] }, [0, 1, 2]);
+  assert.equal(r.timeline[0].depart, T0);
+  assert.equal(r.timeline[1].depart - r.timeline[1].arrive, 120000);
+  assert.equal(r.timeline[2].depart - r.timeline[2].arrive, 600000);
+  assert.equal(r.finishTime, T0 + (60 + 120 + 60 + 600) * 1000);
+});
+
+test('evaluateOrder totals with distances', () => {
+  const D = [[0, 60], [70, 0]];
+  const M = [[0, 500], [600, 0]];
+  const r = evaluateOrder({ durations: D, distances: M, start: 0, end: 0, startTime: T0, serviceSec: 0 }, [0, 1, 0]);
+  assert.equal(r.totalTravelSec, 130);
+  assert.equal(r.totalDistanceM, 1100);
+  assert.equal(r.method, 'given');
+  const noDist = evaluateOrder({ durations: D, start: 0, startTime: T0, serviceSec: 0 }, [0, 1]);
+  assert.equal(noDist.totalDistanceM, null);
+  assert.equal(noDist.legs[0].distanceM, null);
+});
+
+test('haversineMatrix uses road factor and speed', () => {
+  // 0.01 deg latitude is about 1112 m
+  const { durations, distances } = haversineMatrix([{ lat: 45, lng: -122 }, { lat: 45.01, lng: -122 }], 36);
+  assert.equal(distances[0][0], 0);
+  assert.ok(Math.abs(distances[0][1] - 1112 * 1.3) < 3);
+  assert.equal(distances[0][1], distances[1][0]);
+  // 36 km/h = 10 m/s
+  assert.ok(Math.abs(durations[0][1] - distances[0][1] / 10) <= 1);
+});
+
+test('compareMatrices', () => {
+  const a = [[0, 110, 50], [90, 0, null], [100, 100, 0]];
+  const b = [[0, 100, 0], [100, 0, 100], [100, 100, 0]];
+  const c = compareMatrices(a, b);
+  assert.equal(c.pairs, 4);
+  assert.equal(c.maxAbsPctDiff, 10);
+  assert.equal(c.meanAbsPctDiff, 5);
+  assert.deepEqual(compareMatrices(b, b), { meanAbsPctDiff: 0, maxAbsPctDiff: 0, pairs: 5 });
+});

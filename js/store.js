@@ -1,0 +1,145 @@
+// localStorage persistence for Carol Route. Every access is wrapped in try/catch so
+// private browsing or a full quota never breaks the app.
+
+export const SCHEMA_VERSION = 1;
+const KEY = 'carolroute.state.v1';
+const KEY_GOOGLE = 'carolroute.googleKey';
+
+export function uid(prefix = 'id') {
+  const a = new Uint8Array(6);
+  (globalThis.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach((_, i) => { a[i] = Math.random() * 256; });
+  return prefix + '_' + Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function todayISO() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export function emptyState() {
+  return { version: SCHEMA_VERSION, routes: [], activeRouteId: null };
+}
+
+export function newRoute(fields = {}) {
+  return {
+    id: uid('r'),
+    name: 'New route',
+    start: null,
+    endMode: 'none', // 'none' | 'round' | 'fixed'
+    end: null,
+    date: todayISO(),
+    time: '18:00',
+    minutesPerHouse: 5,
+    provider: 'osrm',
+    channelId: '',
+    stops: [],
+    result: null,
+    track: null,
+    ...fields,
+  };
+}
+
+export function newStop(fields = {}) {
+  return {
+    id: uid('s'),
+    label: '',
+    lat: null,
+    lng: null,
+    publicName: '',
+    earliest: '',
+    latest: '',
+    minutes: null,
+    token: '',
+    ...fields,
+  };
+}
+
+function migrate(data) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.routes)) return emptyState();
+  // Future schema upgrades go here, keyed on data.version.
+  const routes = data.routes.map((r) => ({
+    ...newRoute(),
+    ...r,
+    stops: Array.isArray(r.stops) ? r.stops.map((s) => ({ ...newStop(), ...s })) : [],
+  }));
+  return { version: SCHEMA_VERSION, routes, activeRouteId: data.activeRouteId || (routes[0] && routes[0].id) || null };
+}
+
+export function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return emptyState();
+    return migrate(JSON.parse(raw));
+  } catch (e) {
+    console.warn('Could not read saved routes', e);
+    return emptyState();
+  }
+}
+
+export function save(state) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ ...state, version: SCHEMA_VERSION }));
+    return true;
+  } catch (e) {
+    console.warn('Could not save routes', e);
+    return false;
+  }
+}
+
+export function getGoogleKey() {
+  try { return localStorage.getItem(KEY_GOOGLE) || ''; } catch { return ''; }
+}
+
+export function setGoogleKey(k) {
+  try {
+    if (k) localStorage.setItem(KEY_GOOGLE, k);
+    else localStorage.removeItem(KEY_GOOGLE);
+  } catch { /* ignore */ }
+}
+
+/** JSON text for backup. Never includes the Google key. */
+export function exportJSON(state) {
+  return JSON.stringify({ app: 'carol-route', version: SCHEMA_VERSION, exportedAt: new Date().toISOString(), routes: state.routes }, null, 2);
+}
+
+/** Parse exported JSON. Returns a new state, or throws with a friendly message. */
+export function importJSON(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error('That is not valid JSON.'); }
+  if (!data || !Array.isArray(data.routes)) throw new Error('No routes found in that text.');
+  return migrate({ routes: data.routes, activeRouteId: data.routes[0] && data.routes[0].id });
+}
+
+// Small per-device preferences (never exported): nav app, auto-arrive, leader flags.
+const KEY_PREFS = 'carolroute.prefs';
+
+export function getPrefs() {
+  try { return JSON.parse(localStorage.getItem(KEY_PREFS)) || {}; } catch { return {}; }
+}
+
+export function setPref(name, value) {
+  const p = getPrefs();
+  p[name] = value;
+  try { localStorage.setItem(KEY_PREFS, JSON.stringify(p)); } catch { /* ignore */ }
+  return p;
+}
+
+/** Is this device the leader (the one that pressed Start) for this route? */
+export function isLeader(routeId) {
+  const l = getPrefs().leaderOf || {};
+  return !!l[routeId];
+}
+
+export function setLeader(routeId, on) {
+  const l = { ...(getPrefs().leaderOf || {}) };
+  if (on) l[routeId] = true; else delete l[routeId];
+  setPref('leaderOf', l);
+}
+
+/** One route as a shareable "group code" (JSON). Strips tracking state and the cached map line. */
+export function groupCode(route) {
+  const r = { ...route, track: null };
+  if (r.result) r.result = { ...r.result, line: null };
+  return JSON.stringify({ app: 'carol-route', version: SCHEMA_VERSION, group: true, routes: [r] });
+}

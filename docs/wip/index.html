@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carol Route: build board</title>
+<meta name="claude:search" content="A mobile build board for the Carol Route caroling route planner. It lists what is done, what is being worked on and what is planned, and lets the owner approve or deny each planned item with a note. Looks like a simple green and white task tracker with status filters.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f7f8f9,#0f1412);--ink:light-dark(#1a1d21,#e9eeeb);--mute:light-dark(#5b636b,#9aa6a0);
+--card:light-dark(#ffffff,#17201c);--line:light-dark(#dde1e5,#26332d);--acc:#15803d;--acc-t:light-dark(#126b33,#5fd38d);
+--soft:light-dark(rgba(21,128,61,.12),rgba(95,211,141,.14));--warn:light-dark(#9e582e,#e0a37a);--bad:light-dark(#b91c1c,#f08a8a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Space Grotesk",system-ui,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--acc);color:#fff;padding:20px 16px 18px}
+header h1{margin:0;font-size:30px;line-height:1.05;font-weight:700}
+header p{margin:8px 0 0;opacity:.9;font-size:15px}
+.links{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.links a{color:#fff;background:rgba(255,255,255,.16);padding:10px 14px;border-radius:999px;text-decoration:none;font-weight:600;font-size:14px;min-height:44px;display:inline-flex;align-items:center}
+main{max-width:720px;margin:0 auto;padding:0 12px 40px}
+.counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}
+.counts button{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 6px;color:var(--ink);font:inherit;text-align:center;min-height:64px;cursor:pointer}
+.counts button b{display:block;font-size:24px;line-height:1.1}
+.counts button span{font-size:12px;color:var(--mute)}
+.counts button[aria-pressed=true]{border-color:var(--acc);background:var(--soft)}
+.now{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:12px;padding:12px 14px;margin:0 0 14px}
+.now h2{margin:0 0 4px;font-size:13px;color:var(--acc-t);font-weight:600}
+.now p{margin:0}
+.sec{font-size:13px;color:var(--mute);margin:20px 4px 8px;font-weight:600}
+.item{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+.top{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+.item h3{margin:0;font-size:17px;line-height:1.3}
+.pill{flex:none;font-size:12px;font-weight:600;padding:4px 9px;border-radius:999px;background:var(--line);color:var(--ink)}
+.pill.done{background:var(--soft);color:var(--acc-t)}
+.pill.in-progress{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.pill.blocked{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.item p{margin:6px 0 0;color:var(--mute);font-size:15px}
+.dec{display:flex;gap:8px;margin-top:12px}
+.dec button{flex:1;min-height:48px;border-radius:10px;border:1.5px solid var(--line);background:transparent;color:var(--ink);font:600 16px "Space Grotesk",sans-serif;cursor:pointer}
+.dec button.yes[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.dec button.no[aria-pressed=true]{background:var(--bad);border-color:var(--bad);color:#fff}
+textarea{width:100%;margin-top:8px;font:16px "Space Grotesk",sans-serif;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:44px;resize:vertical}
+.saved{font-size:12px;color:var(--acc-t);height:16px;margin-top:4px}
+button:focus-visible,a:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.empty{color:var(--mute);text-align:center;padding:30px 0}
+footer{color:var(--mute);font-size:13px;text-align:center;margin-top:20px}
+</style>
+</head>
+<body>
+<header>
+<h1>Carol Route build board</h1>
+<p id="headline">Loading the latest status…</p>
+<div class="links" id="links"></div>
+</header>
+<main>
+<div class="counts" role="group" aria-label="Filter by status">
+<button data-f="decide" aria-pressed="true"><b id="c-decide">0</b><span>To decide</span></button>
+<button data-f="in-progress" aria-pressed="false"><b id="c-in-progress">0</b><span>Working</span></button>
+<button data-f="done" aria-pressed="false"><b id="c-done">0</b><span>Done</span></button>
+<button data-f="all" aria-pressed="false"><b id="c-all">0</b><span>All</span></button>
+</div>
+<div class="now" id="now" hidden><h2>Working on right now</h2><p id="now-text"></p></div>
+<div id="list" aria-live="polite"><p class="empty">Loading…</p></div>
+<footer id="foot">Tap Approve or Deny on planned items. Claude reads your choices and notes before building them.</footer>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+let items=[],meta={},filter='decide',db=null;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const label={planned:'Planned','in-progress':'Working',done:'Done',blocked:'Needs you'};
+const needsDecision=i=>i.status==='planned'||i.status==='blocked';
+function draw(){
+  const c={decide:items.filter(needsDecision).length,'in-progress':items.filter(i=>i.status==='in-progress').length,done:items.filter(i=>i.status==='done').length,all:items.length};
+  for(const k in c)$('c-'+k).textContent=c[k];
+  $('headline').textContent=meta.headline||'Status board for the caroling route planner.';
+  $('links').innerHTML=(meta.links||[]).filter(l=>/^https?:\/\//.test(l.url)).map(l=>`<a href="${esc(l.url)}">${esc(l.label)}</a>`).join('');
+  const now=items.filter(i=>i.status==='in-progress').map(i=>i.title);
+  $('now').hidden=!now.length;$('now-text').textContent=now.join(' · ');
+  let list=items.filter(i=>filter==='all'||(filter==='decide'?needsDecision(i):i.status===filter));
+  list.sort((a,b)=>(a.order||0)-(b.order||0));
+  if(!list.length){$('list').innerHTML='<p class="empty">Nothing here right now.</p>';return}
+  let html='',sec='';
+  for(const i of list){
+    if(i.section!==sec){sec=i.section;html+=`<div class="sec">${esc(sec)}</div>`}
+    const d=i.decision||'pending';
+    html+=`<article class="item" data-id="${esc(i.id)}"><div class="top"><h3>${esc(i.title)}</h3><span class="pill ${esc(i.status)}">${esc(label[i.status]||i.status)}</span></div><p>${esc(i.detail)}</p>`+
+    (needsDecision(i)||i.decision&&i.decision!=='pending'?`<div class="dec"><button class="yes" aria-pressed="${d==='approved'}" data-d="approved">Approve</button><button class="no" aria-pressed="${d==='denied'}" data-d="denied">Deny</button></div><textarea placeholder="Optional note for Claude" aria-label="Note on ${esc(i.title)}">${esc(i.note||'')}</textarea><div class="saved"></div>`:'')+`</article>`;
+  }
+  const focused=document.activeElement&&document.activeElement.tagName==='TEXTAREA';
+  if(!focused)$('list').innerHTML=html;
+}
+async function save(id,patch,el){
+  if(!db){if(el)el.textContent='Sign in to claude.ai to save';return}
+  try{await db.doc('items/'+id).update({...patch,decidedAt:Date.now()});if(el){el.textContent='Saved';setTimeout(()=>el.textContent='',1500)}}
+  catch(e){if(el)el.textContent='Could not save, try again'}
+}
+document.querySelector('.counts').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filter=b.dataset.f;document.querySelectorAll('.counts button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()});
+$('list').addEventListener('click',e=>{const b=e.target.closest('.dec button');if(!b)return;const art=b.closest('.item'),id=art.dataset.id,cur=items.find(i=>i.id===id);const d=cur.decision===b.dataset.d?'pending':b.dataset.d;cur.decision=d;art.querySelectorAll('.dec button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.d===d));save(id,{decision:d},art.querySelector('.saved'))});
+const timers={};
+$('list').addEventListener('input',e=>{if(e.target.tagName!=='TEXTAREA')return;const art=e.target.closest('.item'),id=art.dataset.id,v=e.target.value;const cur=items.find(i=>i.id===id);if(cur)cur.note=v;clearTimeout(timers[id]);timers[id]=setTimeout(()=>save(id,{note:v},art.querySelector('.saved')),700)});
+$('list').addEventListener('focusout',()=>setTimeout(draw,50));
+(async()=>{
+  const t=setTimeout(()=>{if(!items.length)$('list').innerHTML='<p class="empty">Still loading. Make sure you are signed in to claude.ai.</p>'},10000);
+  db=await window.claude?.use?.('db');
+  if(!db){clearTimeout(t);$('list').innerHTML='<p class="empty">Sign in to claude.ai to see and approve items.</p>';return}
+  db.collection('items').onSnapshot(s=>{clearTimeout(t);items=s.docs.map(d=>({id:d.id,...d.data()}));draw()},()=>{$('list').innerHTML='<p class="empty">Could not load items.</p>'});
+  db.doc('meta/status').onSnapshot(s=>{meta=s.exists?s.data():{};draw()});
+})();
+}
+</script>
+</body>
+</html>
