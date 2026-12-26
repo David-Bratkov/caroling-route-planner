@@ -68,6 +68,16 @@ test('ask, matching code, approve, then the full list and saving', async () => {
   assert.equal((await view()).list.houses.length, 3);
 });
 
+test('Keep last stays with the saved house', async () => {
+  const a = await ask('Keeper');
+  await act('approve', (await view()).requests[0].id);
+  const state = listOf([1, 2]);
+  state.routes[0].stops[1].keepLast = true;
+  assert.equal((await pub({ a: 'save', secret: a.s, state, base: null, changedAgoMs: 0, edited: true })).accepted, true);
+  const got = (await get(a.s)).latest.state.routes[0].stops;
+  assert.deepEqual(got.map((s) => !!s.keepLast), [false, true]);
+});
+
 test('houses handed over never replace the leader\'s list, only join its history', async () => {
   assert.equal((await hand([1, 2])).accepted, true);
   assert.equal((await hand([1, 2])).accepted, true, 'tapping twice is fine');

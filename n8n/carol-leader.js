@@ -80,7 +80,7 @@ function cleanState(s) {
   const stops = [];
   for (const x of r.stops) {
     if (!x || !tok(x.id) || !tok(x.token) || !text(x.label, 300) || !coord(x.lat, 90) || !coord(x.lng, 180)) return null;
-    stops.push({ id: x.id, label: x.label, lat: x.lat, lng: x.lng, publicName: text(x.publicName, 120) ? x.publicName : '', earliest: hhmm(x.earliest), latest: hhmm(x.latest), minutes: num(x.minutes), token: x.token });
+    stops.push({ id: x.id, label: x.label, lat: x.lat, lng: x.lng, publicName: text(x.publicName, 120) ? x.publicName : '', earliest: hhmm(x.earliest), latest: hhmm(x.latest), minutes: num(x.minutes), token: x.token, ...(x.keepLast === true ? { keepLast: true } : {}) });
   }
   const st = r.start;
   const start = st && num(st.lat) !== null && num(st.lng) !== null && text(st.label, 300) ? { ...(text(st.name, 120) ? { name: st.name } : {}), label: st.label, lat: st.lat, lng: st.lng } : null;
