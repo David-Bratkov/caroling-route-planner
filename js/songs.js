@@ -30,14 +30,15 @@ const jump = (node) => node.scrollIntoView({ block: 'start' });
 const top = el('ol', { class: 'song-list', id: 'song-list' });
 $('songs').append(top);
 
-/** One line. Words wrap whole, and each chord stays over the letter it belongs to. */
+/** One line, never broken (fit() sizes the song for it); only a line that is all notes may wrap. Each chord stays over
+    the letter it belongs to. */
 function lineOf([indent, runs, chords]) {
   const letters = runs.flatMap(([text, style]) => [...text].map((c) => ({ c, style })));
   const over = new Map(chords);
   // A chord takes no room of its own unless the next one is so close that they would touch.
   const tight = new Set(chords.filter(([at, name], k) => chords[k + 1] && chords[k + 1][0] - at < name.length + 1).map(([at]) => at));
   const chordOf = (at) => el('span', { class: `sc${tight.has(at) ? ' sc-tight' : ''}`, 'aria-hidden': 'true' }, over.get(at));
-  const p = el('p', { class: `sl${indent ? ' sl-in' : ''}${chords.length ? ' sl-ch' : ''}` });
+  const p = el('p', { class: `sl${runs.every(([, style]) => style === 'n') ? ' sl-note' : ''}${indent ? ' sl-in' : ''}${chords.length ? ' sl-ch' : ''}` });
   let word = null, bit = null;
   letters.forEach(({ c, style }, i) => {
     if (c === ' ' && !over.has(i)) { word = bit = null; p.append(' '); return; }
@@ -62,12 +63,43 @@ SONGS.forEach((name, i) => {
   $('songs').append(page);
 });
 
+/** Every song as large as its longest line allows on this screen, up to MAX_PX. Measured on the phone itself, so its own
+    font and text size count too. */
+const MAX_PX = 20;
+function fit() {
+  if ($('songs').hidden) return;
+  let todo = [...document.querySelectorAll('.song-text')].map((box) => ({ box, px: MAX_PX }));
+  for (const { box } of todo) box.classList.remove('song-wrap');
+  // Letters do not shrink exactly evenly, so it measures again at the new size.
+  for (let round = 0; round < 10 && todo.length; round++) {
+    for (const t of todo) t.box.style.fontSize = `${t.px}px`;
+    todo = todo.filter((t) => {
+      const style = getComputedStyle(t.box), left = t.box.getBoundingClientRect().left + parseFloat(style.paddingLeft);
+      const room = t.box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      let need = 0;
+      for (const n of t.box.querySelectorAll('.sl:not(.sl-note) .sw:last-of-type, .sl:not(.sl-note) .sc')) {
+        const r = n.getBoundingClientRect();
+        need = Math.max(need, r.right - left, n.classList.contains('sc') ? r.left + n.scrollWidth - left : 0);
+      }
+      if (room <= 0 || need <= room) return false;
+      t.px = Math.floor((t.px * (room / need) - 0.1) * 10) / 10;
+      return true;
+    });
+  }
+  // A phone set to never show small letters keeps them bigger than asked: then lines wrap rather than run off the page.
+  for (const { box } of todo) box.classList.add('song-wrap');
+}
+let wide = 0;
+addEventListener('resize', () => { if (innerWidth !== wide) { wide = innerWidth; fit(); } }); // turned sideways: larger
+if (document.fonts) document.fonts.ready.then(fit);
+
 const VIEWS = ['now', 'songs', 'map'];
 function show(view) {
   for (const v of VIEWS) $('tab-' + v).setAttribute('aria-pressed', String(v === view));
   document.body.classList.toggle('show-songs', view === 'songs');
   document.body.classList.toggle('show-map', view === 'map');
   $('songs').hidden = view !== 'songs';
+  if (view === 'songs') fit();
   $('d-map').hidden = view !== 'map';
   try { sessionStorage.setItem(TAB, view === 'now' ? '' : view); } catch { /* not kept */ }
   dispatchEvent(new Event('carol-tab')); // js/display.js draws the map when its tab opens

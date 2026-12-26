@@ -685,10 +685,11 @@ body:not([data-view]) .toast { bottom: calc(24px + env(safe-area-inset-bottom));
 .song-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .song-head h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
 .song-head .btn { flex: none; }
-/* a song as text (js/songs.js): one column, big enough to sing from without zooming */
-.song-text { font-size: 1.15rem; line-height: 1.35; padding: 14px 18px 16px 14px; background: #fff; color: #000; border-radius: 8px; } /* the songbook's own colors, in both themes */
-.sl { margin: 0 0 3px; padding-left: .9em; text-indent: -.9em; overflow-wrap: anywhere; }
-.sl-in { margin-left: 1em; }
+/* a song as text (js/songs.js): one column, every line whole, as large as the screen allows */
+.song-text { font-size: 16px; line-height: 1.35; margin: 0 calc(6px - var(--song-edge, 16px)); padding: 12px 9px 14px; background: #fff; color: #000; border-radius: 8px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* the songbook's own colors, in both themes; js/songs.js sets the size */
+.sl { margin: 0 0 .2em; white-space: nowrap; }
+.sl-note, .song-wrap .sl { white-space: normal; }
+.sl-in { margin-left: .7em; }
 .sl-gap { height: .9em; }
 .sw, .sb { display: inline-block; text-indent: 0; vertical-align: bottom; }
 .sw { white-space: nowrap; }
