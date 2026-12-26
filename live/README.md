@@ -40,9 +40,11 @@ Port 8091 should be reachable only from Caddy. The clock of docker-01 must be ri
 
 ## Automatic updates
 
-Push to `main` -> GitHub runs all tests and builds and starts this image with real Docker
-(`.github/workflows/release.yml`) -> only if everything passes, the branch `release` moves to that commit ->
-`update.sh` on docker-01, run by cron every minute, takes it -> open pages reload by themselves.
+Push to `main` -> GitHub runs the unit tests (`.github/workflows/release.yml`) -> if they pass, the
+branch `release` moves to that commit -> `update.sh` on docker-01, run by cron every minute, takes it ->
+open pages reload by themselves. Separately and never blocking the release, `.github/workflows/image-check.yml`
+builds the image and runs `ci-test.sh` and the updater tests with real Docker; a red run there means the
+current release is suspect.
 
 **Whoever can push to `main` can run code in this container and in its image build.** That is all they can
 reach: nothing from the repo runs on the host, and `update.sh`, `Dockerfile`, `docker-compose.yml` and `.env`
@@ -122,7 +124,7 @@ Limits: 16 KB a message, 60 writes and 3000 reads a minute and 200 open streams 
 `/2026` is the caroling page. The word is `WORD` in `js/config.js`, read when the image is built. The page
 takes the code from after the `#`; without it (or with a cut-off one) it only says to gather at church. `/` goes there too,
 except on the approved leader's phone.
-The clean names `/lead`, `/signup` and `/qr` work too. Unknown names give a plain 404 page.
+The clean names `/lead`, `/helper`, `/signup` and `/qr` work too. Unknown names give a plain 404 page.
 
 ## Caching
 

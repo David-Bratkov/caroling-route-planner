@@ -7,6 +7,7 @@
 // from the lists and only comes back when someone taps "Continue".
 import { isOldRun } from './order.js';
 import { TZ } from './tz.js';
+import { shareTrack } from './runshared.js';
 
 const META_KEY = 'carolroute.sync';
 const PROGRESS_KEY = 'carolroute.go.'; // + channelId, written by run.js
@@ -125,7 +126,7 @@ export function createSync(o) {
   async function sendProgress(keepalive) {
     const p = progressRaw();
     if (!p) return;
-    await call('planner/progress', { channelId: p.channelId, track: p.track, changedAgoMs: Date.now() - meta.progAt }, keepalive);
+    await call('planner/progress', { channelId: p.channelId, track: shareTrack(p.track), changedAgoMs: Date.now() - meta.progAt }, keepalive);
     meta.progSent = p.raw;
     keep();
   }

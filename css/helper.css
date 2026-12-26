@@ -1,0 +1,27 @@
+/* The run helper's page (helper.html): the run, the houses in visiting order, and the map. */
+body { --tabbar: calc(62px + env(safe-area-inset-bottom)); padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); }
+.helper-houses { margin-top: 4px; }
+.helper-house {
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-sm);
+  margin: 0 0 8px; overflow: hidden;
+}
+.helper-house.now { border: 2px solid var(--c-focus); background: var(--c-surface-2); }
+.helper-house .stop-row { display: flex; align-items: stretch; min-height: 58px; }
+.helper-house .stop-n {
+  flex: none; min-width: 2.2rem; display: grid; place-items: center;
+  font-family: var(--font-head); font-weight: 700; font-size: 1.7rem; line-height: 1;
+  font-variant-numeric: lining-nums tabular-nums; color: var(--c-text-muted);
+}
+.helper-house.now .stop-n { color: var(--c-focus); }
+.helper-house .stop-text { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 10px 6px; }
+.helper-house .stop-name { font-weight: 600; font-size: 1.05rem; line-height: 1.3; overflow-wrap: anywhere; }
+.helper-house .stop-sub { font-size: var(--fs-small); line-height: 1.35; color: var(--c-text-muted); overflow-wrap: anywhere; }
+.helper-house .stop-status { flex: none; display: grid; place-items: center; padding: 0 12px; font-weight: 700; font-size: 0.95rem; color: var(--c-text-muted); white-space: nowrap; }
+.helper-house.now .stop-status { color: var(--c-focus); }
+.helper-house.sung .stop-status { color: var(--c-good); }
+.helper-house.done :is(.stop-n, .stop-name, .stop-sub) { color: var(--c-text-muted); }
+.helper-house .go-next { width: 100%; min-height: 54px; margin: 0; border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; }
+#map-go { grid-column: 1 / -1; min-height: 54px; }
+
+/* the toast stays above the tab bar and the Undo bar */
+body:not([data-view]) .toast { bottom: calc(var(--tabbar) + 84px); }

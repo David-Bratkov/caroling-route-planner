@@ -303,9 +303,24 @@ body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); 
 .houses { margin: 8px 0 12px; }
 .stop-list { list-style: none; padding: 0; margin: 0; }
 .stop {
-  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-sm);
-  margin: 0 0 6px; position: relative;
+  background: transparent; border: 1px solid var(--c-border); border-radius: var(--radius-sm);
+  margin: 0 0 6px; position: relative; overflow: hidden;
 }
+.swipe-wrap {
+  position: relative; z-index: 1; background: var(--c-surface); border-radius: inherit;
+  transform: translateX(0); transition: transform 0.18s ease; touch-action: pan-y;
+}
+.stop.swiping .swipe-wrap { transition: none; }
+.stop.now .swipe-wrap { background: var(--c-surface-2); }
+.stop.done .swipe-wrap { background: var(--c-bg); }
+.swipe-del {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 92px; z-index: 0;
+  display: flex; align-items: center; justify-content: center;
+  margin: 0; padding: 0; border: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: var(--c-accent); color: var(--c-accent-text);
+  font: inherit; font-weight: 700; cursor: pointer; touch-action: manipulation;
+}
+.swipe-del:focus-visible { outline: 2px solid var(--c-focus); outline-offset: -2px; }
 .stop.late { border-color: var(--c-bad); }
 .stop.late .stop-time { color: var(--c-bad); }
 .stop.done { background: transparent; }
@@ -313,7 +328,7 @@ body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); 
 .stop.done .handle { display: none; }
 .stop.done .stop-main { padding-right: 12px; }
 .stop.sung .stop-time { color: var(--c-good); }
-.stop.now { border: 2px solid var(--c-focus); background: var(--c-surface-2); }
+.stop.now { border: 2px solid var(--c-focus); }
 .stop.now .stop-time { color: var(--c-focus); font-size: 1.15rem; }
 .stop-row { display: flex; align-items: stretch; min-height: 56px; }
 .handle {
@@ -361,8 +376,9 @@ body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); 
 /* dragging */
 .stop.lifted {
   z-index: 50; box-shadow: var(--shadow-lift); border-color: var(--c-focus);
-  background: var(--c-surface-2); will-change: transform;
+  background: transparent; will-change: transform;
 }
+.stop.lifted .swipe-wrap { background: var(--c-surface-2); }
 .stop-list.sorting .stop:not(.lifted) { transition: none; }
 html.is-sorting, html.is-sorting body { -webkit-user-select: none; user-select: none; }
 
@@ -524,8 +540,26 @@ table.data td.muted { background: var(--c-surface-2); }
   #view-run .run-dir { min-height: 50px; }
   #view-run .run-call { margin-top: 8px; }
 }
-/* the next step and Undo stay in reach above the tab bar, whatever is open above them */
+/* the next step stays in reach above the tab bar, whatever is open above them */
 #view-run .run-do { position: sticky; bottom: var(--tabbar); z-index: 5; margin: 0 -12px; padding: 2px 12px 8px; background: var(--c-bg); }
+/* Undo and Start over, in their own bar, away from the big button */
+.run-undo-bar {
+  width: 100%; margin: 8px 0 0;
+  display: none; justify-content: space-between; gap: 10px;
+}
+.run.has-undo .run-undo-bar { display: flex; }
+/* In the planner the bar is pinned to the bottom, just above the tab bar */
+#view-run .run-undo-bar {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: var(--tabbar); z-index: 940;
+  max-width: 600px; margin: 0;
+  padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  background: var(--c-bg-2); border-top: 1px solid var(--c-border);
+}
+#view-run .run.has-undo { padding-bottom: 76px; }
+#view-run .run.has-undo .run-do { bottom: calc(var(--tabbar) + 68px); }
+.run-undo, .run-reset { flex: 1; max-width: 220px; min-height: 48px; margin: 0; background: transparent; }
+.run-undo { overflow-wrap: anywhere; }
+.run-reset { color: var(--c-bad); }
 .run-card {
   background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
   padding: 18px var(--space) 16px; margin: 0 0 12px;
@@ -554,7 +588,6 @@ table.data td.muted { background: var(--c-surface-2); }
 .run-then { text-align: center; color: var(--c-text-muted); margin: 0 0 12px; }
 .run-then:empty { display: none; }
 .run-main { min-height: 68px; font-size: 1.4rem; }
-.run-undo { display: flex; width: 100%; min-height: 52px; margin-top: 20px; background: transparent; overflow-wrap: anywhere; }
 .go-next { width: 100%; min-height: 52px; margin-top: 8px; }
 .run-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; margin: 8px 0 0; font-size: var(--fs-small); color: var(--c-text-muted); }
 .run-links .linklike { color: var(--c-text-muted); font-size: var(--fs-small); }

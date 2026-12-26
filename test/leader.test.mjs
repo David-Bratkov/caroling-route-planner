@@ -204,14 +204,24 @@ test('n8n down: approving fails cleanly, and after the event nothing is served',
 test('every version the leader saves is copied to this server', async () => {
   const a = await ask('A');
   await act('approve', (await view()).requests[0].id);
-  await save(a.s, [1]);
-  await save(a.s, [1, 2]);
+  const one = await save(a.s, [1]);
+  const two = await save(a.s, [1, 2]);
+  assert.equal(one.accepted, true);
+  assert.equal(two.accepted, true);
+  const want = [one.latest.id, two.latest.id].map((i) => `v${String(i).padStart(13, '0')}.json`);
+  assert.equal(new Set(want).size, 2);
+  const exited = new Promise((r) => { if (proc.exitCode !== null || proc.signalCode !== null) r(); else proc.once('exit', r); });
   proc.kill('SIGKILL');
-  await sleep(100);
+  await exited;
+  const plannerDir = join(dir, 'data', 'planner');
+  const listFiles = () => { try { return readdirSync(plannerDir).filter((f) => /^v\d+\.json$/.test(f)); } catch { return []; } };
+  const baseline = new Set(listFiles());
   proc = start();
+  for (let i = 0; i < 400; i++) { try { await fetch(base + '/approve'); break; } catch { await sleep(25); } }
   let files = [];
-  for (let i = 0; i < 60 && files.length < 2; i++) { await sleep(50); try { files = readdirSync(join(dir, 'data', 'planner')).filter((f) => /^v\d+\.json$/.test(f)); } catch { /* not yet */ } }
-  assert.equal(files.length, 2);
+  for (let i = 0; i < 400 && !want.every((f) => files.includes(f)); i++) { await sleep(50); files = listFiles(); }
+  for (const f of want) assert.ok(files.includes(f), f + ' is copied');
+  assert.deepEqual(files.filter((f) => !baseline.has(f)).sort(), want.sort(), 'and nothing else');
   n8n.table.clear();
   assert.equal((await view()).saved.houses.length, 2, 'and can be handed over again');
   assert.equal((await hand(null)).accepted, true);
@@ -330,4 +340,75 @@ test('sign-ups he added or hid are saved with the list; a list without them stay
   assert.deepEqual((await get(a.s)).latest.state.routes[0].signups, [ok, { ...ok, k: 'signup-2', s: 'hidden' }]);
   assert.equal((await view()).list.houses.length, 2, 'the host page still reads it');
   assert.equal((await put(Array(400).fill(ok), r.latest.id)).latest.state.routes[0].signups.length, 300);
+});
+
+test('run helper: asks with run, David approves it separately, and it only controls the run', async () => {
+  const askRun = async (name, s = secret()) => ({ s, ...(await pub({ a: 'ask', name, secret: s, role: 'run' })) });
+  const lead = await ask('Lead');
+  const tim = await askRun('Tim');
+  assert.equal(tim.state, 'waiting');
+  const v0 = await view();
+  assert.deepEqual(v0.requests.map((r) => [r.name, r.role]), [['Lead', ''], ['Tim', 'run']]);
+  await act('approve', v0.requests.find((r) => r.name === 'Lead').id);
+  assert.equal((await get(lead.s)).latest, null);
+  assert.equal(await save(lead.s, [1, 2]).then((r) => r.accepted), true);
+  // Helper slot is still open, so Tim can be approved while the leader keeps the list.
+  assert.equal(await act('approve', v0.requests.find((r) => r.name === 'Tim').id), 200);
+  const v = await view();
+  assert.equal(v.leader.name, 'Lead');
+  assert.equal(v.helper.name, 'Tim');
+  assert.equal((await get(lead.s)).latest.state.routes[0].stops.length, 2, 'the leader is not replaced');
+  // Tim sees the list and progress, publishes live status, writes run progress, and can do nothing else.
+  const tg = await pub({ a: 'get', secret: tim.s });
+  assert.equal(tg.state, 'approved');
+  assert.deepEqual(tg.latest.state.routes[0].stops.map((s) => s.label), ['1 Fake St', '2 Fake St']);
+  assert.ok(!('log' in tg) && !('signups' in tg));
+  for (const b of [{ a: 'save', state: listOf([9]), base: tg.latest.id, changedAgoMs: 0 }, { a: 'history' }, { a: 'version', id: tg.latest.id }, { a: 'signups' }, { a: 'log', log: {} }, { a: 'seen', seen: { screen: 'run' } }, { a: 'link', url: 'https://maps.app.goo.gl/AbC123xyz' }, { a: 'all' }, { a: 'set', row: { rid: 'access' } }]) assert.equal((await pub({ ...b, secret: tim.s })).ok, false, b.a);
+  assert.equal((await save(lead.s, [1, 2])).latest.state.routes[0].stops.length, 2, 'the list is unchanged');
+  const pass = await pub({ a: 'pass', secret: tim.s, topic: 'A'.repeat(43) });
+  assert.ok(pass.ok && /^\d+\./.test(pass.pass || ''), 'live status pass');
+  // Shared run: marks, order and Undo history go both ways; the newest change wins.
+  const snap = { phase: 'traveling', cur: 't1', from: null, since: 1, firstLegSec: null, firstFor: null, firstFixed: true, status: {}, order: ['t2', 't3'], evil: 1 };
+  const ptrack = { phase: 'traveling', cur: 't2', from: 't1', since: 2, firstLegSec: null, firstFor: null, firstFixed: true, status: { t1: 'visited' }, order: ['t3'], history: [snap], x: 'y' };
+  n8n.now = 900000;
+  const p1 = await pub({ a: 'progress', secret: tim.s, channelId: 'chan', track: ptrack, changedAgoMs: 0 });
+  assert.equal(p1.accepted, true);
+  assert.ok(Number.isFinite(p1.at));
+  const got = (await get(lead.s)).progress.chan;
+  assert.equal(got.track.cur, 't2');
+  assert.deepEqual(got.track.order, ['t3']);
+  assert.deepEqual(got.track.history, [{ phase: 'traveling', cur: 't1', from: null, since: 1, firstLegSec: null, firstFor: null, firstFixed: true, status: {}, order: ['t2', 't3'] }]);
+  assert.ok(!/"evil"|"x"|"y"/.test(n8n.table.get('lead').body));
+  assert.deepEqual({ ...(await view()).leader.progress, at: 900000 }, { at: 900000, phase: 'traveling', sung: 1 });
+  // An older tap from the leader does not overwrite the helper's newer one.
+  const old = await pub({ a: 'progress', secret: lead.s, channelId: 'chan', track: { ...ptrack, cur: 't3' }, changedAgoMs: 5000 });
+  assert.equal(old.accepted, false);
+  assert.equal((await get(tim.s)).progress.chan.track.cur, 't2');
+  // The helper is removed on its own; the leader keeps working.
+  assert.equal(await act('helper-remove'), 200);
+  assert.equal((await pub({ a: 'get', secret: tim.s })).state, 'removed');
+  assert.equal((await get(lead.s)).latest.state.routes[0].stops.length, 2);
+  assert.equal(await save(lead.s, [1, 2]).then((r) => r.accepted), true);
+  // Let a different helper ask; approving them replaces only the helper.
+  assert.equal(await act('helper-reopen'), 200);
+  const tim2 = await askRun('Tim two');
+  const req2 = (await view()).requests.find((r) => r.name === 'Tim two');
+  assert.equal(await act('approve', req2.id), 200);
+  assert.equal((await pub({ a: 'get', secret: tim2.s })).state, 'approved');
+  assert.equal((await get(lead.s)).state, 'approved');
+  assert.equal(await act('helper-lock'), 200);
+  assert.equal((await askRun('Tim three')).state, 'closed');
+});
+
+test('run helper: a leader reopen leaves waiting helper requests alone', async () => {
+  const lead = await ask('Lead');
+  await act('approve', (await view()).requests.find((r) => r.name === 'Lead').id);
+  const tim = await pub({ a: 'ask', name: 'Tim', secret: secret(), role: 'run' });
+  assert.equal(tim.state, 'waiting');
+  assert.equal(await act('reopen'), 200);
+  assert.equal((await view()).requests.filter((r) => r.role === 'run').length, 1, 'the helper request stays');
+  assert.equal(await act('decline', (await view()).requests.find((r) => r.role === 'run').id), 200);
+  assert.equal(await act('helper-reopen'), 200);
+  assert.equal((await view()).requests.length, 0);
+  void lead;
 });

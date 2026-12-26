@@ -1,11 +1,15 @@
 // The leader's way in (lead.html): type a name, ask, wait for David. Once this phone is approved the
-// planner itself (index.html) opens, now and every time this link is opened again. Unless David has it
-// open on his host page, every other phone gets the caroling page here and sees nothing about joining.
-import { ENDED, call, newSecret, readAccess, saveAccess } from './access.js';
+// planner itself (index.html) opens, now and every time this link is opened again. The run helper uses
+// the same page at /lead?run: once approved, the run-only page (helper.html) opens instead.
+import { ENDED, call, newSecret, readAccess, readRunAccess, saveAccess, saveRunAccess } from './access.js';
 import { $, toCaroling } from './ui.js';
 import { holdReload } from './reload.js';
 
-const PLANNER = './';
+const RUN = new URLSearchParams(location.search).has('run');
+const PLANNER = RUN ? './helper.html' : './';
+const readMine = RUN ? readRunAccess : readAccess;
+const saveMine = RUN ? saveRunAccess : saveAccess;
+const ROLE = RUN ? { role: 'run' } : {};
 let me = null;
 let timer = null;
 let fails = 0;
@@ -15,7 +19,7 @@ holdReload(() => asking);
 
 function show(id) {
   shown = id;
-  document.title = 'Leader: ask to join (Carol Route)';
+  document.title = RUN ? 'Run helper: ask to join (Carol Route)' : 'Leader: ask to join (Carol Route)';
   for (const x of ['ask', 'wait']) $('#' + x).hidden = x !== id;
   document.documentElement.classList.remove('deciding');
 }
@@ -24,7 +28,7 @@ const ask = (body) => call(body, { signal: AbortSignal.timeout(15000) });
 
 /** Is this phone in already, maybe through another tab? Then nothing here may write over that. */
 function isIn() {
-  me = readAccess() || me;
+  me = readMine() || me;
   if (!me || me.state !== 'approved') return false;
   clearTimeout(timer);
   location.replace(PLANNER);
@@ -33,11 +37,13 @@ function isIn() {
 function keep(more) {
   if (isIn()) return;
   me = { ...me, ...more };
-  if (!saveAccess(me)) $('#ask-error').textContent = 'This browser cannot remember you. Turn off private browsing and try again.';
+  if (!saveMine(me)) $('#ask-error').textContent = 'This browser cannot remember you. Turn off private browsing and try again.';
 }
 
 function showAsk(state) {
-  $('#ask-say').textContent = ENDED[state] || 'Type your name and ask to join. David lets you in, then you add and arrange the houses.';
+  $('#ask-say').textContent = ENDED[state] || (RUN
+    ? 'Type your name and ask to join. David lets you in. Then tap Next house and Undo, pick Go here next, and see the houses and map.'
+    : 'Type your name and ask to join. David lets you in, then you add and arrange the houses.');
   if (shown !== 'ask' && !$('#ask-name').value && me) $('#ask-name').value = me.name || '';
   show('ask');
   later(10000); // closes by itself once someone is let in
@@ -59,11 +65,11 @@ async function check() {
   clearTimeout(timer);
   if (isIn() || asking || document.hidden) return;
   try {
-    const mine = me ? await ask({ a: 'status', secret: me.secret }) : null;
+    const mine = me ? await ask({ a: 'status', secret: me.secret, ...ROLE }) : null;
     if (mine && !mine.ok) throw new Error(mine.error);
     if (asking || (mine && handle(mine))) { fails = 0; return; }
     // Can anyone ask right now? A made-up phone gets "none" only while David has it open.
-    const any = await ask({ a: 'status', secret: newSecret() });
+    const any = await ask({ a: 'status', secret: newSecret(), ...ROLE });
     if (!any.ok || !any.state) throw new Error(any.error);
     fails = 0;
     if (asking || isIn()) return;
@@ -91,7 +97,7 @@ async function onAsk(e) {
   keep({ secret: (me && me.secret) || newSecret(), name, state: 'new' });
   try {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-    const d = await ask({ a: 'ask', name, secret: me.secret });
+    const d = await ask({ a: 'ask', name, secret: me.secret, ...ROLE });
     if (!d.ok) err.textContent = d.error === 'busy' ? 'Too many people are asking right now. Tell David, then try again.' : 'That did not work. Try again.';
     else if (!handle(d)) { if (d.state === 'closed' || d.state === 'removed' || d.state === 'over') toCaroling(); else err.textContent = 'That did not work. Try again.'; }
   } catch { err.textContent = 'No connection. Try again.'; }
@@ -100,6 +106,11 @@ async function onAsk(e) {
   if (shown === 'ask') later(10000);
 }
 
+if (RUN) {
+  document.querySelector('.page-role').textContent = 'Run helper: ask to join';
+  document.querySelector('#ask h1').textContent = 'Help with the run';
+  document.title = 'Run helper: ask to join (Carol Route)';
+}
 $('#ask').addEventListener('submit', onAsk);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
 addEventListener('online', check);

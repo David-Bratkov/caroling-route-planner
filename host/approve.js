@@ -61,8 +61,13 @@ function handCard(houses, where, body) {
   return c;
 }
 function draw(d) {
-  const L = d.leader;
-  $('say').textContent = d.locked ? (L ? 'Locked: only ' + L.name : 'Locked: nobody has access') : 'Open: someone can ask' + (L ? '. ' + L.name + ' stays in until you approve a new phone.' : '');
+  const L = d.leader, H = d.helper;
+  $('say').textContent = d.locked ? (L ? 'Leader: locked, only ' + L.name : 'Leader: locked, nobody has access') : 'Leader: open, someone can ask' + (L ? '. ' + L.name + ' stays in until you approve a new phone.' : '');
+  $('helper-say').textContent = d.helperLocked
+    ? (H ? 'Run helper: locked, only ' + H.name : 'Run helper: locked, nobody')
+    : (H ? 'Run helper: open. ' + H.name + ' stays in until you approve a different phone.' : 'Run helper: open, Tim can ask at the link below.');
+  const hcard = H ? el('div', 'card') : null;
+  if (hcard) hcard.append(el('p', 'ask-name', H.name), el('p', 'hint', 'Run helper since ' + when(H.at) + ', code ' + H.code));
   const same = (a, b) => JSON.stringify(a.map((h) => h.label).sort()) === JSON.stringify(b.map((h) => h.label).sort());
   const cards = [], has = d.list ? d.list.houses : [];
   if (handed) cards.push(el('p', 'card', handed));
@@ -72,16 +77,15 @@ function draw(d) {
     if (d.saved && !(own && same(own, d.saved.houses))) cards.push(handCard(d.saved.houses, 'saved here ' + day(d.saved.at), {}));
   }
   $('hand').replaceChildren(...cards);
-  $('who').replaceChildren();
-  if (L) {
+  $('who').replaceChildren(...[L ? (() => {
     const c = el('div', 'card'), p = L.progress;
-    c.append(el('p', 'ask-name', L.name), el('p', 'hint', 'Has access since ' + when(L.at) + ', code ' + L.code));
+    c.append(el('p', 'ask-name', L.name), el('p', 'hint', 'Leader, has access since ' + when(L.at) + ', code ' + L.code));
     if (p && p.phase !== 'not-started') c.append(el('p', '', (p.phase === 'finished' ? 'Finished, ' : 'Caroling, ') + p.sung + ' sung (' + when(p.at) + ')'));
-    $('who').append(c);
-  }
+    return c;
+  })() : null, hcard].filter(Boolean));
   $('asks').replaceChildren(...d.requests.map((r) => {
     const li = el('li', 'card'), row = el('div', 'ask-row');
-    li.append(el('p', 'ask-name', r.name), el('p', '', 'Asked at ' + when(r.at)));
+    li.append(el('p', 'ask-name', r.name), el('p', '', (r.role === 'run' ? 'Run helper' : 'Leader') + ', asked at ' + when(r.at)));
     const code = el('p', 'ask-code', r.code); code.prepend(el('span', 'hint', 'Code on his phone')); li.append(code);
     row.append(button('btn-primary', 'Approve', 'approve', r.id), button('', 'Decline', 'decline', r.id)); li.append(row);
     return li;
@@ -90,6 +94,9 @@ function draw(d) {
   if (d.locked) acts.push(button('btn-big', L ? 'Let in a different phone' : 'Let someone ask again', 'reopen'));
   else if (L) acts.push(button('btn-big', 'Never mind, stay locked', 'lock'));
   if (L) acts.push(button('btn-big btn-danger-ghost', 'Remove access', 'remove', null, 'Tap again to remove ' + L.name));
+  if (d.helperLocked) acts.push(button('btn-big', H ? 'Let in a different helper' : 'Let a run helper ask', 'helper-reopen'));
+  else if (H) acts.push(button('btn-big', 'Never mind, stay locked for the helper', 'helper-lock'));
+  if (H) acts.push(button('btn-big btn-danger-ghost', 'Remove run helper', 'helper-remove', null, 'Tap again to remove ' + H.name));
   $('acts').replaceChildren(...acts);
   $('list-line').textContent = d.list ? count(has.length) + ', saved ' + day(d.list.at) : 'No houses yet. They show here when the leader adds them.';
   if (!d.list) { $('old').replaceChildren(); return; }
@@ -319,8 +326,10 @@ async function siteVersion() {
 }
 setTimeout(siteVersion, 2000); setInterval(siteVersion, 4 * 60000);
 $('link').textContent = SITE + 'lead';
+$('helper-link').textContent = SITE + 'lead?run';
 $('all-copy').onclick = () => copy($('all-link').textContent, $('all-copy'), 'Link copied');
 $('copy').onclick = () => copy($('link').textContent, $('copy'), 'Link copied');
+$('helper-copy').onclick = () => copy($('helper-link').textContent, $('helper-copy'), 'Link copied');
 findMine().then((x) => { mine = x && x.routes && x.routes[0] && x.routes[0].stops.length ? x : null; load(); });
 addEventListener('hashchange', () => { if (location.hash) location.reload(); });
 signups(); setInterval(() => { if (!document.hidden) load(); }, 4000); document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });

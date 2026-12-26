@@ -73,7 +73,8 @@ def search_people(q, limit=6):
 KEY_FILES = [Path.home() / ".config/job-hub/env", Path.home() / "projects/job-hub/.env"]
 PARSE_PROMPT = """You pull caroling stops out of messy pasted text (text threads, notes, OCR of screenshots).
 Return JSON: {"houses":[{"address":"...","name":"...","earliest":"HH:MM","latest":"HH:MM","note":"...","keepLast":true}]}
-Rules: one entry per distinct street address, except when the SAME address is listed under two DIFFERENT names
+Rules: keep the houses in the same order they appear in the text (the caroling order comes from the list).
+One entry per distinct street address, except when the SAME address is listed under two DIFFERENT names
 (a normal stop and a Fellowship house): return BOTH entries, one per name, and set "keepLast": true on the one
 whose name has "Fellowship" (or on the later one if neither does). "address" = a complete US street address on one line
 (house number, street with direction and suffix, city, state, ZIP when known); fix obvious OCR or typing
@@ -427,19 +428,42 @@ class Leader:
     def _names(state):
         return [{"name": s.get("publicName") or "", "label": s["label"]} for s in state["routes"][0]["stops"]]
 
+    @staticmethod
+    def _role(req):
+        """What a request asked for: 'run' for the run helper, '' for the leader."""
+        try:
+            return "run" if json.loads(req.get("body") or "{}").get("role") == "run" else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _slot(self, rows, key):
+        default = {"rid": key, "hash": "", "state": "open", "name": "", "code": "", "at": 0}
+        return rows.get(key) or default
+
     def view(self, have=""):
         rows = self._rows()
         a = rows["access"]
+        h = self._slot(rows, "helper")
         vs, top = self._lists(rows)
-        out = {"ok": True, "locked": a["state"] == "locked", "leader": None, "list": None, "versions": [{"at": r["ver"], "houses": int(r["code"])} for r in vs],
-               "requests": sorted(({"id": k, "name": r["name"], "code": r["code"], "at": r["at"]} for k, r in rows.items()
-                                   if k.startswith("r:") and r["state"] == "waiting" and a["state"] != "locked"), key=lambda r: r["at"])}
+        reqs = []
+        for k, r in rows.items():
+            if not k.startswith("r:") or r["state"] != "waiting":
+                continue
+            role = self._role(r)
+            if (h if role == "run" else a)["state"] == "locked":
+                continue
+            reqs.append({"id": k, "name": r["name"], "code": r["code"], "at": r["at"], "role": role})
+        out = {"ok": True, "locked": a["state"] == "locked", "leader": None, "helper": None, "helperLocked": h["state"] == "locked",
+               "list": None, "versions": [{"at": r["ver"], "houses": int(r["code"])} for r in vs],
+               "requests": sorted(reqs, key=lambda r: r["at"])}
         out["log"] = rows.get("log", {}).get("state") != "off"
         out["track"] = json.loads(rows["lead"]["body"]) if rows.get("lead") else None
         if a["hash"]:
             seen = rows.get("seen")
             out["seen"] = {"at": seen["at"], **json.loads(seen["body"])} if seen and seen["hash"] == a["hash"] else None
             out["leader"] = {"name": a["name"], "code": a["code"], "at": a["at"], "progress": self._progress(rows)}
+        if h["hash"]:
+            out["helper"] = {"name": h["name"], "code": h["code"], "at": h["at"]}
         if top:
             if self.shown[0] != top["ver"]:
                 self.shown = (top["ver"], json.loads(self._call("read", row={"rid": top["rid"]})["row"]["body"]))
@@ -483,20 +507,35 @@ class Leader:
                     raise Refused("That request is gone.")
                 if do == "decline":
                     return self._set(rid, **{**req, "state": "declined"})
-                if a["state"] == "locked":
-                    raise Refused("Someone already has access.")
-                # This one write lets the new phone in, locks, and shuts out any earlier phone.
-                self._set("access", hash=req["hash"], name=req["name"], code=req["code"], at=now_ms(), state="locked")
+                role = self._role(req)
+                key = "helper" if role == "run" else "access"
+                slot = self._slot(rows, key)
+                if slot["state"] == "locked":
+                    raise Refused("The run helper already has access." if role == "run" else "Someone already has access.")
+                # This one write lets the new phone in, locks that slot, and shuts out the earlier phone there.
+                self._set(key, hash=req["hash"], name=req["name"], code=req["code"], at=now_ms(), state="locked")
                 self._set(rid, **{**req, "state": "approved"})
-                self._removed(rows, a["hash"])
+                self._removed(rows, slot["hash"])
             elif do == "remove":
                 self._removed(rows, a["hash"])  # first, so his page says "removed" and not "someone else leads"
                 self._set("access", hash="", state="locked", at=now_ms())
+            elif do in ("helper-remove", "helper-reopen", "helper-lock"):
+                h = self._slot(rows, "helper")
+                if do == "helper-remove":
+                    self._removed(rows, h["hash"])
+                    self._set("helper", hash="", state="locked", at=now_ms())
+                elif do == "helper-lock":
+                    self._set("helper", **{k: h.get(k, "") for k in ("hash", "name", "code", "at")}, state="locked")
+                else:
+                    self._set("helper", **{k: h.get(k, "") for k in ("hash", "name", "code", "at")}, state="open")
+                    for k, r in rows.items():
+                        if k.startswith("r:") and r["hash"] != h["hash"] and r["state"] != "removed" and self._role(r) == "run":
+                            self._call("del", row={"rid": k})
             elif do in ("reopen", "lock"):
                 self._set("access", **keep, state="open" if do == "reopen" else "locked")
-                if do == "reopen":  # start with an empty waiting list
+                if do == "reopen":  # start with an empty leader waiting list
                     for k, r in rows.items():
-                        if k.startswith("r:") and r["hash"] != a["hash"] and r["state"] != "removed":
+                        if k.startswith("r:") and r["hash"] != a["hash"] and r["state"] != "removed" and self._role(r) != "run":
                             self._call("del", row={"rid": k})
             elif do in ("log-on", "log-off"):
                 self._set("log", state=do[4:], at=now_ms())

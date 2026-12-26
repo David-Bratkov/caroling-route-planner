@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 const [src, out] = process.argv.slice(2).map((x) => resolve(x));
-const PAGES = ['index.html', 'display.html', 'go.html', 'lead.html', 'signup.html', 'qr.html', 'manifest.webmanifest', 'favicon.ico', '404.html'];
+const PAGES = ['index.html', 'helper.html', 'display.html', 'go.html', 'lead.html', 'signup.html', 'qr.html', 'manifest.webmanifest', 'favicon.ico', '404.html'];
 const FOLDERS = ['css', 'js', 'vendor', 'icons', 'assets'];
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

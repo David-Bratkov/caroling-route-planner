@@ -80,5 +80,9 @@ export const carolLink = (code) => (/^(localhost|127\.0\.0\.1)$/i.test(location.
   ? new URL('display.html?c=' + encodeURIComponent(code), location.href).href
   : `${SITE}${WORD}#${code}`);
 
-/** From the planner to the caroling page, for a phone that is not the leader's. */
-export const toCaroling = () => location.replace(new URL(location.origin === new URL(SITE).origin ? WORD : 'display.html', new URL('./', location.href)));
+/** From the planner to the caroling page, for a phone that is not the leader's. With a route's code, its live page opens directly. */
+export const toCaroling = (code) => {
+  const u = new URL(location.origin === new URL(SITE).origin ? WORD : 'display.html', new URL('./', location.href));
+  if (code && /^[A-Za-z0-9_-]{20}$/.test(code)) u.hash = code;
+  return location.replace(u);
+};

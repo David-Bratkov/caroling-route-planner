@@ -62,13 +62,37 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const tok = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v);
 const age = (v, now) => (typeof v === 'number' && Number.isFinite(v) ? now - Math.max(0, v) : 0); // 0: not known
 
-/** Keep only the known fields of the run progress, or null. */
-function cleanTrack(t) {
+/** One saved step of a run (history): known fields only, or null. */
+function cleanSnap(t) {
   const st = t && t.status;
-  if (!t || !['not-started', 'traveling', 'at-stop', 'finished'].includes(t.phase) || !tok(t.cur) || !st || typeof st !== 'object') return null;
+  if (!t || !['not-started', 'traveling', 'at-stop', 'finished'].includes(t.phase) || !tok(t.cur) || !st || typeof st !== 'object' || Array.isArray(st)) return null;
   const keys = Object.keys(st);
   if (keys.length > 300 || !keys.every((k) => tok(k) && (st[k] === 'visited' || st[k] === 'skipped'))) return null;
-  return { phase: t.phase, cur: t.cur, from: tok(t.from) ? t.from : null, since: num(t.since) || 0, firstLegSec: num(t.firstLegSec), firstFor: tok(t.firstFor) ? t.firstFor : null, firstFixed: t.firstFixed === true, status: { ...st }, history: [] };
+  const order = Array.isArray(t.order) ? Array.from(new Set(t.order.filter(tok))).slice(0, 300) : [];
+  return { phase: t.phase, cur: t.cur, from: tok(t.from) ? t.from : null, since: num(t.since) || 0, firstLegSec: num(t.firstLegSec), firstFor: tok(t.firstFor) ? t.firstFor : null, firstFixed: t.firstFixed === true, status: { ...st }, ...(order.length ? { order } : {}) };
+}
+
+/** Keep only the known fields of the run progress (order and up to 20 Undo steps too), or null. */
+function cleanTrack(t) {
+  const base = cleanSnap(t);
+  if (!base) return null;
+  const history = Array.isArray(t.history) ? t.history.map(cleanSnap).filter(Boolean).slice(-20) : [];
+  return { ...base, history };
+}
+
+/** The role a request asked for: 'run' for the run helper, '' for the leader. */
+function roleOf(r) {
+  try { return (JSON.parse((r && r.body) || '{}') || {}).role === 'run' ? 'run' : ''; } catch { return ''; }
+}
+
+/** Newest progress wins; the reply says when it was taken so both phones can tell newer from older. */
+function saveProgress(at, b, now, hash) {
+  const track = cleanTrack(b.track);
+  if (!track || !tok(b.channelId)) return no('bad request');
+  const when = age(b.changedAgoMs, now);
+  const old = at.lead && at.lead.body ? JSON.parse(at.lead.body) : null;
+  if (old && old.channelId === b.channelId && Number(at.lead.at) > when) return say({ ok: true, state: 'approved', accepted: false, at: Number(at.lead.at) });
+  return say({ ok: true, state: 'approved', accepted: true, at: when }, 'set', row('lead', { hash, at: when, body: JSON.stringify({ channelId: b.channelId, track }) }));
 }
 
 /** Keep only the known fields of a list (one route, 1 to 300 houses), or null. */
@@ -187,7 +211,7 @@ function decide({ owner, body, headers, rows, now, memory = {} }) {
     if (b.a === 'link') return followLink(b.url, now, memory);
     if (b.a === 'read') return at[rid] ? say({ ok: true, row: row(rid, at[rid]) }) : no('not found');
     if (b.a === 'del' && /^log:[0-9a-f]{10}-\d{1,5}$/.test(rid)) return say({ ok: true }, 'del', row(rid));
-    if (typeof rid !== 'string' || !/^(access|log|r:[0-9a-f]{64})$/.test(rid)) return no('bad row');
+    if (typeof rid !== 'string' || !/^(access|helper|log|r:[0-9a-f]{64})$/.test(rid)) return no('bad row');
     if (b.a === 'set') return say({ ok: true }, 'set', row(rid, b.row));
     if (b.a === 'del') return say({ ok: true }, 'del', row(rid));
     return no('not found');
@@ -200,7 +224,9 @@ function decide({ owner, body, headers, rows, now, memory = {} }) {
   const rid = 'r:' + hash;
   const mine = at[rid];
   const access = at.access || row('access', { state: 'open' });
+  const helper = at.helper || row('helper', { state: 'open' });
   const inside = !!access.hash && access.hash === hash;
+  const helping = !inside && !!helper.hash && helper.hash === hash;
 
   if (inside) {
     if (b.a === 'ask' || b.a === 'status') return say({ ok: true, state: 'approved' });
@@ -219,17 +245,22 @@ function decide({ owner, body, headers, rows, now, memory = {} }) {
       return v ? say({ ok: true, state: 'approved', version: opened(v), latestId: Number((current(rows) || v).ver) }) : no('gone');
     }
     if (b.a === 'save') return saveList(rows, b, now, false);
-    if (b.a === 'progress') {
-      const track = cleanTrack(b.track);
-      if (!track || !tok(b.channelId)) return no('bad request');
-      const when = age(b.changedAgoMs, now);
-      const old = at.lead && at.lead.body ? JSON.parse(at.lead.body) : null;
-      if (old && old.channelId === b.channelId && Number(at.lead.at) > when) return say({ ok: true, state: 'approved', accepted: false });
-      return say({ ok: true, state: 'approved', accepted: true }, 'set', row('lead', { hash, at: when, body: JSON.stringify({ channelId: b.channelId, track }) }));
-    }
+    if (b.a === 'progress') return saveProgress(at, b, now, hash);
     return no('bad request');
   }
-  if (access.state === 'locked') return say({ ok: true, state: mine && mine.state === 'removed' ? 'removed' : 'closed' });
+  // The run helper (Tim's phone): controls the run only, never the list.
+  if (helping) {
+    if (b.a === 'ask' || b.a === 'status') return say({ ok: true, state: 'approved' });
+    if (b.a === 'get') {
+      const lead = at.lead && at.lead.body ? JSON.parse(at.lead.body) : null;
+      return say({ ok: true, state: 'approved', now, latest: opened(current(rows)), progress: lead ? { [lead.channelId]: { at: Number(at.lead.at), track: lead.track } } : {} });
+    }
+    if (b.a === 'pass') return livePass(b.topic, now);
+    if (b.a === 'progress') return saveProgress(at, b, now, hash);
+    return no('not allowed');
+  }
+  const slot = b.role === 'run' ? helper : access;
+  if (slot.state === 'locked') return say({ ok: true, state: mine && mine.state === 'removed' ? 'removed' : 'closed' });
   if (b.a !== 'ask') return say(mine ? { ok: true, state: mine.state, code: mine.code } : { ok: true, state: 'none' });
 
   if (mine && mine.state === 'waiting') return say({ ok: true, state: 'waiting', code: mine.code });
@@ -240,6 +271,7 @@ function decide({ owner, body, headers, rows, now, memory = {} }) {
   const waiting = asks.filter((r) => r.state === 'waiting');
   if (waiting.length >= 10 || asks.length >= 100 || asks.filter((r) => now - r.at < 3600e3).length >= 30 || (ip && waiting.filter((r) => r.ip === ip).length >= 3)) return no('busy');
   const code = String(1000 + (parseInt(hash.slice(0, 8), 16) % 9000));
-  return say({ ok: true, state: 'waiting', code }, 'set', row(rid, { hash, name, code, state: 'waiting', at: now, ip }));
+  const role = b.role === 'run' ? 'run' : '';
+  return say({ ok: true, state: 'waiting', code }, 'set', row(rid, { hash, name, code, state: 'waiting', at: now, ip, body: role ? JSON.stringify({ role }) : '' }));
 }
 // n8n part

@@ -11,15 +11,16 @@ import { newChannelId, newStopToken } from './live.js';
 import * as store from './store.js';
 import './intake.js';
 import { SAMPLE_ROUTE } from './sample.js';
-import { mountRun, runActive, loadProgress } from './run.js';
+import { mountRun, runActive, loadProgress, startStamp } from './run.js';
 import { holdReload } from './reload.js';
 import { createSync, packState, versionDate } from './sync.js';
+import { createRunShared } from './runshared.js';
 import { call, fetchSignups, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
 import { callBox, createPhonebook, showCalls } from './phonebook.js';
 import { mergeSignups, sameHome } from './signups.js';
 import { createInbox, homeText, keepDecisions, waitingText } from './signup-inbox.js';
 import { createRouteMap } from './map.js';
-import { canCarryOn, keepLastStop, movableSlots, moveBy, moveFirst, moveTo, pinKeepLast } from './order.js';
+import { canCarryOn, keepLastStop, movableSlots, moveBy, moveFirst, moveTo, orderFromList, pinKeepLast } from './order.js';
 import { PRIVATE } from './config.js';
 import { qrCode } from './qr.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, carolLink, toCaroling } from './ui.js';
@@ -225,10 +226,41 @@ function buildTrip(route) {
   };
 }
 
+/** The run started at `at`: the route's date and start time become that Pacific moment, and its times recompute. */
+function stampRouteStart(route, at) {
+  if (!route || !Number.isFinite(at)) return;
+  const { date, time } = startStamp(at);
+  if (route.date === date && route.time === time) return;
+  route.date = date;
+  route.time = time;
+  planMemo = null;
+  bestMemo = null;
+  persist();
+}
+
 function ensureRun(route) {
   const root = $('#run');
   if (!root) return null;
-  if (!run) run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, phones: (tok) => { const r = activeRoute(); return phonesOf(r && r.stops.find((s) => s.token === tok)); }, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); if (activity) activity.look(); } });
+  if (!run) {
+    const a = readAccess();
+    const secret = a && a.state === 'approved' ? a.secret : '';
+    const shared = secret && !VIEW && route.channelId ? createRunShared({ secret, channelId: route.channelId, onEnded: () => accessEnded('removed', secret) }) : undefined;
+    run = mountRun(root, {
+      trip: buildTrip(route), viewOnly: !!VIEW, shared,
+      phones: (tok) => { const r = activeRoute(); return phonesOf(r && r.stops.find((s) => s.token === tok)); },
+      onPlan: () => { location.hash = '#admin'; },
+      onStart: ({ at }) => stampRouteStart(activeRoute(), at),
+      onChange: (prog) => {
+        const r = activeRoute();
+        const t = r && prog && prog.leader && prog.track;
+        // A Start from the run helper's phone arrives as a fresh shared run: stamp this route too.
+        if (t && t.phase === 'traveling' && !t.history.length && !Object.keys(t.status).length && !t.from && r.stops.length && t.cur === r.stops[0].token) stampRouteStart(r, t.since);
+        renderAdmin();
+        if (sync) sync.poke();
+        if (activity) activity.look();
+      },
+    });
+  }
   return run;
 }
 
@@ -642,14 +674,16 @@ async function placeMany(route, added) {
 }
 
 /**
- * Look up several houses and put each at its best spot (used by intake.js).
- * houses: [{ address, name, latest, anyway }]. Returns { added, failed, already }, lists of those same
+ * Look up several houses from a pasted or uploaded list and set the route to the list's order (used by intake.js).
+ * The order is not re-solved: the route keeps the list's order and the arrival times are computed for it.
+ * houses: [{ address, name, latest, anyway }]. Returns { added, failed, already, ordered }, lists of those same
  * objects (already: on the list before, not added again). A house whose number is not on the map fails once, then goes in when sent again (anyway).
+ * Once a run is underway the list's order only applies to the houses not yet visited.
  */
 export async function addHouses(houses, onProgress = () => {}) {
   const route = activeRoute();
-  const added = [], failed = [], already = [], stops = [];
-  if (!route || bulkBusy) return { added, failed: houses.slice(), already, busy: bulkBusy };
+  const added = [], failed = [], already = [], stops = [], listed = [];
+  if (!route || bulkBusy) return { added, failed: houses.slice(), already, ordered: false, busy: bulkBusy };
   bulkBusy = true;
   try {
     for (let i = 0; i < houses.length; i++) {
@@ -662,9 +696,11 @@ export async function addHouses(houses, onProgress = () => {}) {
       x.maybe = false;
       if (place && !x.anyway && !onList(route, place) && maybeOn(route, place)) { x.maybe = true; x.anyway = x.address; place = null; }
       const twin = place && onList(route, place, !!x.keepLast);
-      if (twin) already.push(x);
+      if (twin) { already.push(x); if (!listed.includes(twin)) listed.push(twin); }
       else if (place) {
-        stops.push(pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '', ...(x.keepLast ? { keepLast: true } : {}) }));
+        const s = pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '', ...(x.keepLast ? { keepLast: true } : {}) });
+        stops.push(s);
+        listed.push(s);
         added.push(x);
         notKept = !store.save(state); // on this phone right away, in case it closes the page before the last one
         renderStops();
@@ -672,10 +708,15 @@ export async function addHouses(houses, onProgress = () => {}) {
       const wait = 1000 - (Date.now() - t0);
       if (i < houses.length - 1 && wait > 0) await sleep(wait); // one lookup per second
     }
+    const before = route.stops.slice();
+    route.stops = orderFromList(route.stops, listed, runTrack(route));
+    const reordered = route.stops.some((s, i) => s !== before[i]);
     persist();
-    if (stops.length) await placeMany(route, stops);
+    if (stops.length) await ensureMatrix(route).catch(() => {});
+    if (stops.length || reordered) afterChange(route);
+    const ordered = listed.length > 0 && (stops.length > 0 || reordered);
+    return { added, failed, already, ordered };
   } finally { bulkBusy = false; }
-  return { added, failed, already };
 }
 
 // ================================================================== plan screen
@@ -725,6 +766,8 @@ function renderStops() {
     const handle = el('button', { type: 'button', class: 'handle', 'aria-label': `Reorder ${nm}. Drag, or use the up and down arrow keys.`, dataset: { act: 'handle' } });
     handle.innerHTML = GRIP;
     list.append(el('li', { class: `stop${open ? ' open' : ''}`, dataset: { id: s.id } },
+      el('button', { type: 'button', class: 'swipe-del', tabindex: '-1', 'aria-hidden': 'true', 'aria-label': `Delete ${nm}`, dataset: { act: 'del' } }, 'Delete'),
+      el('div', { class: 'swipe-wrap' },
       el('div', { class: 'stop-row' },
         el('button', { type: 'button', class: 'stop-main', 'aria-expanded': String(open), 'aria-controls': `sp-${s.id}`, dataset: { act: 'toggle' } },
           el('span', { class: 'stop-n' }, `${i + 1}`),
@@ -753,6 +796,7 @@ function renderStops() {
           el('button', { type: 'button', class: 'btn', dataset: { act: 'copy' } }, 'Copy address'),
           el('button', { type: 'button', class: 'btn btn-danger-ghost', 'aria-label': `Delete ${nm}`, dataset: { act: 'del' } }, 'Delete house'),
         ),
+      ),
       ),
     ));
   });
@@ -873,6 +917,7 @@ function goHereNext(route, stop) {
   const before = route.stops.slice();
   expandedId = null;
   if (!reorder(route, moveFirst(route.stops, runTrack(route), stop.id), stop.id)) { renderStops(); refreshPlan(); return; }
+  if (run) run.rememberOrder(stop.token); // the run helper's phone sees the pick too
   toast(`Next: ${stopName(stop)}`, { action: 'Undo', onAction: () => {
     const r = activeRoute();
     r.stops = [...before.filter((s) => r.stops.includes(s)), ...r.stops.filter((s) => !before.includes(s))];
@@ -1030,6 +1075,128 @@ function setupDrag() {
       if (nh) nh.focus();
     }
   });
+}
+
+// ------------------------------------------------------------------ swipe a house to delete it
+// Swipe right on a house row: the row slides, a red Delete shows behind it. Past 40% of the row
+// it is deleted (Undo in the toast); a shorter swipe settles open so Delete can be tapped.
+// Sung and current houses snap back. touch-action: pan-y leaves vertical scrolling and the drag
+// handle (.handle, touch-action: none) alone; the direction lock starts only on a clear sideways move.
+
+function setupSwipe() {
+  const list = $('#stop-list');
+  if (!list) return;
+  const REST = 92;
+  const OPEN_THRESHOLD = 36;
+  let d = null, openLi = null, suppress = false;
+
+  const closeOpen = (animate = true) => {
+    if (!openLi) return;
+    const w = $('.swipe-wrap', openLi);
+    if (w) {
+      w.style.transition = animate ? '' : 'none';
+      w.style.transform = '';
+    }
+    openLi.classList.remove('swipe-open');
+    openLi = null;
+  };
+  const snapBack = (li, wrap, to = '') => {
+    wrap.style.transition = '';
+    wrap.style.transform = to;
+    li.classList.remove('swiping');
+    if (!to) { li.classList.remove('swipe-open'); if (openLi === li) openLi = null; }
+  };
+
+  document.addEventListener('pointerdown', (e) => {
+    if (openLi && !openLi.isConnected) openLi = null;
+    if (!openLi || !e.target.closest) return;
+    if (!openLi.contains(e.target)) closeOpen();
+  }, true);
+
+  list.addEventListener('pointerdown', (e) => {
+    if (d) return;
+    const li = e.target.closest('li.stop');
+    if (!li || !list.contains(li)) return;
+    if (e.target.closest('.handle') || e.target.closest('.stop-panel')) return;
+    if (e.target.closest('.swipe-del')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const wrap = $('.swipe-wrap', li);
+    if (!wrap) return;
+    const route = activeRoute();
+    const idx = route ? route.stops.findIndex((s) => s.id === li.dataset.id) : -1;
+    if (idx < 0) return;
+    const wasOpen = openLi === li;
+    d = {
+      li, wrap, pid: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, locked: false,
+      restricted: li.classList.contains('sung') || li.classList.contains('now'),
+      w: li.clientWidth, startOpen: wasOpen ? REST : 0, wasOpen,
+    };
+  });
+
+  list.addEventListener('pointermove', (e) => {
+    if (!d || e.pointerId !== d.pid) return;
+    const rawX = e.clientX - d.x0, rawY = e.clientY - d.y0;
+    if (!d.locked) {
+      if (Math.abs(rawX) < 8 && Math.abs(rawY) < 8) return;
+      if (Math.abs(rawX) > 8 && Math.abs(rawX) > Math.abs(rawY) * 1.5) {
+        d.locked = true;
+        if (openLi && openLi !== d.li) closeOpen();
+        try { d.li.setPointerCapture(d.pid); } catch { /* old browsers */ }
+        d.wrap.style.transition = 'none';
+        d.li.classList.add('swiping');
+      } else if (Math.abs(rawY) > 8 && Math.abs(rawY) > Math.abs(rawX)) {
+        d = null; // vertical: let the page scroll
+        return;
+      } else return;
+    }
+    e.preventDefault();
+    const x = Math.max(0, Math.min(d.w * 0.9, rawX + d.startOpen));
+    d.dx = x;
+    d.wrap.style.transform = `translateX(${x}px)`;
+  }, { passive: false });
+
+  const end = (e, cancelled) => {
+    if (!d || e.pointerId !== d.pid) return;
+    const { li, wrap, restricted, w, locked, dx, wasOpen } = d;
+    d = null;
+    try { li.releasePointerCapture(e.pointerId); } catch { /* old browsers */ }
+    li.classList.remove('swiping');
+    if (!locked) {
+      if (wasOpen && e.type === 'pointerup') {
+        suppress = true;
+        setTimeout(() => { suppress = false; }, 80);
+        closeOpen();
+      }
+      return;
+    }
+    suppress = true;
+    setTimeout(() => { suppress = false; }, 80);
+    if (cancelled || restricted) { snapBack(li, wrap, wasOpen ? `translateX(${REST}px)` : ''); return; }
+    const route = activeRoute();
+    const idx = route ? route.stops.findIndex((s) => s.id === li.dataset.id) : -1;
+    if (dx > w * 0.4 && idx >= 0) {
+      if (openLi === li) openLi = null;
+      deleteStop(route, idx);
+      return;
+    }
+    if (dx > OPEN_THRESHOLD) {
+      wrap.style.transition = '';
+      wrap.style.transform = `translateX(${REST}px)`;
+      li.classList.add('swipe-open');
+      openLi = li;
+    } else {
+      snapBack(li, wrap, '');
+    }
+  };
+  list.addEventListener('pointerup', (e) => end(e, false));
+  list.addEventListener('pointercancel', (e) => end(e, true));
+
+  list.addEventListener('click', (e) => {
+    if (!suppress) return;
+    suppress = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
 }
 
 // ------------------------------------------------------------------ map tab (js/map.js draws it)
@@ -1232,6 +1399,7 @@ function showView() {
   setHdr();
   if (v === 'admin') renderAdmin();
   if (v === 'run') showNow(route);
+  else if (route && sync && validStops(route).length && !run) ensureRun(route); // keep the run in step with the helper's phone
   if (v === 'compare') renderCompareHead();
   window.scrollTo(0, 0);
   const now = v === 'admin' && !mapTab() && !VIEW && $('#stop-list li.now');
@@ -1329,7 +1497,7 @@ function accessEnded(why, secret) {
   if (route) { try { localStorage.removeItem('carolroute.go.' + route.channelId); } catch { /* ignore */ } }
   if (saved) { state = store.emptyState(); theRoute(); try { localStorage.removeItem('carolroute.sync'); } catch { /* ignore */ } }
   persist();
-  toCaroling(); // asking again is at /lead, which also says why it ended
+  toCaroling(route && route.channelId); // the carolers' live page for this route; asking again is at /lead
 }
 
 /** Houses that were on this phone before it became the leader's: offer them, never drop them silently. */
@@ -1591,6 +1759,7 @@ function wire() {
   on('#stop-list', 'click', onStopListEvent);
   on('#stop-list', 'change', onStopListEvent);
   setupDrag();
+  setupSwipe();
   on('#run-compare', 'click', runCompare);
 
   on('#map-earlier', 'click', () => movePicked(-1));

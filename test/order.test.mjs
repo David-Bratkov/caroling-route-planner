@@ -1,7 +1,7 @@
 // Order rules used by the list, the map tab and the run (js/order.js). No browser needed.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { keepLastStop, movableSlots, moveBy, moveFirst, moveTo, pinKeepLast } from '../js/order.js';
+import { keepLastStop, movableSlots, moveBy, moveFirst, moveTo, orderFromList, pinKeepLast } from '../js/order.js';
 import { solveRoute, suggestInsertion } from '../js/optimize.js';
 import { packState } from '../js/sync.js';
 
@@ -86,4 +86,17 @@ test('Keep last is saved with the house for sync', () => {
   const stops = packState(s).routes[0].stops;
   assert.equal(stops[0].keepLast, true);
   assert.ok(!('keepLast' in stops[1]));
+});
+
+test('orderFromList puts listed houses in list order, unlisted after them, kept last, sung and current fixed', () => {
+  const pick = (stops, ids) => ids.map((id) => stops.find((s) => s.id === id));
+  const a = list('abcde');
+  a[4].keepLast = true;
+  assert.equal(str(orderFromList(a, pick(a, ['d', 'b', 'a', 'e']))), 'dbace', 'kept house stays last, listed order otherwise');
+  const t = run('c', 'a');
+  const b = list('abcde');
+  const moved = orderFromList(b, pick(b, ['e', 'b', 'a', 'd']), t);
+  assert.equal(str(moved), 'adceb', 'a sung and c current stay put; e, b, d take the next slots, then wrap before c');
+  const again = orderFromList(b, pick(b, ['e', 'c', 'd', 'b']), t);
+  assert.equal(str(again), 'abced', 'only unvisited houses follow the list, in list order');
 });
