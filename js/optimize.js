@@ -77,7 +77,7 @@ function prepare(input) {
   for (let i = 0; i < n; i++) if (i !== start && i !== end) middles.push(i);
 
   return {
-    n, start, end, objective, t0, svc, earliest, latest, hasWindows,
+    n, start, end, ignoreEnd: !!(input.ignoreEndLeg && end != null), objective, t0, svc, earliest, latest, hasWindows,
     travelMs, legDist, legObj, hasDist: !!dist, middles,
     timeObj: objective === 'time',
   };
@@ -85,11 +85,12 @@ function prepare(input) {
 
 // Cost of a full order (array of stop indices, starting at start). Fast path.
 function costOfOrder(ctx, order) {
-  const { n, travelMs, legObj, svc, earliest, latest, timeObj, t0 } = ctx;
+  const { n, travelMs, legObj, svc, earliest, latest, timeObj, t0, ignoreEnd, end } = ctx;
   let t = t0;
   let extra = 0;
   for (let p = 1; p < order.length; p++) {
     const i = order[p - 1], j = order[p];
+    if (ignoreEnd && p === order.length - 1 && j === end) break; // the drive to the kept house does not count
     const k = i * n + j;
     let tr = travelMs[k];
     if (tr !== tr) { tr = 0; extra += UNREACHABLE_PENALTY; }
@@ -211,7 +212,7 @@ function solveExact(ctx) {
     if (!list) continue;
     for (const lab of list) {
       let t = lab.t, x = lab.x;
-      if (end != null) [t, x] = extend(t, x, middles[a], end);
+      if (end != null && !ctx.ignoreEnd) [t, x] = extend(t, x, middles[a], end);
       const c = timeObj ? x + (t - t0) / 1000 : x;
       if (c < bestCost - EPS) { bestCost = c; best = lab; }
     }
@@ -451,7 +452,10 @@ export function suggestInsertion(input, order, newStop, opts = {}) {
   const hasEnd = ctx.end != null && base.length > 1 && base[base.length - 1] === ctx.end;
   const lastGap = hasEnd ? base.length - 1 : base.length; // never after the fixed end
   const after = Number.isInteger(opts.after) ? Math.max(0, opts.after) : 0;
-  const lateCountOf = (r) => r.timeline.filter((t) => t.late).length;
+  const tl = (r) => (ctx.ignoreEnd && r.timeline.length > 1 ? r.timeline.slice(0, -1) : r.timeline);
+  const lateCountOf = (r) => tl(r).filter((t) => t.late).length;
+  const lateSecOf = (r) => tl(r).reduce((n, t) => n + t.lateSec, 0);
+  const finishOf = (r) => (ctx.ignoreEnd && r.timeline.length > 1 ? r.timeline[r.timeline.length - 2].depart : r.finishTime);
   const b = buildResult(ctx, base, 'given');
   const baseLate = lateCountOf(b);
   const out = [];
@@ -460,9 +464,9 @@ export function suggestInsertion(input, order, newStop, opts = {}) {
     const r = buildResult(ctx, o, 'given');
     out.push({
       position: p,
-      addedSec: (r.finishTime - b.finishTime) / 1000,
+      addedSec: (finishOf(r) - finishOf(b)) / 1000,
       lateChange: lateCountOf(r) - baseLate,
-      lateSecChange: r.totalLateSec - b.totalLateSec,
+      lateSecChange: lateSecOf(r) - lateSecOf(b),
       cost: r.cost,
       order: o,
     });

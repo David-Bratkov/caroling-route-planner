@@ -6,13 +6,19 @@ import { readFileSync } from 'node:fs';
 const src = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
 const cut = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a); assert.ok(a >= 0 && b > a, from); return src.slice(a, b).replaceAll('export ', '').replaceAll('import.meta.url', "'http://x.invalid/js/'"); };
 
-function app(findHouse) {
-  const saves = [], route = { stops: [] };
+function app(findHouse, opts = {}) {
+  const saves = [], route = { stops: opts.stops || [] };
   const code = cut('const MAPS_LINK', '// ================================================================== adding houses')
     + cut('export async function addHouses', '// ================================================================== plan screen');
+  const onList = opts.onList || ((r, p) => r.stops.find((s) => s.label === p.label) || null);
+  const pushStop = opts.pushStop || ((r, p, extra = {}) => {
+    const s = { ...p, ...extra };
+    if (s.keepLast) r.stops.push(s); else r.stops.push(s);
+    return s;
+  });
   const names = { findHouse, route, saves,
-    store: { save: (s) => { saves.push(s.stops.length); return true; } }, activeRoute: () => route, biasPoint: () => null, onList: () => null, maybeOn: () => null,
-    pushStop: (r, p) => { r.stops.push(p); return p; }, renderStops() {}, persist() {}, placeMany: async () => {}, sleep: async () => {}, readAccess: () => null };
+    store: { save: (s) => { saves.push(s.stops.length); return true; } }, activeRoute: () => route, biasPoint: () => null, onList, maybeOn: () => null,
+    pushStop, renderStops() {}, persist() {}, placeMany: async () => {}, sleep: async () => {}, readAccess: () => null };
   const api = new Function(...Object.keys(names), `let bulkBusy = false, notKept = false, sync = null; const state = route;\n${code}\nreturn { addHouses, lookupAny };`)(...Object.values(names));
   return { ...api, route, saves };
 }
@@ -33,4 +39,26 @@ test('every house is kept on the phone as soon as it is found', async () => {
   const a = app(async (t) => ({ label: t, lat: 45, lng: -122 }));
   await a.addHouses([house('1 Fake St'), house('2 Fake St'), house('3 Fake St')]);
   assert.deepEqual(a.saves, [1, 2, 3]);
+});
+
+test('a duplicate address goes in when one of the two is Keep last', async () => {
+  const find = async (t) => ({ label: t, lat: 45, lng: -122 });
+  const kept = { label: '7211 SE Terrace Trails Dr', lat: 45, lng: -122, keepLast: true, publicName: 'Fellowship Mindra’s House' };
+  const a = app(find, { stops: [kept] });
+  const r = await a.addHouses([{ address: '7211 SE Terrace Trails Dr', name: 'Mindra' }]);
+  assert.equal(r.added.length, 1);
+  assert.equal(r.already.length, 0);
+  assert.equal(a.route.stops.length, 2);
+  // The same again, now neither is Keep last (the twin is no longer kept) is refused.
+  a.route.stops[0].keepLast = false;
+  const again = await a.addHouses([{ address: '7211 SE Terrace Trails Dr', name: 'Mindra' }]);
+  assert.equal(again.added.length, 0);
+  assert.equal(again.already.length, 1);
+  // A new house that is itself Keep last goes in next to the plain one.
+  const b = app(find, { stops: [{ label: '7211 SE Terrace Trails Dr', lat: 45, lng: -122, publicName: 'Mindra' }] });
+  const second = await b.addHouses([{ address: '7211 SE Terrace Trails Dr', name: 'Fellowship Mindra’s House', keepLast: true }]);
+  assert.equal(second.added.length, 1);
+  assert.equal(b.route.stops.length, 2);
+  assert.equal(b.route.stops[1].keepLast, true);
+  assert.equal(b.route.stops[1].label, '7211 SE Terrace Trails Dr');
 });

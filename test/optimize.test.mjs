@@ -329,6 +329,33 @@ test('suggestInsertion never goes after a fixed end and respects opts.after', ()
   assert.equal(underway[0].position, 3);
 });
 
+test('ignoreEndLeg: the drive to the kept last house does not change the order or the insert suggestion', () => {
+  // Order 0,1,2 then end; new stop 3 sits at 2, but far from end.
+  const D = Array.from({ length: 5 }, () => Array(5).fill(0));
+  const set = (a, b, m) => { D[a][b] = D[b][a] = m * 60; };
+  set(0, 1, 10); set(0, 2, 20); set(0, 3, 21); set(0, 4, 30);
+  set(1, 2, 10); set(1, 3, 11); set(1, 4, 20);
+  set(2, 3, 1); set(2, 4, 10);
+  set(3, 4, 1000);
+  const base = { durations: D, start: 0, startTime: T0, serviceSec: 0 };
+  const fixed = { ...base, end: 4 };
+  // Without the flag, the huge drive 3 -> 4 pushes 3 before 2.
+  assert.deepEqual(solveRoute(fixed).order, [0, 1, 3, 2, 4]);
+  const ignored = { ...fixed, ignoreEndLeg: true };
+  assert.deepEqual(solveRoute(ignored).order, [0, 1, 2, 3, 4]); // end leg ignored: 3 last before the kept house
+  const s = suggestInsertion(ignored, [0, 1, 2, 4], 3, { limit: 3 });
+  assert.equal(s[0].position, 3);
+  assert.equal(s[0].order.at(-1), 4);
+  assert.equal(s[0].addedSec, 60);
+  assert.equal(s[0].cost, 1260);
+  // Changing the drive into the kept house changes nothing when the flag is on.
+  const D2 = D.map((r) => r.slice());
+  for (let i = 0; i < 5; i++) { D2[i][4] = D2[4][i] = 5; }
+  D2[3][4] = D2[4][3] = 1000;
+  const s2 = suggestInsertion({ ...ignored, durations: D2 }, [0, 1, 2, 4], 3, { limit: 3 });
+  assert.deepEqual(s2.map((o) => [o.position, o.addedSec, o.cost]), s.map((o) => [o.position, o.addedSec, o.cost]));
+});
+
 test('suggestInsertion handles an empty route and a single gap', () => {
   const D = lineMatrix([0, 15]);
   const s = suggestInsertion({ durations: D, start: 0, startTime: T0, serviceSec: 0 }, [0], 1);

@@ -72,13 +72,15 @@ def search_people(q, limit=6):
 
 KEY_FILES = [Path.home() / ".config/job-hub/env", Path.home() / "projects/job-hub/.env"]
 PARSE_PROMPT = """You pull caroling stops out of messy pasted text (text threads, notes, OCR of screenshots).
-Return JSON: {"houses":[{"address":"...","name":"...","earliest":"HH:MM","latest":"HH:MM","note":"..."}]}
-Rules: one entry per distinct street address. "address" = a complete US street address on one line
+Return JSON: {"houses":[{"address":"...","name":"...","earliest":"HH:MM","latest":"HH:MM","note":"...","keepLast":true}]}
+Rules: one entry per distinct street address, except when the SAME address is listed under two DIFFERENT names
+(a normal stop and a Fellowship house): return BOTH entries, one per name, and set "keepLast": true on the one
+whose name has "Fellowship" (or on the later one if neither does). "address" = a complete US street address on one line
 (house number, street with direction and suffix, city, state, ZIP when known); fix obvious OCR or typing
 errors and abbreviations, but never invent a house number or street. Copy a house number exactly as written,
 except a 7-digit number whose first two digits repeat ("1212345" has a glued "12" and is "12345"). Write street
-names in full (write "Mount" in a street name, not "Mt"). If the same address is listed more than once, return
-it once with the fuller name (the longer of the two names). Drop heading lines like "Caroling"
+names in full (write "Mount" in a street name, not "Mt"). If the same address is listed again under the same (or
+just a fuller) name, return it once with the fuller name (the longer of the two names). Omit "keepLast" unless true. Drop heading lines like "Caroling"
 and trailing ", United States". If city/state are missing assume the
 Portland, Oregon metro area only when the street clearly fits it, otherwise leave them off.
 Include Google/Apple Maps links as their own entries with the URL as "address".
@@ -99,32 +101,39 @@ def deepseek_key():
     return ""
 
 
+def split_names(a, b):
+    """Two names on the same address are two stops only when both are real names, or one says Fellowship."""
+    a, b = re.sub(r"\s+", " ", (a or "").strip().lower()), re.sub(r"\s+", " ", (b or "").strip().lower())
+    return a != b and ((bool(a) and bool(b)) or "fellowship" in a + " " + b)
+
+
 def tidy_text(text):
     """Fix before the model reads it: "Mt" -> "Mount", a 7-digit house number that starts with
-    the same two digits twice ("1212345" -> "12345"), and the same address listed twice (keep the
-    line with the fuller name), so the model copies the right number and name."""
+    the same two digits twice ("1212345" -> "12345"), and the same address listed twice under the
+    same name (keep the line with the fuller name), so the model copies the right number and name.
+    The same address under two real names (a normal stop and a Fellowship house) is left as two lines."""
     text = re.sub(r"\bMt\.?(?=\s)", "Mount", text)
     def num(m):
         d = m.group(0)
         return d[2:] if d[:2] == d[2:4] else d
     text = re.sub(r"\b[0-9]{7}\b", num, text)
-    lines, kept = text.split("\n"), {}
+    lines, kept = text.split("\n"), []
     out = []
     for line in lines:
         m = re.search(r"(?<![\d-])\d{1,6}[A-Za-z]?\s+(?:(?:N|S|E|W|NE|NW|SE|SW)\.?\s+)?[A-Za-z][^,\n]*\d{5}\b.*$", line)
         if m:
             key = re.sub(r"[^a-z0-9]", "", m.group(0).lower())
             name = line[:m.start()].strip(" -,:\t")
-            if key in kept:
-                old = kept[key]
-                if len(name) > len(old[1]):
-                    out[old[0]] = ""
-                    kept[key] = (len(out), name)
+            prev = next((p for p in kept if p[0] == key and not split_names(p[1], name)), None)
+            if prev:
+                if len(name) > len(prev[1]):
+                    out[prev[2]] = ""
+                    prev[1], prev[2] = name, len(out)
                     out.append(line)
                 else:
                     out.append("")
                 continue
-            kept[key] = (len(out), name)
+            kept.append([key, name, len(out)])
         out.append(line)
     return "\n".join(out)
 
@@ -148,13 +157,17 @@ def ai_parse(text):
     for h in out if isinstance(out, list) else []:
         if not isinstance(h, dict) or not str(h.get("address", "")).strip():
             continue
-        clean.append({k: str(h[k])[:200] for k in ("address", "name", "earliest", "latest", "note") if h.get(k)})
+        c = {k: str(h[k])[:200] for k in ("address", "name", "earliest", "latest", "note") if h.get(k)}
+        if h.get("keepLast") is True or str(h.get("keepLast")).lower() == "true":
+            c["keepLast"] = True
+        clean.append(c)
     return tidy_houses(clean)[:60]
 
 
 def tidy_houses(houses):
     """Fix what the model slips on: "Mt" -> "Mount", a glued "12" in front of a 5-digit house number,
-    and the same street address listed twice (keep the fuller name and address)."""
+    and the same street address listed twice under the same name (keep the fuller name and address).
+    The same address under different names stays twice: the Fellowship one is kept last, else the later one."""
     out = []
     for h in houses:
         h = dict(h)
@@ -163,7 +176,8 @@ def tidy_houses(houses):
         if m and m.group(1)[:2] == m.group(1)[2:4]:
             addr = m.group(1)[2:] + m.group(2)
         key = re.sub(r"[^a-z0-9]", "", addr.split(",")[0].lower())
-        prev = next((p for p in out if p["_key"] == key), None)
+        name = str(h.get("name", ""))
+        prev = next((p for p in out if p["_key"] == key and not split_names(p["_name"], name)), None)
         if prev:
             if len(h.get("name", "")) > len(prev.get("name", "")):
                 prev["name"] = h["name"]
@@ -175,9 +189,22 @@ def tidy_houses(houses):
             continue
         h["address"] = addr
         h["_key"] = key
+        h["_name"] = str(h.get("name", ""))
         out.append(h)
     for h in out:
         h.pop("_key", None)
+        h.pop("_name", None)
+        h.pop("keepLast", None)
+    key_of = lambda o: re.sub(r"[^a-z0-9]", "", o["address"].split(",")[0].lower())  # noqa: E731
+    seen = set()
+    for i, h in enumerate(out):
+        if i in seen:
+            continue
+        k = key_of(h)
+        group = [out[j] for j in range(len(out)) if key_of(out[j]) == k]
+        seen.update(j for j in range(len(out)) if key_of(out[j]) == k)
+        if len(group) > 1:
+            (next((o for o in group if "fellowship" in o.get("name", "").lower()), None) or group[-1])["keepLast"] = True
     return out
 
 

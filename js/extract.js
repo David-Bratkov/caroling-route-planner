@@ -402,16 +402,31 @@ export function extractAddresses(text) {
 
   found.sort((a, b) => a.li - b.li || a.pos - b.pos);
 
-  // 3. Dedupe: same link, or same street (keep the fuller text at the first position).
+  // 3. Dedupe: same link, or same address with the same name (keep the fuller text at the first
+  // position). The same address under two different names stays twice: one stop at the house and
+  // one "Fellowship" house, which is kept last.
+  const nameKey = (o) => (o.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  // Two names on the same address are two stops only when both are real names, or one says Fellowship.
+  const splitNames = (a, b) => nameKey(a) !== nameKey(b) && ((!!nameKey(a) && !!nameKey(b)) || /fellowship/i.test(`${a || ''} ${b || ''}`));
   const out = [];
   for (const f of found) {
-    const prev = out.find((o) => o.kind === f.kind && (o.key === f.key || (f.kind === 'address' && o.streetKey === f.streetKey)));
+    const prev = out.find((o) => o.kind === f.kind && (o.key === f.key || (f.kind === 'address' && o.streetKey === f.streetKey)) && (f.kind !== 'address' || !splitNames(o, f)));
     if (prev) {
-      if (f.name && (!prev.name || f.name.length > prev.name.length)) prev.name = f.name; // the fuller name ("Fellowship Mindra's House")
+      if (f.name && (!prev.name || f.name.length > prev.name.length)) prev.name = f.name;
       if (f.text.length > prev.text.length) { prev.text = f.text; prev.key = f.key; }
       continue;
     }
     out.push(f);
+  }
+  // Same address kept twice: the Fellowship one is kept last, else the later duplicate.
+  const seen = new Set();
+  for (const f of out) {
+    if (f.kind !== 'address' || seen.has(f)) continue;
+    const group = out.filter((o) => o.kind === 'address' && (o.key === f.key || o.streetKey === f.streetKey));
+    for (const o of group) seen.add(o);
+    if (group.length < 2) continue;
+    for (const o of group) delete o.keepLast;
+    (group.find((o) => /fellowship/i.test(o.name || '')) || group[group.length - 1]).keepLast = true;
   }
 
   // 4. Time hints: from the address's own lines, else from its message block if it holds only this item.
@@ -434,6 +449,7 @@ export function extractAddresses(text) {
     }
     const item = { text: f.text, raw: f.raw, kind: f.kind };
     if (f.name) item.name = asTyped(f.name, String(text));
+    if (f.keepLast) item.keepLast = true;
     if (hint) { item.note = hint.phrases.join('; '); item.time = hint.time; }
     return item;
   });

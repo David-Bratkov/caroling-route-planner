@@ -119,7 +119,7 @@ function buildProblem(route, startTime = minuteNow()) {
   const kept = stops.findIndex((s) => s.keepLast);
   const end = kept >= 0 ? kept + 1 : null; // the kept house is the fixed end (point 0 is the start)
   const key = JSON.stringify([stops.map((s) => s.id), serviceSec, windows, startTime, end]);
-  return { stops, serviceSec, windows, startTime, key, input: (m) => ({ durations: m.durations, distances: m.distances, start: 0, end, startTime, serviceSec, windows }) };
+  return { stops, serviceSec, windows, startTime, key, input: (m) => ({ durations: m.durations, distances: m.distances, start: 0, end, ignoreEndLeg: end != null, startTime, serviceSec, windows }) };
 }
 
 // ================================================================== drive times
@@ -448,9 +448,14 @@ let placing = 0; // single houses waiting for drive times
 
 function pushStop(route, place, extra = {}) {
   const s = store.newStop({ label: place.label, lat: place.lat, lng: place.lng, token: newStopToken(), ...extra });
-  const kept = route.stops.findIndex((x) => x.keepLast);
-  if (kept >= 0) route.stops.splice(kept, 0, s); // never after the house kept last
-  else route.stops.push(s);
+  if (s.keepLast) {
+    for (const x of route.stops) delete x.keepLast; // only one house is kept last
+    route.stops.push(s);
+  } else {
+    const kept = route.stops.findIndex((x) => x.keepLast);
+    if (kept >= 0) route.stops.splice(kept, 0, s); // never after the house kept last
+    else route.stops.push(s);
+  }
   planMemo = null;
   return s;
 }
@@ -481,6 +486,7 @@ async function addSignups(places) {
  * after the current house are used. Returns { prev, addedSec, atEnd } or null.
  */
 function autoPlace(route, stop) {
+  if (stop.keepLast) return null; // pushStop already put it at the very end
   const pl = planFor(route);
   if (!pl) return null;
   const stops = pl.problem.stops;
@@ -506,7 +512,7 @@ async function addStopFromPlace(place, anyway = false) {
   const route = activeRoute();
   if (!route || !place || !Number.isFinite(place.lat)) return;
   const twin = onList(route, place);
-  if (twin) { setText('#add-stop-error', alreadyText(twin)); return; }
+  if (twin && !(twin.keepLast || place.keepLast)) { setText('#add-stop-error', alreadyText(twin)); return; }
   const near = !anyway && maybeOn(route, place), ask = $('#add-stop-error');
   if (near && ask) {
     ask.replaceChildren(`This may be ${stopName(near)}, ${near.label}, already on the list.`, el('button', { type: 'button', class: 'btn', onclick: () => { ask.textContent = ''; addStopFromPlace(place, true); } }, 'Add it anyway'));
@@ -653,9 +659,10 @@ export async function addHouses(houses, onProgress = () => {}) {
       if (place && place.approx && !x.anyway) { x.anyway = x.address; place = null; }
       x.maybe = false;
       if (place && !x.anyway && !onList(route, place) && maybeOn(route, place)) { x.maybe = true; x.anyway = x.address; place = null; }
-      if (place && onList(route, place)) already.push(x);
+      const twin = place && onList(route, place);
+      if (twin && !(twin.keepLast || x.keepLast)) already.push(x);
       else if (place) {
-        stops.push(pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '' }));
+        stops.push(pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '', ...(x.keepLast ? { keepLast: true } : {}) }));
         added.push(x);
         notKept = !store.save(state); // on this phone right away, in case it closes the page before the last one
         renderStops();

@@ -267,14 +267,32 @@ test('a list with a heading, a glued number, Mt, a trailing country and a repeat
     '',
   ].join('\n');
   const r = extractAddresses(fixture);
-  assert.deepEqual(r.map((x) => x.name), ['Zimin Family', 'Petrov', 'Marina’s Grandparents', 'Fellowship Testville’s House', 'Alex Sample']);
+  assert.deepEqual(r.map((x) => x.name), ['Zimin Family', 'Petrov', 'Marina’s Grandparents', 'Orlova', 'Alex Sample', 'Fellowship Testville’s House']);
   assert.deepEqual(r.map((x) => x.text), [
     '1234 SE 91st Ave, Testville, OR 97000',
     '20345 SE Sample Ct, Testville, OR 97001',
     '14567 SE 82nd Dr, Fakeville, OR 97002',
     '6789 SE Example St, Testville, OR 97003',
     '12345 SE Mount Tabor Blvd, Testville, OR 97000',
+    '6789 SE Example St, Testville, OR 97003',
   ]);
+  assert.deepEqual(r.map((x) => !!x.keepLast), [false, false, false, false, false, true]);
+});
+
+test('the same address twice: kept twice only when the names differ, Fellowship or the later one kept last', () => {
+  const both = extractAddresses('Mindra 7211 SE Terrace Trails Dr, Portland OR 97236\nFellowship Mindra’s House 7211 SE Terrace Trails Dr, Portland OR 97236');
+  assert.equal(both.length, 2);
+  assert.deepEqual(both.map((x) => x.name), ['Mindra', 'Fellowship Mindra’s House']);
+  assert.deepEqual(both.map((x) => !!x.keepLast), [false, true]);
+  const later = extractAddresses('Ann 10 Fake St, Testville OR 97000\nBen 10 Fake St, Testville OR 97000');
+  assert.equal(later.length, 2);
+  assert.deepEqual(later.map((x) => !!x.keepLast), [false, true]);
+  const same = extractAddresses('Ann 10 Fake St, Testville OR 97000\nAnn 10 Fake St, Testville OR 97001');
+  assert.equal(same.length, 1);
+  assert.equal(same[0].keepLast, undefined);
+  const fellowFirst = extractAddresses('Fellowship House 10 Fake St, Testville OR 97000\nAnn 10 Fake St, Testville OR 97000');
+  assert.equal(fellowFirst.length, 2);
+  assert.deepEqual(fellowFirst.map((x) => !!x.keepLast), [true, false]);
 });
 
 test('names: above the address, numbered, or no name at all', () => {

@@ -26,10 +26,10 @@ async function findHouses(text) {
     try {
       const r = await fetch(aiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text.slice(0, 8000) }), signal: AbortSignal.timeout(25000) });
       const houses = r.ok ? (await r.json()).houses || [] : [];
-      if (houses.length) return houses.map((x) => ({ address: x.address, name: x.name || '', earliest: x.earliest || '', latest: x.latest || '' }));
+      if (houses.length) return houses.map((x) => ({ address: x.address, name: x.name || '', earliest: x.earliest || '', latest: x.latest || '', ...(x.keepLast ? { keepLast: true } : {}) }));
     } catch { /* fall back to the built-in parser */ }
   }
-  return extractAddresses(text).map((f) => ({ address: f.text, name: f.name || '', earliest: f.time?.earliest || '', latest: f.time?.latest || '' }));
+  return extractAddresses(text).map((f) => ({ address: f.text, name: f.name || '', earliest: f.time?.earliest || '', latest: f.time?.latest || '', ...(f.keepLast ? { keepLast: true } : {}) }));
 }
 
 function init() {
