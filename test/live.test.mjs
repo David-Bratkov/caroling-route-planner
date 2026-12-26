@@ -13,6 +13,13 @@ const stops = [
 ];
 const NOW = 1_800_000_000_000;
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const within = async (pred, ms = 2000) => {
+  const end = Date.now() + ms;
+  while (!pred()) {
+    if (Date.now() > end) throw new Error('timed out waiting for the expected state');
+    await tick(2);
+  }
+};
 
 // ------------------------------------------------------------------ ids
 
@@ -349,14 +356,14 @@ test('subscribe reconnects after a drop and goes offline after repeated failures
   const lib = fakeMqtt();
   const states = [];
   const unsub = subscribe('chan123', () => {}, { mqttImpl: lib, brokers: [B1], onState: (s) => states.push(s) });
-  await tick(10);
+  await within(() => states.at(-1) === 'live' && lib.broker(B1).clients.size > 0);
   const c = [...lib.broker(B1).clients][0];
   c.drop();
   assert.equal(states.at(-1), 'connecting');
   c.emit('close');
   assert.equal(states.at(-1), 'offline');
   c.connected = true; lib.broker(B1).clients.add(c); c.emit('connect'); // mqtt.js auto-reconnect succeeded
-  await tick(5);
+  await within(() => states.at(-1) === 'live');
   assert.equal(states.at(-1), 'live');
   assert.deepEqual(states, ['connecting', 'live', 'connecting', 'offline', 'live']);
   unsub();

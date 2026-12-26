@@ -204,14 +204,24 @@ test('n8n down: approving fails cleanly, and after the event nothing is served',
 test('every version the leader saves is copied to this server', async () => {
   const a = await ask('A');
   await act('approve', (await view()).requests[0].id);
-  await save(a.s, [1]);
-  await save(a.s, [1, 2]);
+  const one = await save(a.s, [1]);
+  const two = await save(a.s, [1, 2]);
+  assert.equal(one.accepted, true);
+  assert.equal(two.accepted, true);
+  const want = [one.latest.id, two.latest.id].map((i) => `v${String(i).padStart(13, '0')}.json`);
+  assert.equal(new Set(want).size, 2);
+  const exited = new Promise((r) => { if (proc.exitCode !== null || proc.signalCode !== null) r(); else proc.once('exit', r); });
   proc.kill('SIGKILL');
-  await sleep(100);
+  await exited;
+  const plannerDir = join(dir, 'data', 'planner');
+  const listFiles = () => { try { return readdirSync(plannerDir).filter((f) => /^v\d+\.json$/.test(f)); } catch { return []; } };
+  const baseline = new Set(listFiles());
   proc = start();
+  for (let i = 0; i < 400; i++) { try { await fetch(base + '/approve'); break; } catch { await sleep(25); } }
   let files = [];
-  for (let i = 0; i < 60 && files.length < 2; i++) { await sleep(50); try { files = readdirSync(join(dir, 'data', 'planner')).filter((f) => /^v\d+\.json$/.test(f)); } catch { /* not yet */ } }
-  assert.equal(files.length, 2);
+  for (let i = 0; i < 400 && !want.every((f) => files.includes(f)); i++) { await sleep(50); files = listFiles(); }
+  for (const f of want) assert.ok(files.includes(f), f + ' is copied');
+  assert.deepEqual(files.filter((f) => !baseline.has(f)).sort(), want.sort(), 'and nothing else');
   n8n.table.clear();
   assert.equal((await view()).saved.houses.length, 2, 'and can be handed over again');
   assert.equal((await hand(null)).accepted, true);
