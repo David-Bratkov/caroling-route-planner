@@ -20,6 +20,7 @@ import { el, fmtTime, toast, copyText, metersBetween, carolLink } from './ui.js'
 import { PRIVATE } from './config.js';
 import { canCarryOn, isOldRun } from './order.js';
 import { showCalls } from './phonebook.js';
+import { pacificToday, msToPacificHHMM } from './tz.js';
 
 const ARRIVE_M = 80;
 const FIRST_LEG_SEC = 600; // drive to a first house when neither the start nor location is known
@@ -66,6 +67,9 @@ export function runActive(channelId) {
 
 /** Rough drive seconds from straight-line distance (1.3 road factor, 30 km/h). */
 export const estSec = (a, b) => Math.round((metersBetween(a, b) * 1.3) / (30000 / 3600));
+
+/** The route's saved date and start time for a Start tap at ms: Pacific "YYYY-MM-DD" and "HH:MM". */
+export const startStamp = (ms = Date.now()) => ({ date: pacificToday(ms), time: msToPacificHHMM(ms) });
 
 /** Travel matrix for a trip when only consecutive legs are known (the group link). */
 export function tripDurations(stops, legSecs = []) {
@@ -325,6 +329,7 @@ export function mountRun(root, opts = {}) {
       prog = { ...prog, leader: true, track: t };
       foreign = false;
       noAutoFor = null;
+      if (opts.onStart) opts.onStart({ ...startStamp(now), at: now }); // the route's plan follows this moment, whatever date/time it held
       hold();
     } else {
       if (!t || !prog.leader) return;

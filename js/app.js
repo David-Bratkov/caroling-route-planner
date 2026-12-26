@@ -11,7 +11,7 @@ import { newChannelId, newStopToken } from './live.js';
 import * as store from './store.js';
 import './intake.js';
 import { SAMPLE_ROUTE } from './sample.js';
-import { mountRun, runActive, loadProgress } from './run.js';
+import { mountRun, runActive, loadProgress, startStamp } from './run.js';
 import { holdReload } from './reload.js';
 import { createSync, packState, versionDate } from './sync.js';
 import { createRunShared } from './runshared.js';
@@ -226,6 +226,18 @@ function buildTrip(route) {
   };
 }
 
+/** The run started at `at`: the route's date and start time become that Pacific moment, and its times recompute. */
+function stampRouteStart(route, at) {
+  if (!route || !Number.isFinite(at)) return;
+  const { date, time } = startStamp(at);
+  if (route.date === date && route.time === time) return;
+  route.date = date;
+  route.time = time;
+  planMemo = null;
+  bestMemo = null;
+  persist();
+}
+
 function ensureRun(route) {
   const root = $('#run');
   if (!root) return null;
@@ -233,7 +245,21 @@ function ensureRun(route) {
     const a = readAccess();
     const secret = a && a.state === 'approved' ? a.secret : '';
     const shared = secret && !VIEW && route.channelId ? createRunShared({ secret, channelId: route.channelId, onEnded: () => accessEnded('removed', secret) }) : undefined;
-    run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, shared, phones: (tok) => { const r = activeRoute(); return phonesOf(r && r.stops.find((s) => s.token === tok)); }, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); if (activity) activity.look(); } });
+    run = mountRun(root, {
+      trip: buildTrip(route), viewOnly: !!VIEW, shared,
+      phones: (tok) => { const r = activeRoute(); return phonesOf(r && r.stops.find((s) => s.token === tok)); },
+      onPlan: () => { location.hash = '#admin'; },
+      onStart: ({ at }) => stampRouteStart(activeRoute(), at),
+      onChange: (prog) => {
+        const r = activeRoute();
+        const t = r && prog && prog.leader && prog.track;
+        // A Start from the run helper's phone arrives as a fresh shared run: stamp this route too.
+        if (t && t.phase === 'traveling' && !t.history.length && !Object.keys(t.status).length && !t.from && r.stops.length && t.cur === r.stops[0].token) stampRouteStart(r, t.since);
+        renderAdmin();
+        if (sync) sync.poke();
+        if (activity) activity.look();
+      },
+    });
   }
   return run;
 }
