@@ -220,7 +220,7 @@ function buildTrip(route) {
     roadTimes: !!(m && m.used !== 'straight'),
     start: { label: start.label, lat: start.lat, lng: start.lng },
     startLegs: stops.map((_, i) => D[0][i + 1]),
-    stops: stops.map((s) => ({ token: s.token, publicName: stopName(s), label: s.label, lat: s.lat, lng: s.lng, serviceSec: serviceOf(route, s), latest: timeAfter(s.latest, t0) })),
+    stops: stops.map((s) => ({ token: s.token, publicName: stopName(s), family: s.publicName || '', label: s.label, lat: s.lat, lng: s.lng, serviceSec: serviceOf(route, s), latest: timeAfter(s.latest, t0) })),
     durations: stops.map((_, i) => stops.map((__, j) => D[i + 1][j + 1])),
   };
 }

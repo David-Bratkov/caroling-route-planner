@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, after, beforeEach } from 'node:test';
 import {
-  newChannelId, newStopToken, buildStatus, publishStatus, subscribe,
+  newChannelId, newStopToken, buildStatus, routeOf, publishStatus, subscribe,
   viewForHousehold, viewForPublic, channelFor, seal, unseal, isStale, closePublisher,
 } from '../js/live.js';
 
@@ -50,6 +50,18 @@ test('buildStatus publishes only the current house name and address; next is tok
   assert.deepEqual(nums, [3, 4]);
   // away stays a plain token -> count map (no addresses or labels in it)
   assert.deepEqual(s.away, { tokBBBBBBB: 0, tokCCCCCCC: 1, tokDDDDDDD: 2 });
+});
+
+test('the route list: names in order, never an address or a time', () => {
+  const route = [{ name: 'The Smiths', state: 'done' }, { name: '', state: 'skipped' }, { name: 'The Lees', state: 'now' }, { name: '4 Elm St', state: 'todo' }];
+  const s = buildStatus({ routeName: 'r', stops, currentIndex: 1, state: 'at-stop', route, now: NOW });
+  assert.deepEqual(s.route, [['The Smiths', 2], ['', 3], ['The Lees', 1], ['', 0]]);
+  assert.deepEqual(routeOf(s).map((h) => [h.n, h.name, h.state]), [[1, 'The Smiths', 'done'], [2, 'House 2', 'skipped'], [3, 'The Lees', 'now'], [4, 'House 4', 'todo']]);
+  assert.equal(JSON.stringify(s).match(/Elm St/g).length, 1); // only the current house
+  assert.equal(buildStatus({ stops, state: 'finished', route, now: NOW }).route, undefined);
+  assert.deepEqual(routeOf({}), []);
+  const big = Array.from({ length: 80 }, () => ({ name: '\u0416'.repeat(60), state: 'todo' }));
+  assert.ok(new TextEncoder().encode(JSON.stringify(buildStatus({ routeName: 'r', stops, currentIndex: 0, state: 'at-stop', route: big, now: NOW }))).length < 9000);
 });
 
 test('buildStatus: traveling has no since, last stop has no next, finished and not-started have no address', () => {

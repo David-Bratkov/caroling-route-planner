@@ -2,7 +2,7 @@
 // (Tesseract.js, loaded only when an image is chosen), show the addresses found, add them.
 // Several addresses in the address box (event carol:paste-text) use the same sheet.
 import { PRIVATE } from './config.js';
-import { extractAddresses } from './extract.js';
+import { extractAddresses, isCodeLink } from './extract.js';
 import { addHouses, setAddressBox } from './app.js';
 import { el, openDialog, toast } from './ui.js';
 
@@ -135,10 +135,11 @@ function init() {
     const had = n ? `${n === 1 ? res.already[0].name || res.already[0].address : plural(n, 'house')} ${n === 1 ? 'is' : 'are'} already on the list. ` : '';
     if (res.busy) { show('Still adding other houses, try again'); return; }
     const done = res.added.length ? `Added ${plural(res.added.length, 'house')}. ` : '';
-    const names = (list) => list.map((x) => x.name || x.address).join(', ');
+    const isLink = (x) => /^https?:/i.test(x.address);
+    const names = (list) => list.map((x) => x.name || (isLink(x) ? 'a map link' : x.address)).join(', ');
     if (items.length) {
       const maybe = items.filter((x) => x.maybe), lost = items.filter((x) => !x.maybe);
-      show([done + had, lost.length && `Not found: ${names(lost)}. Check the number and street. `, maybe.length && `Maybe already on the list: ${names(maybe)}. Check the address.`].filter(Boolean).join('').trim());
+      show([done + had, lost.length && (lost.every(isLink) ? `${lost.length === 1 ? 'One map link has' : `${lost.length} map links have`} no address the app can read. ${lost.some((x) => isCodeLink(x.address)) ? 'Google left the address out of it. ' : ''}Type the street address here instead, or remove it. ` : `Not found: ${names(lost)}. Check the number and street. `), maybe.length && `Maybe already on the list: ${names(maybe)}. Check the address.`].filter(Boolean).join('').trim());
       return;
     }
     dlg.close();

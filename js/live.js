@@ -130,10 +130,12 @@ function cleanText(s, max) {
  * current while traveling (current.eta), arrival at next while at a stop
  * (next.eta). Both become absolute epoch ms so stale messages stay correct.
  * Each stop may carry address, lat, lng; only the current stop publishes them.
+ * route: every house in order as { name, state: 'done'|'now'|'todo'|'skipped' }. Names only, for the
+ * carolers' list: never an address or a time.
  * sinceMs (epoch ms) is when they reached current; published as current.since
  * while at a stop.
  */
-export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNextMs, sinceMs, now } = {}) {
+export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNextMs, sinceMs, route, now } = {}) {
   if (!STATES.has(state)) throw new Error('invalid state: ' + state);
   const list = Array.isArray(stops) ? stops : [];
   const updatedAt = typeof now === 'number' ? now : Date.now();
@@ -174,7 +176,18 @@ export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNex
     current,
     next,
     away,
+    ...(Array.isArray(route) && route.length && state !== 'finished' ? { route: route.slice(0, 60).map((h) => [listName(h.name), ROUTE_STATES.indexOf(h.state)]) } : {}),
   };
+}
+
+export const ROUTE_STATES = ['todo', 'now', 'done', 'skipped'];
+/** A name for the list, or '' when it is really a street address (the page then says "House 3"). */
+const listName = (name) => { const t = cleanText(name, 30); return /^\d+\s*\S*\s+\S/.test(t) ? '' : t; };
+
+/** The list for the page: [{ n, name, state }]; [] when the status has none. */
+export function routeOf(status) {
+  if (!status || !Array.isArray(status.route)) return [];
+  return status.route.filter(Array.isArray).slice(0, 60).map(([name, k], i) => ({ n: i + 1, name: cleanText(name, 30) || `House ${i + 1}`, state: ROUTE_STATES[k] || 'todo' }));
 }
 
 // -------------------------------------------------------------- transport

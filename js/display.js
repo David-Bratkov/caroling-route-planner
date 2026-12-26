@@ -3,10 +3,10 @@
 // Shows only what live.js publishes: the current house and the next house, each with its
 // address. Never the full route. With an h param (old per-house links) a small line on top
 // says where that household stands ("You are next!"); the rest of the page is the same.
-import { isStale, subscribe, viewForHousehold } from './live.js';
+import { isStale, routeOf, subscribe, viewForHousehold } from './live.js';
 import { NAV_APPS, navApp } from './run.js';
 import { fmtTime } from './tz.js';
-import { toast, copyText } from './ui.js';
+import { el, toast, copyText } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -98,6 +98,8 @@ function render() {
     $('d-copy').hidden = !cur.address;
   }
 
+  drawRoute(s);
+
   // Next (before the start this is the first house)
   $('d-next').hidden = !nxt;
   if (nxt) {
@@ -106,6 +108,24 @@ function render() {
     $('d-next-addr').textContent = nxt.address || '';
     $('d-next-eta').textContent = nxt.eta ? `About ${fmtTime(nxt.eta)} (${mins(nxt.eta)} min)` : (s.state === 'traveling' ? 'After this one' : '');
   }
+}
+
+/** The whole route in order, names only. The address and directions are on the current house's card. */
+let drawn = '';
+function drawRoute(s) {
+  const list = routeOf(s);
+  $('d-route-box').hidden = !list.length;
+  const key = JSON.stringify([list, s && s.state]);
+  if (key === drawn) return;
+  drawn = key;
+  const done = list.filter((h) => h.state === 'done').length;
+  const started = list.some((h) => h.state !== 'todo');
+  $('d-route-count').textContent = started ? `${done} of ${list.length} sung` : `${list.length} house${list.length === 1 ? '' : 's'}`;
+  $('d-route-bar').style.width = `${list.length ? Math.round((done / list.length) * 100) : 0}%`;
+  $('d-route-list').replaceChildren(...list.map((h) => el('li', { class: `rt rt-${h.state}`, 'aria-current': h.state === 'now' ? 'step' : null },
+    el('span', { class: 'rt-dot', 'aria-hidden': 'true' }, { done: '\u2713', skipped: '\u2013' }[h.state] || String(h.n)),
+    el('span', { class: 'rt-name' }, h.name),
+    el('span', { class: 'rt-tag' }, { now: s.state === 'traveling' ? 'On the way' : 'Singing now', done: 'Sung', skipped: 'Skipped' }[h.state] || ''))));
 }
 
 function setChan(state) {

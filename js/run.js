@@ -14,7 +14,7 @@
 // Arrival happens by itself and only changes what the carolers see ("singing here"): by GPS (within
 // 80 m) when location works, otherwise once the ETA has passed. It never marks a house sung. The live page (display.html) gets the current and next house via live.js.
 import { readAccess, passFor } from './access.js';
-import { buildStatus, publishStatus, subscribe } from './live.js';
+import { buildStatus, isStale, publishStatus, subscribe } from './live.js';
 import * as store from './store.js';
 import { el, fmtTime, toast, copyText, metersBetween, carolLink } from './ui.js';
 import { PRIVATE } from './config.js';
@@ -210,8 +210,15 @@ export function mountRun(root, opts = {}) {
   }
 
   // ---- publishing
-  function publicStatus() {
-    const t = prog.track;
+  /** Every house in driving order, names only: sung and skipped ones, the current one, then the rest. */
+  function routeList(t) {
+    const on = t.phase === 'traveling' || t.phase === 'at-stop';
+    const past = trip.stops.filter((s) => t.status[s.token] && !(on && s.token === t.cur));
+    const rest = on ? [byTok(t.cur), ...upcoming(t).map(byTok)].filter(Boolean) : trip.stops.filter((s) => !t.status[s.token]);
+    return [...past, ...rest].map((s) => ({ name: s.family || '', state: on && s.token === t.cur ? 'now' : { visited: 'done', skipped: 'skipped' }[t.status[s.token]] || 'todo' }));
+  }
+
+  function publicStatus(t = prog.track) {
     const now = Date.now();
     const visited = trip.stops.filter((s) => t.status[s.token] === 'visited');
     let list = visited, ci = -1, etaNextMs;
@@ -225,7 +232,7 @@ export function mountRun(root, opts = {}) {
     return buildStatus({
       routeName: trip.name,
       stops: list.map((s) => ({ token: s.token, publicLabel: s.publicName, address: s.label, lat: s.lat, lng: s.lng })),
-      currentIndex: ci, state: t.phase, etaNextMs, sinceMs: t.phase === 'at-stop' ? t.since : undefined, now,
+      currentIndex: ci, state: t.phase, etaNextMs, route: routeList(t), sinceMs: t.phase === 'at-stop' ? t.since : undefined, now,
     });
   }
 
@@ -250,6 +257,22 @@ export function mountRun(root, opts = {}) {
     } catch (e) {
       setChan('offline', 'Could not send: ' + e.message);
     }
+  }
+
+  // Before the start the carolers see the planned order. Only the approved leader's phone sends it, only after
+  // the live status was heard, and never over a run (or the end of one) that is still showing.
+  let heardAt = 0, planSent = '', planAt = 0;
+  async function publishPlan() {
+    const t = prog.track, pass = leaderPass();
+    if (viewOnly || !pass || !trip.stops.length || (t && t.phase !== 'not-started')) return;
+    if (!heardAt || Date.now() - heardAt < 6000) return;
+    if (follow && follow.state !== 'not-started' && !isStale(follow)) return;
+    const st = publicStatus({ phase: 'not-started', status: {} });
+    const key = JSON.stringify(st.route);
+    if (key === planSent && Date.now() - planAt < 10 * 60000) return;
+    planSent = key; planAt = Date.now();
+    sentAt.add(st.updatedAt);
+    try { if (!(await publishStatus(trip.channelId, st, { getPass: pass })).ok) planSent = ''; } catch { planSent = ''; }
   }
 
   function setChan(kind, text) {
@@ -593,6 +616,7 @@ export function mountRun(root, opts = {}) {
       } else render();
     }, {
       onState: (st) => {
+        if (st === 'live' || st === 'polling') heardAt = heardAt || Date.now(); else heardAt = 0;
         if (prog.leader && st === 'live' && lastSentAt) return;
         setChan(st === 'polling' ? 'live' : st, { live: prog.leader ? 'Live' : 'Following live', polling: 'Live (slow mode)', connecting: 'Connecting...', offline: 'Offline, retrying' }[st] || st);
       },
@@ -613,6 +637,7 @@ export function mountRun(root, opts = {}) {
     checkArrival();
     render();
     if (isLeading() && Date.now() - lastPub > REPUBLISH_MS) publish();
+    publishPlan();
   }, 15000);
 
   render();

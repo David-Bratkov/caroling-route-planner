@@ -311,3 +311,9 @@ test('Google Maps: address with its link is one house, streets without St or Ave
   assert.deepEqual(texts('https://www.google.com/maps/dir/1234+SE+Oak+St,+Happy+Valley,+OR/99+NE+Elm+Ave,+Portland,+OR/@45.4,-122.5,12z'), ['1234 SE Oak St, Happy Valley, OR', '99 NE Elm Ave, Portland, OR']);
   assert.equal(extractAddresses('https://maps.app.goo.gl/A1\nhttps://maps.app.goo.gl/B2').length, 2);
 });
+
+test('a Google link with only a place code belongs to the address above it', () => {
+  const link = 'https://maps.google.com/maps/place//data=!4m2!3m1!1s0x1234:0xabcd?entry=s&sa=X&hl=en';
+  assert.deepEqual(texts(`Zimin 1234 SE Oak St, Portland, OR 97236\n\n${link}\n77 Oak St, Portland, OR 97230`), ['1234 SE Oak St, Portland, OR 97236', '77 Oak St, Portland, OR 97230']);
+  assert.equal(extractAddresses(link)[0].kind, 'link'); // alone it is still shown, so no house is lost quietly
+});

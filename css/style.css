@@ -668,3 +668,24 @@ body:not([data-view]) .toast { bottom: calc(24px + env(safe-area-inset-bottom));
 .song-head h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
 .song-head .btn { flex: none; }
 .song img { display: block; width: 100%; height: auto; min-height: 200px; background: #fff; border-radius: 8px; touch-action: auto; }
+
+/* the route on the carolers' page: names in order (js/display.js drawRoute) */
+.route-box { border: 1px solid var(--c-border); border-radius: var(--radius); padding: 14px var(--space) 6px; background: var(--c-surface); }
+.route-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.route-head h2 { margin: 0; font-size: 1.3rem; }
+.route-head span { color: var(--c-text-muted); font-weight: 600; font-size: var(--fs-small); }
+.route-bar { height: 6px; margin: 10px 0 8px; border-radius: 3px; background: var(--c-surface-2); overflow: hidden; }
+.route-bar span { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--c-good); transition: width .4s; }
+.route-list { list-style: none; margin: 0; padding: 0; }
+.rt { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.rt:not(:last-child)::after { content: ""; position: absolute; left: 15px; top: calc(50% + 16px); height: calc(100% - 32px); width: 2px; background: var(--c-border); }
+.rt-dot { flex: none; display: grid; place-items: center; width: 32px; height: 32px; box-sizing: border-box; border: 2px solid var(--c-border); border-radius: 50%; font-weight: 700; font-size: .9rem; }
+.rt-name { flex: 1; min-width: 0; font-size: 1.08rem; font-weight: 600; overflow-wrap: anywhere; }
+.rt-tag { flex: none; color: var(--c-text-muted); font-size: var(--fs-small); font-weight: 600; }
+.rt-done .rt-dot { border-color: var(--c-good); color: var(--c-good); background: var(--c-good-bg); }
+.rt-done .rt-name, .rt-skipped .rt-name { color: var(--c-text-muted); }
+.rt-now .rt-dot { border-color: var(--c-accent); background: var(--c-accent); color: var(--c-accent-text); }
+.rt-now .rt-name { font-size: 1.2rem; font-weight: 700; }
+.rt-now .rt-tag { color: var(--c-label); font-weight: 700; }
+.show-songs .theme-toggle.floating { position: absolute; }
+#found-h { overflow-wrap: anywhere; }

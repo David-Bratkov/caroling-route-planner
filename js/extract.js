@@ -55,6 +55,8 @@ function dirStops(url) {
   }
   return out;
 }
+/** A Google link with only a place code in it (/maps/place//data=...): no address can be read from it. */
+export const isCodeLink = (url) => /\/maps\/place\/\/?(?:data=|\?|$)/i.test(url) && !/!3d-?\d/.test(url);
 const COUNTRY_END = /,?\s*(?:United States|USA)\s*$/i;
 
 const GLUED_ZIP = new RegExp(`(\\b${STATE_RE}\\.?,?\\s*\\d{5}(?:-\\d{4})?)(?=\\p{L}|\\d{1,5}\\s+[A-Za-z0-9])`, 'giu');
@@ -434,7 +436,8 @@ export function extractAddresses(text) {
     if (f.kind !== 'link' || a.kind !== 'address' || !a.span) continue;
     const last = a.li + a.raw.split('\n').length - 1;
     const alone = !lines[f.li].slice(0, f.pos).trim();
-    if (f.li === last || (f.li === last + 1 && alone)) found.splice(i, 1);
+    const gap = lines.slice(last + 1, f.li).every((l) => !l.trim()); // Google Search copies leave an empty line
+    if (f.li === last || (f.li === last + 1 && alone) || (isCodeLink(f.text) && gap && f.li <= last + 3)) found.splice(i, 1);
   }
 
   // 3. Dedupe: same link, or same address with the same name (keep the fuller text at the first
