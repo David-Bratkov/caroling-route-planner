@@ -15,6 +15,24 @@ LATIN = str.maketrans('АВСЕ', 'ABCE')   # some chords were typed with Cyrill
 
 # Chords David corrected (2026-12-25): [chord] stands before its letter. Only lines that have chords in the PDF, in order.
 FIXES = {
+    1: """1. [A]Silent night, holy night,
+[E]All is calm, [A]all is bright
+[D]Round yon virgin [A]mother and child!
+[D]Holy Infant so [A]tender and mild,
+[E]Sleep in heavenly [A]peace,
+[A]Sleep in [E]heavenly [A]peace.""",
+    4: """1. [G]Feliz [C]Navi[D]dad, [G]Feliz [Em]Navidad
+[C]Feliz Navidad, [D]Próspero año y fe[G]licidad (X2)
+[G]We wanna wish you a [C]merry [D]Christmas
+We wanna wish you [G]a merry [Em]Christmas
+We wanna wish you a [C]merry Christmas
+From the [D]bottom of our [G]hearts (X2)""",
+    7: """1. [C]Радуйся, мир! [G]Господь [C]грядет.
+[F]Земля, [G]ликуй пред [C]Ним!
+[C]Прими скорей Царя царей
+(GUYS) [C]И пойте новый гимн
+(GIRLS) [G]И пойте новый гимн
+(EVERYONE) И [C]пойте, [F]пойте [G]новый [C]гимн.""",
     16: """1. В Палест[F]ине Царь родился в те дал[Dm]екие года,
 Бог на з[Gm]емлю к нам явился и зажгл[C]ась Его звезда,
 Пастух[F]ов, стада пасущих, свет вел[Dm]икий осиял,
