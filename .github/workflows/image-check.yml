@@ -1,0 +1,27 @@
+# Runs alongside every push to main, separately from release.yml so a slow Docker build never delays
+# a release. Not a gate: it tests the image, live/ci-test.sh and the updater on Alpine as on the
+# church host.
+name: Image check
+on:
+  push:
+    branches: [main]
+permissions: {}
+concurrency:
+  group: image-check
+  cancel-in-progress: true
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: live/ci-test.sh "$GITHUB_SHA" "$(git rev-parse HEAD^)"
+      - name: The updater's tests on Alpine, as on the church host
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src "$(sed -n 's/^FROM \(node:[^ ]*\) AS build/\1/p' live/Dockerfile)" \
+            sh -c 'apk add -q git && node --test test/update.test.mjs'

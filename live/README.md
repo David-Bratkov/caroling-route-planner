@@ -40,9 +40,11 @@ Port 8091 should be reachable only from Caddy. The clock of docker-01 must be ri
 
 ## Automatic updates
 
-Push to `main` -> GitHub runs all tests and builds and starts this image with real Docker
-(`.github/workflows/release.yml`) -> only if everything passes, the branch `release` moves to that commit ->
-`update.sh` on docker-01, run by cron every minute, takes it -> open pages reload by themselves.
+Push to `main` -> GitHub runs the unit tests (`.github/workflows/release.yml`) -> if they pass, the
+branch `release` moves to that commit -> `update.sh` on docker-01, run by cron every minute, takes it ->
+open pages reload by themselves. Separately and never blocking the release, `.github/workflows/image-check.yml`
+builds the image and runs `ci-test.sh` and the updater tests with real Docker; a red run there means the
+current release is suspect.
 
 **Whoever can push to `main` can run code in this container and in its image build.** That is all they can
 reach: nothing from the repo runs on the host, and `update.sh`, `Dockerfile`, `docker-compose.yml` and `.env`
