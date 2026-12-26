@@ -303,9 +303,24 @@ body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); 
 .houses { margin: 8px 0 12px; }
 .stop-list { list-style: none; padding: 0; margin: 0; }
 .stop {
-  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-sm);
-  margin: 0 0 6px; position: relative;
+  background: transparent; border: 1px solid var(--c-border); border-radius: var(--radius-sm);
+  margin: 0 0 6px; position: relative; overflow: hidden;
 }
+.swipe-wrap {
+  position: relative; z-index: 1; background: var(--c-surface); border-radius: inherit;
+  transform: translateX(0); transition: transform 0.18s ease; touch-action: pan-y;
+}
+.stop.swiping .swipe-wrap { transition: none; }
+.stop.now .swipe-wrap { background: var(--c-surface-2); }
+.stop.done .swipe-wrap { background: var(--c-bg); }
+.swipe-del {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 92px; z-index: 0;
+  display: flex; align-items: center; justify-content: center;
+  margin: 0; padding: 0; border: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: var(--c-accent); color: var(--c-accent-text);
+  font: inherit; font-weight: 700; cursor: pointer; touch-action: manipulation;
+}
+.swipe-del:focus-visible { outline: 2px solid var(--c-focus); outline-offset: -2px; }
 .stop.late { border-color: var(--c-bad); }
 .stop.late .stop-time { color: var(--c-bad); }
 .stop.done { background: transparent; }
@@ -313,7 +328,7 @@ body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); 
 .stop.done .handle { display: none; }
 .stop.done .stop-main { padding-right: 12px; }
 .stop.sung .stop-time { color: var(--c-good); }
-.stop.now { border: 2px solid var(--c-focus); background: var(--c-surface-2); }
+.stop.now { border: 2px solid var(--c-focus); }
 .stop.now .stop-time { color: var(--c-focus); font-size: 1.15rem; }
 .stop-row { display: flex; align-items: stretch; min-height: 56px; }
 .handle {
@@ -361,8 +376,9 @@ body[data-view] .site-header { padding-top: max(4px, env(safe-area-inset-top)); 
 /* dragging */
 .stop.lifted {
   z-index: 50; box-shadow: var(--shadow-lift); border-color: var(--c-focus);
-  background: var(--c-surface-2); will-change: transform;
+  background: transparent; will-change: transform;
 }
+.stop.lifted .swipe-wrap { background: var(--c-surface-2); }
 .stop-list.sorting .stop:not(.lifted) { transition: none; }
 html.is-sorting, html.is-sorting body { -webkit-user-select: none; user-select: none; }
 

@@ -731,6 +731,8 @@ function renderStops() {
     const handle = el('button', { type: 'button', class: 'handle', 'aria-label': `Reorder ${nm}. Drag, or use the up and down arrow keys.`, dataset: { act: 'handle' } });
     handle.innerHTML = GRIP;
     list.append(el('li', { class: `stop${open ? ' open' : ''}`, dataset: { id: s.id } },
+      el('button', { type: 'button', class: 'swipe-del', tabindex: '-1', 'aria-hidden': 'true', 'aria-label': `Delete ${nm}`, dataset: { act: 'del' } }, 'Delete'),
+      el('div', { class: 'swipe-wrap' },
       el('div', { class: 'stop-row' },
         el('button', { type: 'button', class: 'stop-main', 'aria-expanded': String(open), 'aria-controls': `sp-${s.id}`, dataset: { act: 'toggle' } },
           el('span', { class: 'stop-n' }, `${i + 1}`),
@@ -759,6 +761,7 @@ function renderStops() {
           el('button', { type: 'button', class: 'btn', dataset: { act: 'copy' } }, 'Copy address'),
           el('button', { type: 'button', class: 'btn btn-danger-ghost', 'aria-label': `Delete ${nm}`, dataset: { act: 'del' } }, 'Delete house'),
         ),
+      ),
       ),
     ));
   });
@@ -1037,6 +1040,128 @@ function setupDrag() {
       if (nh) nh.focus();
     }
   });
+}
+
+// ------------------------------------------------------------------ swipe a house to delete it
+// Swipe right on a house row: the row slides, a red Delete shows behind it. Past 40% of the row
+// it is deleted (Undo in the toast); a shorter swipe settles open so Delete can be tapped.
+// Sung and current houses snap back. touch-action: pan-y leaves vertical scrolling and the drag
+// handle (.handle, touch-action: none) alone; the direction lock starts only on a clear sideways move.
+
+function setupSwipe() {
+  const list = $('#stop-list');
+  if (!list) return;
+  const REST = 92;
+  const OPEN_THRESHOLD = 36;
+  let d = null, openLi = null, suppress = false;
+
+  const closeOpen = (animate = true) => {
+    if (!openLi) return;
+    const w = $('.swipe-wrap', openLi);
+    if (w) {
+      w.style.transition = animate ? '' : 'none';
+      w.style.transform = '';
+    }
+    openLi.classList.remove('swipe-open');
+    openLi = null;
+  };
+  const snapBack = (li, wrap, to = '') => {
+    wrap.style.transition = '';
+    wrap.style.transform = to;
+    li.classList.remove('swiping');
+    if (!to) { li.classList.remove('swipe-open'); if (openLi === li) openLi = null; }
+  };
+
+  document.addEventListener('pointerdown', (e) => {
+    if (openLi && !openLi.isConnected) openLi = null;
+    if (!openLi || !e.target.closest) return;
+    if (!openLi.contains(e.target)) closeOpen();
+  }, true);
+
+  list.addEventListener('pointerdown', (e) => {
+    if (d) return;
+    const li = e.target.closest('li.stop');
+    if (!li || !list.contains(li)) return;
+    if (e.target.closest('.handle') || e.target.closest('.stop-panel')) return;
+    if (e.target.closest('.swipe-del')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const wrap = $('.swipe-wrap', li);
+    if (!wrap) return;
+    const route = activeRoute();
+    const idx = route ? route.stops.findIndex((s) => s.id === li.dataset.id) : -1;
+    if (idx < 0) return;
+    const wasOpen = openLi === li;
+    d = {
+      li, wrap, pid: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, locked: false,
+      restricted: li.classList.contains('sung') || li.classList.contains('now'),
+      w: li.clientWidth, startOpen: wasOpen ? REST : 0, wasOpen,
+    };
+  });
+
+  list.addEventListener('pointermove', (e) => {
+    if (!d || e.pointerId !== d.pid) return;
+    const rawX = e.clientX - d.x0, rawY = e.clientY - d.y0;
+    if (!d.locked) {
+      if (Math.abs(rawX) < 8 && Math.abs(rawY) < 8) return;
+      if (Math.abs(rawX) > 8 && Math.abs(rawX) > Math.abs(rawY) * 1.5) {
+        d.locked = true;
+        if (openLi && openLi !== d.li) closeOpen();
+        try { d.li.setPointerCapture(d.pid); } catch { /* old browsers */ }
+        d.wrap.style.transition = 'none';
+        d.li.classList.add('swiping');
+      } else if (Math.abs(rawY) > 8 && Math.abs(rawY) > Math.abs(rawX)) {
+        d = null; // vertical: let the page scroll
+        return;
+      } else return;
+    }
+    e.preventDefault();
+    const x = Math.max(0, Math.min(d.w * 0.9, rawX + d.startOpen));
+    d.dx = x;
+    d.wrap.style.transform = `translateX(${x}px)`;
+  }, { passive: false });
+
+  const end = (e, cancelled) => {
+    if (!d || e.pointerId !== d.pid) return;
+    const { li, wrap, restricted, w, locked, dx, wasOpen } = d;
+    d = null;
+    try { li.releasePointerCapture(e.pointerId); } catch { /* old browsers */ }
+    li.classList.remove('swiping');
+    if (!locked) {
+      if (wasOpen && e.type === 'pointerup') {
+        suppress = true;
+        setTimeout(() => { suppress = false; }, 80);
+        closeOpen();
+      }
+      return;
+    }
+    suppress = true;
+    setTimeout(() => { suppress = false; }, 80);
+    if (cancelled || restricted) { snapBack(li, wrap, wasOpen ? `translateX(${REST}px)` : ''); return; }
+    const route = activeRoute();
+    const idx = route ? route.stops.findIndex((s) => s.id === li.dataset.id) : -1;
+    if (dx > w * 0.4 && idx >= 0) {
+      if (openLi === li) openLi = null;
+      deleteStop(route, idx);
+      return;
+    }
+    if (dx > OPEN_THRESHOLD) {
+      wrap.style.transition = '';
+      wrap.style.transform = `translateX(${REST}px)`;
+      li.classList.add('swipe-open');
+      openLi = li;
+    } else {
+      snapBack(li, wrap, '');
+    }
+  };
+  list.addEventListener('pointerup', (e) => end(e, false));
+  list.addEventListener('pointercancel', (e) => end(e, true));
+
+  list.addEventListener('click', (e) => {
+    if (!suppress) return;
+    suppress = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
 }
 
 // ------------------------------------------------------------------ map tab (js/map.js draws it)
@@ -1599,6 +1724,7 @@ function wire() {
   on('#stop-list', 'click', onStopListEvent);
   on('#stop-list', 'change', onStopListEvent);
   setupDrag();
+  setupSwipe();
   on('#run-compare', 'click', runCompare);
 
   on('#map-earlier', 'click', () => movePicked(-1));
