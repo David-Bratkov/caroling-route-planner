@@ -548,15 +548,8 @@ table.data td.muted { background: var(--c-surface-2); }
   display: none; justify-content: space-between; gap: 10px;
 }
 .run.has-undo .run-undo-bar { display: flex; }
-/* In the planner the bar is pinned to the bottom, just above the tab bar */
-#view-run .run-undo-bar {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: var(--tabbar); z-index: 940;
-  max-width: 600px; margin: 0;
-  padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
-  background: var(--c-bg-2); border-top: 1px solid var(--c-border);
-}
-#view-run .run.has-undo { padding-bottom: 76px; }
-#view-run .run.has-undo .run-do { bottom: calc(var(--tabbar) + 68px); }
+/* In the page, below the rest, and not pinned: on a phone with the browser's own bars there is little room */
+#view-run .run-undo-bar { margin: 20px 0 8px; justify-content: center; }
 .run-undo, .run-reset { flex: 1; max-width: 220px; min-height: 48px; margin: 0; background: transparent; }
 .run-undo { overflow-wrap: anywhere; }
 .run-reset { color: var(--c-bad); }
