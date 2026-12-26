@@ -243,10 +243,10 @@ export function mountRun(root, opts = {}) {
   }
 
   // ---- publishing
-  /** Every house in the leader's own order: the name, the place for the map, and which one is the current house. Nothing else. */
+  /** Every house in the leader's own order: the name, the place for the map, and sung, skipped or current. Nothing else. */
   function routeList(t) {
     const on = t.phase === 'traveling' || t.phase === 'at-stop';
-    return visitOrder(t, trip.stops).map(byTok).filter(Boolean).map((s) => ({ name: s.family || '', state: on && s.token === t.cur ? 'now' : 'todo', lat: s.lat, lng: s.lng }));
+    return visitOrder(t, trip.stops).map(byTok).filter(Boolean).map((s) => ({ name: s.family || '', state: on && s.token === t.cur ? 'now' : { visited: 'done', skipped: 'skipped' }[t.status[s.token]] || 'todo', lat: s.lat, lng: s.lng }));
   }
 
   function publicStatus(t = prog.track) {

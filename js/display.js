@@ -144,9 +144,10 @@ function drawRoute(s) {
   const key = JSON.stringify(list);
   if (key === drawn) return;
   drawn = key;
-  $('d-route-list').replaceChildren(...list.map((h) => el('li', { class: `rt${h.state === 'now' ? ' rt-now' : ''}`, 'aria-current': h.state === 'now' ? 'step' : null },
-    el('span', { class: 'rt-dot', 'aria-hidden': 'true' }, String(h.n)),
-    el('span', { class: 'rt-name' }, h.name))));
+  $('d-route-list').replaceChildren(...list.map((h) => el('li', { class: `rt${h.state === 'todo' ? '' : ' rt-' + h.state}`, 'aria-current': h.state === 'now' ? 'step' : null },
+    el('span', { class: 'rt-dot', 'aria-hidden': 'true' }, { done: '\u2713', skipped: '\u2013' }[h.state] || String(h.n)),
+    el('span', { class: 'rt-name' }, h.name),
+    h.state === 'done' || h.state === 'skipped' ? el('span', { class: 'rt-tag' }, h.state === 'done' ? 'Sung' : 'Skipped') : null)));
 }
 
 function setChan(state) {

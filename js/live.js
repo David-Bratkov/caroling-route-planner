@@ -185,10 +185,13 @@ export const ROUTE_STATES = ['todo', 'now', 'done', 'skipped'];
 /** A name for the list, or '' when it is really a street address (the page then says "House 3"). */
 const listName = (name) => { const t = cleanText(name, 30); return /^\d+\s*\S*\s+\S/.test(t) ? '' : t; };
 
-/** The list for the page: [{ n, name, state }]; [] when the status has none. */
+/** The list for the page: [{ n, name, state }]; [] when the status has none. The houses they are finished with
+    come before the current one, so a leader's phone on an older version, which marks none, still gets them marked. */
 export function routeOf(status) {
   if (!status || !Array.isArray(status.route)) return [];
-  return status.route.filter(Array.isArray).slice(0, 60).map(([name, k], i) => ({ n: i + 1, name: cleanText(name, 30) || `House ${i + 1}`, state: ROUTE_STATES[k] || 'todo' }));
+  const list = status.route.filter(Array.isArray).slice(0, 60).map(([name, k], i) => ({ n: i + 1, name: cleanText(name, 30) || `House ${i + 1}`, state: ROUTE_STATES[k] || 'todo' }));
+  const now = list.findIndex((h) => h.state === 'now');
+  return list.map((h, i) => (i < now && h.state === 'todo' ? { ...h, state: 'done' } : h));
 }
 
 /** The same list with its places, for the map: { start: { lat, lng } | null, stops: [{ n, name, state, lat, lng }] },
