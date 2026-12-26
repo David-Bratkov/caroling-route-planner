@@ -1,7 +1,7 @@
 // The leader's way in (lead.html): type a name, ask, wait for David. Once this phone is approved the
 // planner itself (index.html) opens, now and every time this link is opened again. The run helper uses
 // the same page at /lead?run: once approved, the run-only page (helper.html) opens instead.
-import { ENDED, call, newSecret, readAccess, readRunAccess, saveAccess, saveRunAccess } from './access.js';
+import { ENDED, call, joinSecret, newSecret, readAccess, readRunAccess, saveAccess, saveRunAccess } from './access.js';
 import { $, toCaroling } from './ui.js';
 import { holdReload } from './reload.js';
 
@@ -115,4 +115,22 @@ $('#ask').addEventListener('submit', onAsk);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
 addEventListener('online', check);
 addEventListener('storage', isIn);
-check();
+
+/** Opened from "Add another leader": the key in the link makes this phone a leader, once the server says it is good. */
+async function join(secret, tries = 0) {
+  asking = true;
+  show('wait');
+  $('#wait h1').textContent = 'Joining as a leader';
+  $('#wait .lead-say').hidden = $('#wait-code').hidden = true;
+  $('#wait-hint').textContent = 'One moment.';
+  let d = null;
+  try { d = await ask({ a: 'status', secret }); } catch { /* no connection */ }
+  if (d && d.ok && d.state === 'approved') {
+    if (saveAccess({ secret, name: 'Leader', state: 'approved', said: '' })) { location.replace('./'); return; }
+    $('#wait-hint').textContent = 'This browser cannot remember you. Turn off private browsing and open the link again.';
+  } else if (d && d.ok) $('#wait-hint').textContent = 'This link does not work any more. Ask the leader for a new one.';
+  else { $('#wait-hint').textContent = 'No connection. Still trying.'; setTimeout(join, Math.min(15000, 2000 * (tries + 1)), secret, tries + 1); }
+}
+const invited = RUN ? '' : joinSecret(location.hash);
+if (location.hash) history.replaceState(null, '', location.pathname + location.search); // the key does not stay in the address bar
+if (invited) join(invited); else check();

@@ -23,6 +23,11 @@ export function saveRunAccess(a) {
 }
 export const newSecret = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
+/** The link that lets one more phone lead: it carries this leader's own key after the #, which browsers never send
+    to a server. The server sees all such phones as the same leader, so removing the leader removes them all. */
+export const joinLink = (site, secret) => `${site}lead#join=${secret}`;
+export const joinSecret = (hash) => (/^#join=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/.exec(String(hash).replace(/^#?%23/, '#')) || [])[1] || '';
+
 /** What /lead says to a phone that asked before and was turned down, once David lets someone ask again. */
 export const ENDED = {
   declined: 'David did not approve this request. You can ask again.',

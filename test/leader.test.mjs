@@ -412,3 +412,12 @@ test('run helper: a leader reopen leaves waiting helper requests alone', async (
   assert.equal((await view()).requests.length, 0);
   void lead;
 });
+
+test('the link for another leader carries the key after the #, and nothing else counts as one', async () => {
+  const { joinLink, joinSecret } = await import('../js/access.js');
+  const key = 'k'.repeat(43), link = joinLink('https://example.test/', key);
+  assert.equal(new URL(link).pathname, '/lead');
+  assert.ok(!new URL(link).search && new URL(link).hash === '#join=' + key);
+  assert.equal(joinSecret(new URL(link).hash), key);
+  for (const bad of ['', '#', '#join=', '#join=' + 'k'.repeat(42), '#join=' + 'k'.repeat(44), '#x=' + key]) assert.equal(joinSecret(bad), '', bad);
+});

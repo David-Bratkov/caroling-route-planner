@@ -15,13 +15,13 @@ import { mountRun, runActive, loadProgress, startStamp } from './run.js';
 import { holdReload } from './reload.js';
 import { createSync, packState, versionDate } from './sync.js';
 import { createRunShared } from './runshared.js';
-import { call, fetchSignups, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
+import { call, fetchSignups, joinLink, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
 import { callBox, createPhonebook, showCalls } from './phonebook.js';
 import { mergeSignups, sameHome } from './signups.js';
 import { createInbox, homeText, keepDecisions, waitingText } from './signup-inbox.js';
 import { createRouteMap } from './map.js';
 import { canCarryOn, keepLastStop, movableSlots, moveBy, moveFirst, moveTo, orderFromList, pinKeepLast } from './order.js';
-import { PRIVATE } from './config.js';
+import { PRIVATE, SITE } from './config.js';
 import { qrCode } from './qr.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, carolLink, toCaroling } from './ui.js';
 
@@ -1308,6 +1308,20 @@ function openShare() {
   openDialog(dlg);
 }
 
+/** One more phone that leads, with this leader's own key (js/access.js joinLink). */
+function openAddLeader() {
+  const a = readAccess(), dlg = $('#leader-dlg');
+  if (!dlg || !a || a.state !== 'approved') { toast('Only an approved leader can add one.'); return; }
+  const link = joinLink(SITE, a.secret);
+  const send = $('#leader-send'), box = $('#leader-qr');
+  send.hidden = typeof navigator.share !== 'function';
+  send.onclick = () => { navigator.share({ title: 'Lead the caroling', url: link }).catch(() => { /* closed again */ }); };
+  $('#leader-copy').onclick = async () => { toast((await copyText(link)) ? 'Leader link copied' : 'Could not copy'); };
+  box.replaceChildren();
+  qrCode(link, 'QR code to join as a leader').then((svg) => box.replaceChildren(svg)).catch(() => { /* the buttons still work */ });
+  openDialog(dlg);
+}
+
 // ================================================================== compare view
 
 function renderCompareHead() {
@@ -1735,6 +1749,7 @@ function wire() {
   on('#clear-houses', 'click', clearHouses);
   on('#end-run', 'click', endRun);
   on('#share-btn', 'click', openShare);
+  on('#add-leader', 'click', openAddLeader);
   on('#signup-jump', 'click', goToSignups);
   on('#best-order', 'click', applyBest);
 
