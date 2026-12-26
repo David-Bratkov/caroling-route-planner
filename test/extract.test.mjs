@@ -303,3 +303,11 @@ test('names: above the address, numbered, or no name at all', () => {
   assert.equal(name('The Zimins, 12 Fake St'), 'The Zimins');
   for (const s of ['Caroling\n12 Fake St, Testville OR 97000', 'Caroling 12 Fake St', "hey we're at 12 Fake St", 'My address is 12 Fake St', '7:15 PM\n12 Fake St', '12 Fake St, Testville OR 97000']) assert.equal(name(s), undefined, s);
 });
+
+test('Google Maps: address with its link is one house, streets without St or Ave, directions links', () => {
+  assert.deepEqual(texts('Zimin\n1234 SE Oak St, Happy Valley, OR 97086\nhttps://maps.app.goo.gl/A1\nIvanov 99 NE Elm Ave, Portland, OR 97230 https://maps.app.goo.gl/B2'), ['1234 SE Oak St, Happy Valley, OR 97086', '99 NE Elm Ave, Portland, OR 97230']);
+  const r = extractAddresses('Petrov 12345 SE Eagle Crest, Happy Valley, OR 97086\n77 Oak St, Portland, OR 97230');
+  assert.deepEqual(r.map((x) => [x.name || '', x.text]), [['Petrov', '12345 SE Eagle Crest, Happy Valley, OR 97086'], ['', '77 Oak St, Portland, OR 97230']]);
+  assert.deepEqual(texts('https://www.google.com/maps/dir/1234+SE+Oak+St,+Happy+Valley,+OR/99+NE+Elm+Ave,+Portland,+OR/@45.4,-122.5,12z'), ['1234 SE Oak St, Happy Valley, OR', '99 NE Elm Ave, Portland, OR']);
+  assert.equal(extractAddresses('https://maps.app.goo.gl/A1\nhttps://maps.app.goo.gl/B2').length, 2);
+});

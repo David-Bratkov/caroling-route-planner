@@ -38,6 +38,25 @@ const COUNTRY = /^\s*,?\s*(?:United\s+States(?:\s+of\s+America)?|U\.?S\.?A?\.?)(
 const MAP_HOST = /^(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.[a-z.]{2,6}\/maps|maps\.google\.[a-z.]{2,6}|maps\.apple\.com)(?:[/?#]|$)/i;
 const URL_RE = /(?:https?:\/\/)?(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.[a-z.]{2,6}\/maps|maps\.google\.[a-z.]{2,6}|maps\.apple\.com)[^\s<>"'`]*/gi;
 
+// A street with no word like St or Ave ("12345 SE Eagle Crest, Happy Valley, OR 97086"): only with a comma, city and state after it.
+const PLAIN = new RegExp(`(?<![\\w$#.,:/-])(\\d{2,6}[A-Za-z]?)\\s+(?:(${DIRS})\\.?\\s+)?((?:${WORD}\\s+){0,3}${WORD})(?=\\s*,\\s*${CITY.replace('(', '(?:')}\\s*,?\\s+${STATE_RE}(?![A-Za-z0-9]))()()()`, 'i');
+
+/** The stops in a Google Maps directions link (/maps/dir/first/second/...), as addresses. */
+function dirStops(url) {
+  const m = /\/maps\/dir\/([^?#]*)/i.exec(url);
+  if (!m) return [];
+  const out = [];
+  for (const part of m[1].split('/')) {
+    if (/^(?:@|data=|am=)/.test(part)) break;
+    let t = part.replace(/\+/g, ' ');
+    try { t = decodeURIComponent(t); } catch { /* as it is */ }
+    t = t.replace(COUNTRY_END, '').trim();
+    if (/^\d.*[A-Za-z]{2}/.test(t)) out.push(t);
+  }
+  return out;
+}
+const COUNTRY_END = /,?\s*(?:United States|USA)\s*$/i;
+
 const GLUED_ZIP = new RegExp(`(\\b${STATE_RE}\\.?,?\\s*\\d{5}(?:-\\d{4})?)(?=\\p{L}|\\d{1,5}\\s+[A-Za-z0-9])`, 'giu');
 const GLUED_STREET = new RegExp(`(\\b\\d+ [^\\n,]{2,40}?\\b(?:(?:${SUFFIXES})(?=[A-Z][a-z]{2})|(?:STREET|AVENUE|BOULEVARD)(?=[A-Z]{4})))`, 'g');
 
@@ -191,7 +210,8 @@ function buildAddress(m, line) {
 
   const parts = [num];
   if (preDir) parts.push(normDir(preDir));
-  if (hwy) parts.push(titleWords(hwy.replace(/\.$/, '').replace(/(\D)(\d)/, '$1 $2').replace(/\s+/g, ' ')).replace(/^Us\b/, 'US'));
+  if (!hwy && !suffix) parts.push(titleWords(name));
+  else if (hwy) parts.push(titleWords(hwy.replace(/\.$/, '').replace(/(\D)(\d)/, '$1 $2').replace(/\s+/g, ' ')).replace(/^Us\b/, 'US'));
   else {
     parts.push(titleWords(name));
     parts.push(titleWord(suffix.replace(/\.$/, '')));
@@ -363,6 +383,11 @@ export function extractAddresses(text) {
     const host = u.replace(/^https?:\/\//i, '');
     if (MAP_HOST.test(host)) {
       const url = cleanUrl(u);
+      const stops = dirStops(url);
+      if (stops.length) {
+        stops.forEach((t, i) => found.push({ li, pos: off + i / 100, kind: 'address', text: t, raw: t, key: t.toLowerCase().replace(/[^a-z0-9]/g, ''), streetKey: t.split(',')[0].toLowerCase().replace(/[^a-z0-9]/g, '') }));
+        return ' '.repeat(u.length);
+      }
       found.push({ li, pos: off, kind: 'link', text: url, raw: line.trim(), key: url.toLowerCase().replace(/^https?:\/\/(www\.)?/, '') });
     }
     return ' '.repeat(u.length);
@@ -383,7 +408,9 @@ export function extractAddresses(text) {
     STREET.lastIndex = 0;
     let m;
     let floor = 0;
-    while ((m = STREET.exec(j.text))) {
+    const plain = addressesIn(j.text).length ? null : PLAIN.exec(j.text);
+    while ((m = floor ? STREET.exec(j.text) : STREET.exec(j.text) || plain)) {
+      if (m === plain && !buildAddress(m, j.text)) break;
       if (m.index < floor) continue;
       const a = buildAddress(m, j.text);
       if (!a) { STREET.lastIndex = m.index + 1; continue; }
@@ -398,9 +425,17 @@ export function extractAddresses(text) {
     }
   }
   // Links need their block number too (for time-hint context).
-  for (const f of found) if (f.kind === 'link') f.block = (map.find((j) => f.li >= j.li && f.li < j.li + j.raw.split('\n').length) || {}).block;
+  for (const f of found) if (f.block == null) f.block = (map.find((j) => f.li >= j.li && f.li < j.li + j.raw.split('\n').length) || {}).block;
 
   found.sort((a, b) => a.li - b.li || a.pos - b.pos);
+  // Google Maps shares a place as its address with a short link under it: one house, not two.
+  for (let i = found.length - 1; i > 0; i--) {
+    const f = found[i], a = found[i - 1];
+    if (f.kind !== 'link' || a.kind !== 'address' || !a.span) continue;
+    const last = a.li + a.raw.split('\n').length - 1;
+    const alone = !lines[f.li].slice(0, f.pos).trim();
+    if (f.li === last || (f.li === last + 1 && alone)) found.splice(i, 1);
+  }
 
   // 3. Dedupe: same link, or same address with the same name (keep the fuller text at the first
   // position). The same address under two different names stays twice: one stop at the house and

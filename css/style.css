@@ -656,3 +656,15 @@ body:not([data-view]) .toast { bottom: calc(24px + env(safe-area-inset-bottom));
 /* index.html until js/home.js knows who this is */
 .deciding body { visibility: hidden; }
 .standby .theme-toggle { display: none; }
+
+/* Songs tab on the carolers' page (js/songs.js) */
+.tabs button { min-height: 48px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-weight: 600; color: var(--c-text-muted); cursor: pointer; }
+.tabs button[aria-pressed="true"] { background: var(--c-surface-2); color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-border); }
+.show-songs .live > :not(.live-top, .tabs, .songs) { display: none; }
+.song-list { list-style: none; margin: 0 0 20px; padding: 0; display: grid; gap: 8px; }
+.song-list .btn { width: 100%; justify-content: flex-start; text-align: left; white-space: normal; min-height: 48px; }
+.song { margin: 0 0 24px; scroll-margin-top: 8px; }
+.song-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.song-head h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.song-head .btn { flex: none; }
+.song img { display: block; width: 100%; height: auto; min-height: 200px; background: #fff; border-radius: 8px; touch-action: auto; }
