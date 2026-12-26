@@ -10,19 +10,15 @@ const cut = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a);
 function app(findHouse, opts = {}) {
   const saves = [], route = { stops: opts.stops || [] }, toasts = [], changes = [];
   const code = cut('const MAPS_LINK', '// ================================================================== adding houses')
-    + cut('export async function addHouses', '// ================================================================== plan screen');
-  const onList = opts.onList || ((r, p, keepLast = null) => r.stops.find((s) => s.label === p.label && (keepLast == null || !!s.keepLast === !!keepLast)) || null);
-  const pushStop = opts.pushStop || ((r, p, extra = {}) => {
-    const s = { ...p, ...extra };
-    if (s.keepLast) { for (const x of r.stops) delete x.keepLast; r.stops.push(s); }
-    else { const k = r.stops.findIndex((x) => x.keepLast); if (k >= 0) r.stops.splice(k, 0, s); else r.stops.push(s); }
-    return s;
-  });
+    + cut('const nameKey',  '// ================================================================== plan screen');
+  const homesOn = (r, p) => r.stops.filter((s) => s.label === p.label);
+  const onList = (r, p) => homesOn(r, p)[0] || null;
+  const pushStop = opts.pushStop || ((r, p, extra = {}) => { const s = { ...p, ...extra }; r.stops.push(s); return s; });
   const names = { findHouse, route, saves, toasts, changes,
     orderFromList, runTrack: () => opts.track || null,
     ensureMatrix: async () => true, afterChange: (r) => { changes.push(r.stops.map((s) => s.label)); },
     toast: (m) => { toasts.push(m); },
-    store: { save: (s) => { saves.push(s.stops.length); return true; } }, activeRoute: () => route, biasPoint: () => null, onList, maybeOn: () => null,
+    store: { save: (s) => { saves.push(s.stops.length); return true; } }, activeRoute: () => route, biasPoint: () => null, onList, homesOn, maybeOn: () => null,
     pushStop, renderStops() {}, persist() {}, placeMany: async () => {}, sleep: async () => {}, readAccess: () => null };
   const api = new Function(...Object.keys(names), `let bulkBusy = false, notKept = false, sync = null; const state = route;\n${code}\nreturn { addHouses, lookupAny };`)(...Object.values(names));
   return { ...api, route, saves, toasts, changes };
@@ -46,26 +42,20 @@ test('every house is kept on the phone as soon as it is found', async () => {
   assert.deepEqual(a.saves, [1, 2, 3]);
 });
 
-test('a duplicate address goes in when one of the two is Keep last', async () => {
+test('two families at one address are two houses; a renamed house is still the same one', async () => {
   const find = async (t) => ({ label: t, lat: 45, lng: -122 });
-  const kept = { label: '7211 SE Terrace Trails Dr', lat: 45, lng: -122, keepLast: true, publicName: 'Fellowship Mindra’s House' };
-  const a = app(find, { stops: [kept] });
-  const r = await a.addHouses([{ address: '7211 SE Terrace Trails Dr', name: 'Mindra' }]);
-  assert.equal(r.added.length, 1);
-  assert.equal(r.already.length, 0);
-  assert.equal(a.route.stops.length, 2);
-  // The same again, now neither is Keep last (the twin is no longer kept) is refused.
-  a.route.stops[0].keepLast = false;
-  const again = await a.addHouses([{ address: '7211 SE Terrace Trails Dr', name: 'Mindra' }]);
-  assert.equal(again.added.length, 0);
-  assert.equal(again.already.length, 1);
-  // A new house that is itself Keep last goes in next to the plain one.
-  const b = app(find, { stops: [{ label: '7211 SE Terrace Trails Dr', lat: 45, lng: -122, publicName: 'Mindra' }] });
-  const second = await b.addHouses([{ address: '7211 SE Terrace Trails Dr', name: 'Fellowship Mindra’s House', keepLast: true }]);
-  assert.equal(second.added.length, 1);
-  assert.equal(b.route.stops.length, 2);
-  assert.equal(b.route.stops[1].keepLast, true);
-  assert.equal(b.route.stops[1].label, '7211 SE Terrace Trails Dr');
+  const a = app(find);
+  const both = [{ address: '7 Fake St', name: 'Ann' }, { address: '8 Fake St' }, { address: '7 Fake St', name: 'Ben' }];
+  assert.equal((await a.addHouses(both)).added.length, 3);
+  assert.deepEqual(a.route.stops.map((s) => s.publicName || s.label), ['Ann', '8 Fake St', 'Ben']);
+  assert.equal((await a.addHouses(both)).already.length, 3, 'the same list again adds nothing');
+  // One of them is there already: only the other goes in, whichever comes first in the list.
+  const b = app(find, { stops: [{ label: '7 Fake St', lat: 45, lng: -122, publicName: 'Ben' }] });
+  const r = await b.addHouses(both);
+  assert.deepEqual([r.added.map((x) => x.name || x.address), r.already.map((x) => x.name)], [['Ann', '8 Fake St'], ['Ben']]);
+  // Renamed on the phone: the list's old name does not add it again.
+  const c = app(find, { stops: [{ label: '7 Fake St', lat: 45, lng: -122, publicName: 'The Garcias' }] });
+  assert.equal((await c.addHouses([{ address: '7 Fake St', name: 'Garcia' }])).added.length, 0);
 });
 
 test('re-adding the same 8-house list twice adds nothing the second time', async () => {
@@ -73,14 +63,14 @@ test('re-adding the same 8-house list twice adds nothing the second time', async
   const list = [
     { address: '1 Fake St' }, { address: '2 Fake St' }, { address: '3 Fake St' }, { address: '4 Fake St' },
     { address: '5 Fake St' }, { address: '6 Fake St' }, { address: '7 Fake St' },
-    { address: '7 Fake St', name: 'Fellowship', keepLast: true },
+    { address: '7 Fake St', name: 'Fellowship' },
   ];
   const a = app(find);
   const first = await a.addHouses(list);
   assert.equal(first.added.length, 8);
   assert.equal(first.already.length, 0);
   assert.equal(a.route.stops.length, 8);
-  const before = a.route.stops.map((s) => ({ stop: s, keepLast: !!s.keepLast }));
+  const before = a.route.stops.slice();
   const saves = a.saves.length;
   const second = await a.addHouses(list);
   assert.equal(second.added.length, 0);
@@ -88,7 +78,7 @@ test('re-adding the same 8-house list twice adds nothing the second time', async
   assert.equal(second.already.length, 8);
   assert.equal(a.route.stops.length, 8);
   assert.equal(a.saves.length, saves, 'nothing new is saved on the phone');
-  assert.deepEqual(a.route.stops.map((s) => ({ stop: s, keepLast: !!s.keepLast })), before, 'no order or Keep last change');
+  assert.deepEqual(a.route.stops.slice(), before, 'no order change');
 });
 
 test('a pasted list sets the route order and adds new houses in the list order', async () => {
@@ -114,31 +104,28 @@ test('re-uploading the list in a different order reorders the route, no duplicat
   assert.deepEqual(a.route.stops.map((s) => s.label), ['3 Fake St', '1 Fake St', '4 Fake St', '2 Fake St']);
 });
 
-test('houses on the route but not in the list stay after the listed ones, before Keep last', async () => {
+test('houses on the route but not in the list stay after the listed ones', async () => {
   const find = async (t) => ({ label: t, lat: 45, lng: -122 });
-  const kept = { label: 'Fellowship', lat: 45, lng: -122, keepLast: true };
+  const kept = { label: 'Fellowship', lat: 45, lng: -122 };
   const stops = [{ label: 'Old A', lat: 45, lng: -122 }, { label: 'Old B', lat: 45, lng: -122 }, { label: 'Old C', lat: 45, lng: -122 }, kept];
   const a = app(find, { stops });
   await a.addHouses([{ address: 'New 1' }, { address: 'Old C' }, { address: 'New 2' }]);
   assert.deepEqual(a.route.stops.map((s) => s.label), ['New 1', 'Old C', 'New 2', 'Old A', 'Old B', 'Fellowship']);
-  assert.equal(a.route.stops.at(-1).keepLast, true);
 });
 
-test('the normal Mindra stop takes the list order while the Fellowship Mindra house stays last', async () => {
+test('two names at one address each take their own place in the list', async () => {
   const find = async (t) => ({ label: t, lat: 45, lng: -122 });
   const a = app(find);
   await a.addHouses([
     { address: '1 Fake St' }, { address: '2 Fake St' }, { address: '7211 SE Terrace Trails Dr', name: 'Mindra' },
-    { address: '3 Fake St' }, { address: '7211 SE Terrace Trails Dr', name: 'Fellowship Mindra’s House', keepLast: true },
+    { address: '3 Fake St' }, { address: '7211 SE Terrace Trails Dr', name: 'Fellowship Mindra’s House' },
   ]);
   assert.deepEqual(a.route.stops.map((s) => s.publicName || s.label), ['1 Fake St', '2 Fake St', 'Mindra', '3 Fake St', 'Fellowship Mindra’s House']);
-  assert.equal(a.route.stops.at(-1).keepLast, true);
-  // A later list puts Mindra first: the Fellowship house still stays last.
   await a.addHouses([
     { address: '7211 SE Terrace Trails Dr', name: 'Mindra' }, { address: '3 Fake St' }, { address: '1 Fake St' },
-    { address: '7211 SE Terrace Trails Dr', name: 'Fellowship Mindra’s House', keepLast: true },
+    { address: '7211 SE Terrace Trails Dr', name: 'Fellowship Mindra’s House' },
   ]);
-  assert.deepEqual(a.route.stops.map((s) => s.publicName || s.label), ['Mindra', '3 Fake St', '1 Fake St', '2 Fake St', 'Fellowship Mindra’s House']);
+  assert.deepEqual(a.route.stops.map((s) => s.publicName || s.label), ['Mindra', '3 Fake St', '1 Fake St', 'Fellowship Mindra’s House', '2 Fake St']);
 });
 
 test('during a run sung and current houses never move; the list order applies to the rest', async () => {

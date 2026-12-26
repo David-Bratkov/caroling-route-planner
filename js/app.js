@@ -20,7 +20,7 @@ import { callBox, createPhonebook, showCalls } from './phonebook.js';
 import { mergeSignups, sameHome } from './signups.js';
 import { createInbox, homeText, keepDecisions, waitingText } from './signup-inbox.js';
 import { createRouteMap } from './map.js';
-import { canCarryOn, keepLastStop, movableSlots, moveBy, moveFirst, moveTo, orderFromList, pinKeepLast } from './order.js';
+import { canCarryOn, movableSlots, moveBy, moveFirst, moveTo, orderFromList } from './order.js';
 import { PRIVATE, SITE } from './config.js';
 import { qrCode } from './qr.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, carolLink, toCaroling } from './ui.js';
@@ -117,10 +117,8 @@ function buildProblem(route, startTime = minuteNow()) {
     const e = timeAfter(s.earliest, startTime), l = timeAfter(s.latest, startTime);
     return e == null && l == null ? null : { earliest: e, latest: l };
   })];
-  const kept = stops.findIndex((s) => s.keepLast);
-  const end = kept >= 0 ? kept + 1 : null; // the kept house is the fixed end (point 0 is the start)
-  const key = JSON.stringify([stops.map((s) => s.id), serviceSec, windows, startTime, end]);
-  return { stops, serviceSec, windows, startTime, key, input: (m) => ({ durations: m.durations, distances: m.distances, start: 0, end, ignoreEndLeg: end != null, startTime, serviceSec, windows }) };
+  const key = JSON.stringify([stops.map((s) => s.id), serviceSec, windows, startTime]);
+  return { stops, serviceSec, windows, startTime, key, input: (m) => ({ durations: m.durations, distances: m.distances, start: 0, end: null, startTime, serviceSec, windows }) };
 }
 
 // ================================================================== drive times
@@ -480,21 +478,14 @@ let placing = 0; // single houses waiting for drive times
 
 function pushStop(route, place, extra = {}) {
   const s = store.newStop({ label: place.label, lat: place.lat, lng: place.lng, token: newStopToken(), ...extra });
-  if (s.keepLast) {
-    for (const x of route.stops) delete x.keepLast; // only one house is kept last
-    route.stops.push(s);
-  } else {
-    const kept = route.stops.findIndex((x) => x.keepLast);
-    if (kept >= 0) route.stops.splice(kept, 0, s); // never after the house kept last
-    else route.stops.push(s);
-  }
+  route.stops.push(s);
   planMemo = null;
   return s;
 }
 
-/** The house on the list that is this same home, if any. Another apartment is another home.
- *  Same address may be on the list twice: one normal stop and one Keep last stop. Pass keepLast to look for that kind only. */
-const onList = (route, place, keepLast = null) => route.stops.find((s) => sameHome(s, place) === 'same' && (keepLast == null || !!s.keepLast === !!keepLast)) || null;
+/** The houses on the list that are this same home: two families can share an address. Another apartment is another home. */
+const homesOn = (route, place) => route.stops.filter((s) => sameHome(s, place) === 'same');
+const onList = (route, place) => homesOn(route, place)[0] || null;
 /** A house on the list that may be this same home (an apartment left out, another ZIP): the leader decides. */
 const maybeOn = (route, place) => route.stops.find((s) => sameHome(s, place) === 'maybe') || null;
 const alreadyText = (s) => `${stopName(s)} is already on the list.`;
@@ -519,7 +510,6 @@ async function addSignups(places) {
  * after the current house are used. Returns { prev, addedSec, atEnd } or null.
  */
 function autoPlace(route, stop) {
-  if (stop.keepLast) return null; // pushStop already put it at the very end
   const pl = planFor(route);
   if (!pl) return null;
   const stops = pl.problem.stops;
@@ -545,7 +535,7 @@ function autoPlace(route, stop) {
 async function addStopFromPlace(place, anyway = false) {
   const route = activeRoute();
   if (!route || !place || !Number.isFinite(place.lat)) return;
-  const twin = onList(route, place, !!place.keepLast);
+  const twin = onList(route, place);
   if (twin) { setText('#add-stop-error', alreadyText(twin)); return; }
   const near = !anyway && maybeOn(route, place), ask = $('#add-stop-error');
   if (near && ask) {
@@ -673,6 +663,16 @@ async function placeMany(route, added) {
   afterChange(route);
 }
 
+const nameKey = (name) => String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+/** Which house on the list a row of a pasted list means: the one at that address with its name, else one no other
+    row means (renamed here). Null: a second family at an address, a new house. homes: the houses at the address. */
+function twinOf(x, homes, listed, rows) {
+  const key = nameKey(x.name);
+  return homes.find((s) => nameKey(s.publicName) === key)
+    || homes.find((s) => !listed.includes(s) && !rows.some((o) => o !== x && nameKey(o.name) && nameKey(o.name) === nameKey(s.publicName)))
+    || (key ? null : homes[0]) || null;
+}
+
 /**
  * Look up several houses from a pasted or uploaded list and set the route to the list's order (used by intake.js).
  * The order is not re-solved: the route keeps the list's order and the arrival times are computed for it.
@@ -695,10 +695,10 @@ export async function addHouses(houses, onProgress = () => {}) {
       if (place && place.approx && !x.anyway) { x.anyway = x.address; place = null; }
       x.maybe = false;
       if (place && !x.anyway && !onList(route, place) && maybeOn(route, place)) { x.maybe = true; x.anyway = x.address; place = null; }
-      const twin = place && onList(route, place, !!x.keepLast);
+      const twin = place && twinOf(x, homesOn(route, place), listed, houses);
       if (twin) { already.push(x); if (!listed.includes(twin)) listed.push(twin); }
       else if (place) {
-        const s = pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '', ...(x.keepLast ? { keepLast: true } : {}) });
+        const s = pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '' });
         stops.push(s);
         listed.push(s);
         added.push(x);
@@ -778,10 +778,6 @@ function renderStops() {
           ),
           el('time', { class: 'stop-time' }),
         ),
-        el('button', {
-          type: 'button', class: `keep-last${s.keepLast ? ' on' : ''}`, 'aria-pressed': String(!!s.keepLast),
-          'aria-label': `Keep ${nm} last`, dataset: { act: 'keepLast' },
-        }, 'Keep last'),
         free.has(i) ? handle : null,
       ),
       el('div', { class: 'stop-panel', id: `sp-${s.id}`, hidden: !open },
@@ -794,6 +790,7 @@ function renderStops() {
         el('div', { class: 'stop-acts' },
           callBox(phonesOf(s)),
           el('button', { type: 'button', class: 'btn', dataset: { act: 'copy' } }, 'Copy address'),
+          el('button', { type: 'button', class: 'btn', 'aria-label': `Duplicate ${nm}`, dataset: { act: 'twin' } }, 'Duplicate'),
           el('button', { type: 'button', class: 'btn btn-danger-ghost', 'aria-label': `Delete ${nm}`, dataset: { act: 'del' } }, 'Delete house'),
         ),
       ),
@@ -900,16 +897,23 @@ function afterReorder(route, movedId) {
   if (i >= 0) announce(`Moved ${stopName(route.stops[i])} to number ${i + 1}.`);
 }
 
-/** Keep last on or off for one house. Only one house is kept last, and it moves to the end. */
-function toggleKeepLast(route, stop) {
-  const on = !stop.keepLast;
-  for (const s of route.stops) delete s.keepLast;
-  if (on) stop.keepLast = true;
-  route.stops = pinKeepLast(route.stops);
-  planMemo = null;
-  bestMemo = null;
+/** The same address once more, for another family there: right after this house, open, with the name to fill in. */
+function duplicateStop(route, idx) {
+  const from = route.stops[idx], track = runTrack(route);
+  const s = pushStop(route, from);
+  // A house already sung: the copy stays at the end, so it is still to come.
+  if (!track || !track.status[from.token]) route.stops.splice(idx + 1, 0, route.stops.pop());
+  expandedId = s.id;
   afterChange(route);
-  announce(on ? `Keeping ${stopName(stop)} last.` : `${stopName(stop)} can move again.`);
+  const name = $(`#sn-${CSS.escape(s.id)}`);
+  if (name) { name.focus({ preventScroll: true }); name.closest('li').scrollIntoView({ block: 'center' }); }
+  toast('Same address added. Type the other name.', { action: 'Undo', ms: 5000, onAction: () => {
+    const i = route.stops.indexOf(s);
+    if (i < 0) return;
+    if (expandedId === s.id) expandedId = null;
+    route.stops.splice(i, 1);
+    afterChange(route);
+  } });
 }
 
 /** During a run: this house comes right after the current one. */
@@ -953,7 +957,7 @@ function onStopListEvent(e) {
       });
     } else if (act === 'copy') copyText(route.stops[idx].label).then((ok) => toast(ok ? 'Address copied' : 'Could not copy'));
     else if (act === 'next') goHereNext(route, route.stops[idx]);
-    else if (act === 'keepLast') toggleKeepLast(route, route.stops[idx]);
+    else if (act === 'twin') duplicateStop(route, idx);
     else if (act === 'del') deleteStop(route, idx);
     return;
   }
@@ -1226,15 +1230,13 @@ function renderMap(route) {
     const byTok = new Map(stops.map((s) => [s.token, s]));
     // Driving order: everything from the start, or from the last house on during a run.
     const around = track ? [byTok.get(track.from) || startOf(route), track.phase === 'finished' ? null : byTok.get(track.cur), ...movableSlots(stops, track).map((i) => stops[i])].filter(Boolean) : [startOf(route), ...stops];
-    const kept = keepLastStop(stops);
-    const line = kept && !around.includes(kept) ? [...around, kept] : around;
     routeMap.render({
       start: startOf(route),
       stops: stops.map((s, i) => ({
         id: s.id, n: route.stops.indexOf(s) + 1, lat: s.lat, lng: s.lng, name: stopName(s), late: !!(pl && arrivalOf(pl, i) && arrivalOf(pl, i).late),
         state: !track ? 'todo' : track.cur === s.token && track.phase !== 'finished' ? 'now' : { visited: 'done', skipped: 'skipped' }[track.status[s.token]] || 'todo',
       })),
-      line: line.map((p) => ({ lat: p.lat, lng: p.lng })),
+      line: around.map((p) => ({ lat: p.lat, lng: p.lng })),
       provider: route.provider,
       picked: pickedId,
     });
@@ -1252,13 +1254,12 @@ function renderPicked() {
   const track = runTrack(route);
   const slots = movableSlots(route.stops, track);
   const at = slots.indexOf(i);
-  const pinned = !!(s && s.keepLast);
   const time = s && $(`#stop-list li[data-id="${CSS.escape(s.id)}"] .stop-time`);
   setText('#map-pick-name', s ? `${i + 1}. ${stopName(s)}` : '');
-  setText('#map-pick-time', s ? (pinned ? (time ? time.textContent : 'Last stop') : at < 0 ? { visited: 'Already sung', skipped: 'Skipped' }[track.status[s.token]] || 'Current house' : time ? time.textContent : '') : '');
-  for (const [sel, off] of [['#map-earlier', pinned || at <= 0], ['#map-later', pinned || at < 0 || at === slots.length - 1]]) {
+  setText('#map-pick-time', s ? (at < 0 ? { visited: 'Already sung', skipped: 'Skipped' }[track.status[s.token]] || 'Current house' : time ? time.textContent : '') : '');
+  for (const [sel, off] of [['#map-earlier', at <= 0], ['#map-later', at < 0 || at === slots.length - 1]]) {
     const b = $(sel);
-    b.hidden = !s || (at < 0 && !pinned);
+    b.hidden = !s || at < 0;
     b.setAttribute('aria-disabled', String(off)); // stays focusable, so repeated taps never land elsewhere
   }
 }

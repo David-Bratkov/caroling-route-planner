@@ -2,23 +2,9 @@
 // track: the run underway ({ status, cur, ... }) or null. During a run, sung, skipped and current
 // houses keep their places; only the houses still to go trade places with each other.
 
-/** The house kept last, if any. Only one house can be kept last. */
-export const keepLastStop = (stops) => stops.find((s) => s.keepLast) || null;
-
-/** stops with the kept house at the very end and no other house marked. */
-export function pinKeepLast(stops) {
-  const kept = keepLastStop(stops);
-  if (!kept) return stops;
-  const out = stops.filter((s) => s !== kept);
-  for (const s of out) delete s.keepLast;
-  out.push(kept);
-  kept.keepLast = true;
-  return out;
-}
-
-/** Indexes in stops that may be reordered, in the order they will be visited. The kept house stays put. */
+/** Indexes in stops that may be reordered, in the order they will be visited. */
 export function movableSlots(stops, track = null) {
-  const all = stops.map((_, i) => i).filter((i) => !stops[i].keepLast);
+  const all = stops.map((_, i) => i);
   if (!track) return all;
   const ci = stops.findIndex((s) => s.token === track.cur);
   const open = all.filter((i) => i !== ci && !track.status[stops[i].token]);
@@ -53,7 +39,7 @@ export function moveFirst(stops, track, id) {
 
 /** The new list after a pasted or uploaded list: `listed` are stops (in the list's order).
  *  Houses still to visit take the list's order first; houses not on the list keep their relative
- *  order after them; sung and current houses never move and the kept house stays last. */
+ *  order after them; sung and current houses never move. */
 export function orderFromList(stops, listed, track = null) {
   const rank = new Map();
   for (const s of listed) if (!rank.has(s)) rank.set(s, rank.size);
@@ -68,11 +54,7 @@ export function orderFromList(stops, listed, track = null) {
 export function moveTo(stops, track, ids, draggedId) {
   const rank = new Map(ids.map((id, i) => [id, i]));
   if (stops.some((s) => !rank.has(s.id))) return null;
-  if (!track) {
-    const kept = keepLastStop(stops);
-    const rest = stops.filter((s) => s !== kept).sort((a, b) => rank.get(a.id) - rank.get(b.id));
-    return kept ? rest.concat(kept) : rest;
-  }
+  if (!track) return stops.slice().sort((a, b) => rank.get(a.id) - rank.get(b.id));
   const slots = movableSlots(stops, track);
   const cur = stops.find((s) => s.token === track.cur);
   const line = cur ? rank.get(cur.id) : -1;
