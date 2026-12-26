@@ -37,15 +37,19 @@ SONGS.forEach((name, i) => {
   $('songs').append(page);
 });
 
-function show(songs) {
-  document.body.classList.toggle('show-songs', songs);
-  $('songs').hidden = !songs;
-  $('tab-now').setAttribute('aria-pressed', String(!songs));
-  $('tab-songs').setAttribute('aria-pressed', String(songs));
-  try { sessionStorage.setItem(TAB, songs ? '1' : ''); } catch { /* not kept */ }
+const VIEWS = ['now', 'songs', 'map'];
+function show(view) {
+  for (const v of VIEWS) $('tab-' + v).setAttribute('aria-pressed', String(v === view));
+  document.body.classList.toggle('show-songs', view === 'songs');
+  document.body.classList.toggle('show-map', view === 'map');
+  $('songs').hidden = view !== 'songs';
+  $('d-map').hidden = view !== 'map';
+  try { sessionStorage.setItem(TAB, view === 'now' ? '' : view); } catch { /* not kept */ }
+  dispatchEvent(new Event('carol-tab')); // js/display.js draws the map when its tab opens
 }
-$('tab-now').addEventListener('click', () => { show(false); scrollTo(0, 0); });
-$('tab-songs').addEventListener('click', () => show(true));
+$('tab-now').addEventListener('click', () => { show('now'); scrollTo(0, 0); });
+$('tab-songs').addEventListener('click', () => show('songs'));
+$('tab-map').addEventListener('click', () => { show('map'); scrollTo(0, 0); });
 let was = '';
 try { was = sessionStorage.getItem(TAB); } catch { /* none */ }
-show(!!was); // the same tab after the page reloads itself
+show(was === '1' ? 'songs' : VIEWS.includes(was) ? was : 'now'); // the same tab after the page reloads itself

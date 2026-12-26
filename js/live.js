@@ -132,12 +132,10 @@ function cleanText(s, max) {
  * Each stop may carry address, lat, lng; only the current stop publishes them.
  * route: every house in order as { name, state: 'done'|'now'|'todo'|'skipped' }. Names only, for the
  * carolers' list: never an address or a time.
- * path: only once finished, for the map of the route they took: { start: { lat, lng }, stops: [{ name, lat, lng }] }
- * in the order they sang. Names and points, never an address. Before the end it is left out, whatever is passed.
  * sinceMs (epoch ms) is when they reached current; published as current.since
  * while at a stop.
  */
-export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNextMs, sinceMs, route, path, now } = {}) {
+export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNextMs, sinceMs, route, now } = {}) {
   if (!STATES.has(state)) throw new Error('invalid state: ' + state);
   const list = Array.isArray(stops) ? stops : [];
   const updatedAt = typeof now === 'number' ? now : Date.now();
@@ -179,23 +177,7 @@ export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNex
     next,
     away,
     ...(Array.isArray(route) && route.length && state !== 'finished' ? { route: route.slice(0, 60).map((h) => [listName(h.name), ROUTE_STATES.indexOf(h.state)]) } : {}),
-    ...(state === 'finished' ? packPath(path, coord) : {}),
   };
-}
-
-const packPath = (path, coord) => {
-  const at = (p) => (p && coord(p.lat) !== null && coord(p.lng) !== null ? [coord(p.lat), coord(p.lng)] : null);
-  const stops = (Array.isArray(path && path.stops) ? path.stops : []).slice(0, 60).map((s) => at(s) && [listName(s.name), ...at(s)]).filter(Boolean);
-  return stops.length ? { path: { start: at(path.start), stops } } : {};
-};
-/** The route they took, for the page: { start: { lat, lng } | null, stops: [{ n, name, lat, lng }] }, or null. */
-export function pathOf(status) {
-  const p = status && status.state === 'finished' && status.path;
-  if (!p || !Array.isArray(p.stops)) return null;
-  const ok = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
-  const stops = p.stops.filter((s) => Array.isArray(s) && ok(s[1], s[2])).slice(0, 60).map(([name, lat, lng], i) => ({ n: i + 1, name: cleanText(name, 30) || `House ${i + 1}`, lat, lng }));
-  if (!stops.length) return null;
-  return { start: Array.isArray(p.start) && ok(p.start[0], p.start[1]) ? { lat: p.start[0], lng: p.start[1] } : null, stops };
 }
 
 export const ROUTE_STATES = ['todo', 'now', 'done', 'skipped'];

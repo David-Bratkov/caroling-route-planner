@@ -723,6 +723,11 @@ body:not([data-view]) .toast { bottom: calc(24px + env(safe-area-inset-bottom));
 .show-songs .theme-toggle.floating { position: absolute; }
 #found-h { overflow-wrap: anywhere; }
 
-/* the map after the route is finished (js/end-map.js) */
-#d-end h2 { margin: 0 0 10px; font-size: 1.3rem; }
-.end-map { height: min(60vh, 440px); border-radius: var(--radius-sm); overflow: hidden; background: var(--c-surface-2); isolation: isolate; }
+/* Map tab on the carolers' page (js/carol-map.js) */
+#live-tabs { grid-template-columns: auto auto auto; }
+#live-tabs button { padding: 0 4px; white-space: nowrap; }
+.show-map .theme-toggle.floating { position: absolute; }
+.show-map .live > :not(.live-top, .tabs, .map-tab) { display: none; }
+.map-tab h2 { margin: 0 0 10px; font-size: 1.3rem; overflow-wrap: anywhere; }
+.carol-map { height: min(60vh, 440px); height: min(60dvh, 440px); border-radius: var(--radius-sm); overflow: hidden; background: var(--c-surface-2); isolation: isolate; }
+.carol-map[hidden] { display: none; }

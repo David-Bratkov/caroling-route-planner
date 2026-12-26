@@ -52,7 +52,7 @@ export function createRouteMap(box, { onPick = () => {}, onNote = () => {} } = {
       icon: window.L.divIcon({ className: `pin ${cls}`, html: `<span>${html}</span>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] }),
       title: name, alt: name, keyboard: true, zIndexOffset: z,
     }).addTo(pins);
-    pin('pin-start', 'S', 32, start, 'Start', -500);
+    if (start) pin('pin-start', 'S', 32, start, 'Start', -500);
     for (const s of stops) {
       const cls = [`pin-${s.state}`, s.late && s.state === 'todo' ? 'pin-late' : '', s.id === picked ? 'pin-picked' : ''].join(' ');
       const html = s.state === 'done' ? CHECK : s.state === 'skipped' ? '&ndash;' : esc(s.n);
@@ -60,7 +60,7 @@ export function createRouteMap(box, { onPick = () => {}, onNote = () => {} } = {
       pin(cls, html, 44, s, name, s.id === picked ? 2000 : s.state === 'now' ? 1000 : s.state === 'todo' ? 0 : -200).on('click', () => onPick(s.id));
     }
     drawLine();
-    const key = [start, ...stops].map((p) => `${p.lat},${p.lng}`).sort().join(';');
+    const key = [start, ...stops].filter(Boolean).map((p) => `${p.lat},${p.lng}`).sort().join(';');
     if (key !== fitted) { fitted = key; fit(); }
   }
 
@@ -90,7 +90,7 @@ export function createRouteMap(box, { onPick = () => {}, onNote = () => {} } = {
 
   function fit() {
     if (!map || !model) return;
-    const b = [model.start, ...model.stops].map((p) => [p.lat, p.lng]);
+    const b = [model.start, ...model.stops].filter(Boolean).map((p) => [p.lat, p.lng]);
     if (b.length === 1) map.setView(b[0], 15); else map.fitBounds(b, { paddingTopLeft: [30, 70], paddingBottomRight: [30, 30], maxZoom: 16 });
   }
 
