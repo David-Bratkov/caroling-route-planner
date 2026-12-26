@@ -1462,7 +1462,7 @@ function accessEnded(why, secret) {
   if (route) { try { localStorage.removeItem('carolroute.go.' + route.channelId); } catch { /* ignore */ } }
   if (saved) { state = store.emptyState(); theRoute(); try { localStorage.removeItem('carolroute.sync'); } catch { /* ignore */ } }
   persist();
-  toCaroling(); // asking again is at /lead, which also says why it ended
+  toCaroling(route && route.channelId); // the carolers' live page for this route; asking again is at /lead
 }
 
 /** Houses that were on this phone before it became the leader's: offer them, never drop them silently. */
