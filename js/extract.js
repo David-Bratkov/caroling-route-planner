@@ -14,7 +14,7 @@ const DIRS = 'Northeast|Northwest|Southeast|Southwest|North|South|East|West|NE|N
 const STOP = new Set('a an and or but the at to in on of for from by with me my we our us you your i im is are was be been have has had will can could would should it its this that these those about after before around near pm am come call text kids people dogs cats minutes mins hours blocks miles if so just also then when there here what who how please thanks thank see'.split(' '));
 
 // One token of a house number or zip, tolerating OCR letter/digit swaps (O->0, l/I->1).
-const NUM_TOK = '[0-9][0-9OolI]{0,5}[A-Za-z]?';
+const NUM_TOK = '[0-9][0-9OolI]{0,6}[A-Za-z]?'; // 7 digits: a glued "12" + 5-digit house number is fixed in buildAddress
 const WORD = "[A-Za-z0-9][A-Za-z0-9.'-]*";
 
 // num, preDir, name, suffix, postDir  |  num, preDir, highway
@@ -55,6 +55,7 @@ const isLower = (w) => w === w.toLowerCase();
 const isUpper = (w) => w === w.toUpperCase();
 
 function titleWord(w) {
+  if (/^mt\.?$/i.test(w)) return 'Mount';
   if (/^\d+(?:st|nd|rd|th)$/i.test(w)) return w.toLowerCase();
   if (/\d/.test(w)) return w.toUpperCase();
   if (w.length === 1) return w.toUpperCase();
@@ -162,8 +163,11 @@ function buildAddress(m, line) {
   const [whole, numRaw, preDir, name, suffix, postDir, hwy] = m;
   let n0 = numRaw, letter = '';
   if (/[A-Za-z]$/.test(n0) && !/[OolI]$/.test(n0)) { letter = n0.slice(-1).toUpperCase(); n0 = n0.slice(0, -1); }
-  const num = fixDigits(n0) + letter;
-  if (!/^\d+[A-Z]?$/.test(num)) return null;
+  let digits = fixDigits(n0);
+  // A 7-digit number that starts with the same two digits twice: the pair was typed twice ("1212592" = "12592").
+  if (digits.length === 7 && digits.slice(0, 2) === digits.slice(2, 4)) digits = digits.slice(2);
+  const num = digits + letter;
+  if (!/^\d{1,6}[A-Z]?$/.test(num)) return null;
   if (name && !wordsOk(name)) return null;
 
   let end = m.index + whole.length;
@@ -403,7 +407,7 @@ export function extractAddresses(text) {
   for (const f of found) {
     const prev = out.find((o) => o.kind === f.kind && (o.key === f.key || (f.kind === 'address' && o.streetKey === f.streetKey)));
     if (prev) {
-      prev.name ||= f.name;
+      if (f.name && (!prev.name || f.name.length > prev.name.length)) prev.name = f.name; // the fuller name ("Fellowship Mindra's House")
       if (f.text.length > prev.text.length) { prev.text = f.text; prev.key = f.key; }
       continue;
     }

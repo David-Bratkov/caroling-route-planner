@@ -308,12 +308,13 @@ const UNIT_RE = /[,\s]+(?:(?:apt|apartment|unit|ste|suite)\b\.?\s*#?\s*|#\s*)([\
 const HOUSE_RE = /^\s*(\d{1,6}(?:-\d{1,5})?[a-z]?)\s+(?=\S)/i;
 
 export const words = (t) => String(t || '').toLowerCase().replace(/[.']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean)
-  .map((w) => DIRS[w] || SUFFIXES[w] || w);
+  .map((w) => DIRS[w] || SUFFIXES[w] || (w === 'mt' ? 'mount' : w));
 const splitDir = (ws) => (ws.length > 1 && DIR_WORDS.has(ws[0]) ? [ws[0], ws.slice(1)] : ['', ws]);
 
 /** "1301 NW Lovejoy St Apt 4, Portland" -> { num, street words, unit, text without the unit }, or null. */
 export function parseHouse(text) {
-  let t = String(text || '').replace(/\s+/g, ' ').trim();
+  // "Mt Scott Blvd" only matches the map when written "Mount Scott Blvd".
+  let t = String(text || '').replace(/\s+/g, ' ').trim().replace(/\bMt\.?(?=\s)/gi, 'Mount');
   if (!HOUSE_RE.test(t)) {
     // "The Millers, 1301 NW Lovejoy St": start at the house number.
     const m = t.match(/[,:\s](\d{1,6}[a-z]?\s+(?:(?:n|s|e|w|ne|nw|se|sw|north|south|east|west)\b\.?\s+)?[\p{L}\d]+.*)$/iu);

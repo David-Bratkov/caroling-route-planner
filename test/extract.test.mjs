@@ -247,6 +247,36 @@ test('the same list with its line breaks lost, as spaces or glued', () => {
   assert.deepEqual(texts('12 Fake St, Testville OR 9700034 Sample Ave, Testville OR 97001'), ['12 Fake St, Testville, OR 97000', '34 Sample Ave, Testville, OR 97001']);
 });
 
+test('a list with a heading, a glued number, Mt, a trailing country and a repeated address', () => {
+  const fixture = [
+    'Caroling',
+    '',
+    'Zimin Family 1234 SE 91st Ave Testville OR 97000',
+    '',
+    'Petrov- 20345 SE SAMPLE CT, TESTVILLE OR 97001',
+    '',
+    'Marina’s Grandparents- 14567 SE 82nd Dr',
+    'Fakeville OR 97002',
+    '',
+    'Orlova- 6789 SE Example St,',
+    'Testville OR, 97003',
+    '',
+    'Alex Sample 1212345 SE Mt Tabor Blvd, Testville OR 97000, United States',
+    '',
+    'Fellowship Testville’s House- 6789 SE Example St, Testville OR 97003',
+    '',
+  ].join('\n');
+  const r = extractAddresses(fixture);
+  assert.deepEqual(r.map((x) => x.name), ['Zimin Family', 'Petrov', 'Marina’s Grandparents', 'Fellowship Testville’s House', 'Alex Sample']);
+  assert.deepEqual(r.map((x) => x.text), [
+    '1234 SE 91st Ave, Testville, OR 97000',
+    '20345 SE Sample Ct, Testville, OR 97001',
+    '14567 SE 82nd Dr, Fakeville, OR 97002',
+    '6789 SE Example St, Testville, OR 97003',
+    '12345 SE Mount Tabor Blvd, Testville, OR 97000',
+  ]);
+});
+
 test('names: above the address, numbered, or no name at all', () => {
   const name = (s) => one(s).name;
   assert.equal(name('Zimin\n12 Fake St, Testville OR 97000'), 'Zimin');

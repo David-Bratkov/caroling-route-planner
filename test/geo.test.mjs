@@ -344,6 +344,12 @@ test('matchStreet compares direction, name and suffix', () => {
   assert.deepEqual(matchStreet(parseHouse('3611 se conc').rest, 'Southeast Concord Road', true), []);
 });
 
+test('"Mt" in a street name is read as "Mount"', () => {
+  const h = parseHouse('12345 SE Mt Tabor Blvd, Testville, OR 97000');
+  assert.equal(h.text, '12345 SE Mount Tabor Blvd, Testville, OR 97000');
+  assert.deepEqual(matchStreet(h.rest, 'Southeast Mount Tabor Boulevard'), ['testville', 'or', '97000']);
+});
+
 test('findHouse never swaps in a neighbor: falls through to the Census', async () => {
   mockFetch((url) => (/photon/.test(url)
     ? { body: { features: [house('3811', 'Southeast Concord Road', 'Portland', '97267')] } }

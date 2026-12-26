@@ -75,7 +75,11 @@ PARSE_PROMPT = """You pull caroling stops out of messy pasted text (text threads
 Return JSON: {"houses":[{"address":"...","name":"...","earliest":"HH:MM","latest":"HH:MM","note":"..."}]}
 Rules: one entry per distinct street address. "address" = a complete US street address on one line
 (house number, street with direction and suffix, city, state, ZIP when known); fix obvious OCR or typing
-errors and abbreviations, but never invent a house number or street. If city/state are missing assume the
+errors and abbreviations, but never invent a house number or street. Copy a house number exactly as written,
+except a 7-digit number whose first two digits repeat ("1212345" has a glued "12" and is "12345"). Write street
+names in full (write "Mount" in a street name, not "Mt"). If the same address is listed more than once, return
+it once with the fuller name (the longer of the two names). Drop heading lines like "Caroling"
+and trailing ", United States". If city/state are missing assume the
 Portland, Oregon metro area only when the street clearly fits it, otherwise leave them off.
 Include Google/Apple Maps links as their own entries with the URL as "address".
 "name" = the family or person name tied to that address if the text says it, else "".
@@ -95,6 +99,36 @@ def deepseek_key():
     return ""
 
 
+def tidy_text(text):
+    """Fix before the model reads it: "Mt" -> "Mount", a 7-digit house number that starts with
+    the same two digits twice ("1212345" -> "12345"), and the same address listed twice (keep the
+    line with the fuller name), so the model copies the right number and name."""
+    text = re.sub(r"\bMt\.?(?=\s)", "Mount", text)
+    def num(m):
+        d = m.group(0)
+        return d[2:] if d[:2] == d[2:4] else d
+    text = re.sub(r"\b[0-9]{7}\b", num, text)
+    lines, kept = text.split("\n"), {}
+    out = []
+    for line in lines:
+        m = re.search(r"(?<![\d-])\d{1,6}[A-Za-z]?\s+(?:(?:N|S|E|W|NE|NW|SE|SW)\.?\s+)?[A-Za-z][^,\n]*\d{5}\b.*$", line)
+        if m:
+            key = re.sub(r"[^a-z0-9]", "", m.group(0).lower())
+            name = line[:m.start()].strip(" -,:\t")
+            if key in kept:
+                old = kept[key]
+                if len(name) > len(old[1]):
+                    out[old[0]] = ""
+                    kept[key] = (len(out), name)
+                    out.append(line)
+                else:
+                    out.append("")
+                continue
+            kept[key] = (len(out), name)
+        out.append(line)
+    return "\n".join(out)
+
+
 def ai_parse(text):
     key = deepseek_key()
     if not key:
@@ -103,7 +137,7 @@ def ai_parse(text):
         "model": "deepseek-chat",
         "temperature": 0,
         "response_format": {"type": "json_object"},
-        "messages": [{"role": "system", "content": PARSE_PROMPT}, {"role": "user", "content": text[:8000]}],
+        "messages": [{"role": "system", "content": PARSE_PROMPT}, {"role": "user", "content": tidy_text(text)[:8000]}],
     }).encode()
     req = urllib.request.Request("https://api.deepseek.com/chat/completions", data=body, method="POST",
                                  headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
@@ -115,7 +149,36 @@ def ai_parse(text):
         if not isinstance(h, dict) or not str(h.get("address", "")).strip():
             continue
         clean.append({k: str(h[k])[:200] for k in ("address", "name", "earliest", "latest", "note") if h.get(k)})
-    return clean[:60]
+    return tidy_houses(clean)[:60]
+
+
+def tidy_houses(houses):
+    """Fix what the model slips on: "Mt" -> "Mount", a glued "12" in front of a 5-digit house number,
+    and the same street address listed twice (keep the fuller name and address)."""
+    out = []
+    for h in houses:
+        h = dict(h)
+        addr = re.sub(r"\bMt\.?(?=\s)", "Mount", h["address"].strip())
+        m = re.match(r"^(\d{7})(\s.*)$", addr)
+        if m and m.group(1)[:2] == m.group(1)[2:4]:
+            addr = m.group(1)[2:] + m.group(2)
+        key = re.sub(r"[^a-z0-9]", "", addr.split(",")[0].lower())
+        prev = next((p for p in out if p["_key"] == key), None)
+        if prev:
+            if len(h.get("name", "")) > len(prev.get("name", "")):
+                prev["name"] = h["name"]
+            if len(addr) > len(prev["address"]):
+                prev["address"] = addr
+            for k in ("earliest", "latest", "note"):
+                if not prev.get(k) and h.get(k):
+                    prev[k] = h[k]
+            continue
+        h["address"] = addr
+        h["_key"] = key
+        out.append(h)
+    for h in out:
+        h.pop("_key", None)
+    return out
 
 
 SIGNUPS_URL = "https://n8n.bratkov.digital/webhook/carol-signups"
