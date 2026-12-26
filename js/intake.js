@@ -134,15 +134,17 @@ function init() {
     const n = (res.already || []).length;
     const had = n ? `${n === 1 ? res.already[0].name || res.already[0].address : plural(n, 'house')} ${n === 1 ? 'is' : 'are'} already on the list. ` : '';
     if (res.busy) { show('Still adding other houses, try again'); return; }
+    const orderNote = res.ordered ? 'Order set from your list. ' : '';
     const done = res.added.length ? `Added ${plural(res.added.length, 'house')}. ` : '';
     const names = (list) => list.map((x) => x.name || x.address).join(', ');
     if (items.length) {
       const maybe = items.filter((x) => x.maybe), lost = items.filter((x) => !x.maybe);
-      show([done + had, lost.length && `Not found: ${names(lost)}. Check the number and street. `, maybe.length && `Maybe already on the list: ${names(maybe)}. Check the address.`].filter(Boolean).join('').trim());
+      show([orderNote + done + had, lost.length && `Not found: ${names(lost)}. Check the number and street. `, maybe.length && `Maybe already on the list: ${names(maybe)}. Check the address.`].filter(Boolean).join('').trim());
       return;
     }
+    const msg = [had.replace(/\.\s*$/, ''), res.added.length ? `Added ${plural(res.added.length, 'house')}` : '', res.ordered ? 'Order set from your list' : ''].filter(Boolean).join('. ');
     dlg.close();
-    toast(had + (res.added.length ? `Added ${plural(res.added.length, 'house')}` : ''), had ? { ms: 7000 } : {});
+    toast(msg, had || res.ordered ? { ms: 7000 } : {});
   });
 }
 

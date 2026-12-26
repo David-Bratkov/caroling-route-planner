@@ -73,7 +73,8 @@ def search_people(q, limit=6):
 KEY_FILES = [Path.home() / ".config/job-hub/env", Path.home() / "projects/job-hub/.env"]
 PARSE_PROMPT = """You pull caroling stops out of messy pasted text (text threads, notes, OCR of screenshots).
 Return JSON: {"houses":[{"address":"...","name":"...","earliest":"HH:MM","latest":"HH:MM","note":"...","keepLast":true}]}
-Rules: one entry per distinct street address, except when the SAME address is listed under two DIFFERENT names
+Rules: keep the houses in the same order they appear in the text (the caroling order comes from the list).
+One entry per distinct street address, except when the SAME address is listed under two DIFFERENT names
 (a normal stop and a Fellowship house): return BOTH entries, one per name, and set "keepLast": true on the one
 whose name has "Fellowship" (or on the later one if neither does). "address" = a complete US street address on one line
 (house number, street with direction and suffix, city, state, ZIP when known); fix obvious OCR or typing

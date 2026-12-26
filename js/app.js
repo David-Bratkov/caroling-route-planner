@@ -20,7 +20,7 @@ import { callBox, createPhonebook, showCalls } from './phonebook.js';
 import { mergeSignups, sameHome } from './signups.js';
 import { createInbox, homeText, keepDecisions, waitingText } from './signup-inbox.js';
 import { createRouteMap } from './map.js';
-import { canCarryOn, keepLastStop, movableSlots, moveBy, moveFirst, moveTo, pinKeepLast } from './order.js';
+import { canCarryOn, keepLastStop, movableSlots, moveBy, moveFirst, moveTo, orderFromList, pinKeepLast } from './order.js';
 import { PRIVATE } from './config.js';
 import { qrCode } from './qr.js';
 import { $, $$, el, fmtTime, fmtMin, toast, copyText, openDialog, carolLink, toCaroling } from './ui.js';
@@ -648,14 +648,16 @@ async function placeMany(route, added) {
 }
 
 /**
- * Look up several houses and put each at its best spot (used by intake.js).
- * houses: [{ address, name, latest, anyway }]. Returns { added, failed, already }, lists of those same
+ * Look up several houses from a pasted or uploaded list and set the route to the list's order (used by intake.js).
+ * The order is not re-solved: the route keeps the list's order and the arrival times are computed for it.
+ * houses: [{ address, name, latest, anyway }]. Returns { added, failed, already, ordered }, lists of those same
  * objects (already: on the list before, not added again). A house whose number is not on the map fails once, then goes in when sent again (anyway).
+ * Once a run is underway the list's order only applies to the houses not yet visited.
  */
 export async function addHouses(houses, onProgress = () => {}) {
   const route = activeRoute();
-  const added = [], failed = [], already = [], stops = [];
-  if (!route || bulkBusy) return { added, failed: houses.slice(), already, busy: bulkBusy };
+  const added = [], failed = [], already = [], stops = [], listed = [];
+  if (!route || bulkBusy) return { added, failed: houses.slice(), already, ordered: false, busy: bulkBusy };
   bulkBusy = true;
   try {
     for (let i = 0; i < houses.length; i++) {
@@ -668,9 +670,11 @@ export async function addHouses(houses, onProgress = () => {}) {
       x.maybe = false;
       if (place && !x.anyway && !onList(route, place) && maybeOn(route, place)) { x.maybe = true; x.anyway = x.address; place = null; }
       const twin = place && onList(route, place, !!x.keepLast);
-      if (twin) already.push(x);
+      if (twin) { already.push(x); if (!listed.includes(twin)) listed.push(twin); }
       else if (place) {
-        stops.push(pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '', ...(x.keepLast ? { keepLast: true } : {}) }));
+        const s = pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '', ...(x.keepLast ? { keepLast: true } : {}) });
+        stops.push(s);
+        listed.push(s);
         added.push(x);
         notKept = !store.save(state); // on this phone right away, in case it closes the page before the last one
         renderStops();
@@ -678,10 +682,15 @@ export async function addHouses(houses, onProgress = () => {}) {
       const wait = 1000 - (Date.now() - t0);
       if (i < houses.length - 1 && wait > 0) await sleep(wait); // one lookup per second
     }
+    const before = route.stops.slice();
+    route.stops = orderFromList(route.stops, listed, runTrack(route));
+    const reordered = route.stops.some((s, i) => s !== before[i]);
     persist();
-    if (stops.length) await placeMany(route, stops);
+    if (stops.length) await ensureMatrix(route).catch(() => {});
+    if (stops.length || reordered) afterChange(route);
+    const ordered = listed.length > 0 && (stops.length > 0 || reordered);
+    return { added, failed, already, ordered };
   } finally { bulkBusy = false; }
-  return { added, failed, already };
 }
 
 // ================================================================== plan screen

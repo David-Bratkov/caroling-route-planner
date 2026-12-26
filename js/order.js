@@ -51,6 +51,19 @@ export function moveFirst(stops, track, id) {
   return fill(stops, slots, houses);
 }
 
+/** The new list after a pasted or uploaded list: `listed` are stops (in the list's order).
+ *  Houses still to visit take the list's order first; houses not on the list keep their relative
+ *  order after them; sung and current houses never move and the kept house stays last. */
+export function orderFromList(stops, listed, track = null) {
+  const rank = new Map();
+  for (const s of listed) if (!rank.has(s)) rank.set(s, rank.size);
+  const slots = movableSlots(stops, track);
+  const houses = slots.map((i) => stops[i]);
+  const onList = houses.filter((s) => rank.has(s)).sort((a, b) => rank.get(a) - rank.get(b));
+  const rest = houses.filter((s) => !rank.has(s));
+  return fill(stops, slots, [...onList, ...rest]);
+}
+
 /** The new list after a drag that left the rows in the order `ids`. */
 export function moveTo(stops, track, ids, draggedId) {
   const rank = new Map(ids.map((id, i) => [id, i]));
