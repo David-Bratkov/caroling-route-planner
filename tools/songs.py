@@ -21,6 +21,16 @@ FIXES = {
 [D]Holy Infant so [A]tender and mild,
 [E]Sleep in heavenly [A]peace,
 [A]Sleep in [E]heavenly [A]peace.""",
+    3: """1. [Em]Нині радість [B]ста[Em]ла
+[G]Яка не [D]бува[G]ла
+Над вер[D]тепом зоря [Em]ясна
+Сві[Am]тові за[B]ся[Em]ла.
+Над вер[D]тепом зоря [Em]ясна Сві[Am]тові за[B]ся[Em]ла.
+3. [Em]Ангели спі[B]ва[Em]ють,
+[G]Христа ве[D]лича[G]ють
+Всім на[D]родам цю чу[Em]дову
+Но[Am]вину зві[B]ща[Em]ють.
+Всім на[D]родам цю чу[Em]дову но[Am]вину зві[B]ща[Em]ють.""",
     4: """1. [G]Feliz [C]Navi[D]dad, [G]Feliz [Em]Navidad
 [C]Feliz Navidad, [D]Próspero año y fe[G]licidad (X2)
 [G]We wanna wish you a [C]merry [D]Christmas
@@ -61,6 +71,8 @@ O [E]night [A]divi[D]ne! O [A]nigh[E]t, O night [A]divine!""",
 }
 
 def fix(song, n):
+    if n == 3:                                        # one key throughout: no B7 to lead into the next one
+        k = next(i for i, l in enumerate(song) if l and l[1] == [['B7', 'n']]); del song[k:k + 2]
     todo = FIXES.get(n, '').splitlines()
     for line in song:
         if not line or not line[2] or not todo: continue
