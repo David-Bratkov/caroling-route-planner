@@ -122,7 +122,7 @@ Limits: 16 KB a message, 60 writes and 3000 reads a minute and 200 open streams 
 `/2026` is the caroling page. The word is `WORD` in `js/config.js`, read when the image is built. The page
 takes the code from after the `#`; without it (or with a cut-off one) it only says the next house is not selected yet. `/` goes there too,
 except on the approved leader's phone.
-The clean names `/lead`, `/signup` and `/qr` work too. Unknown names give a plain 404 page.
+The clean names `/lead`, `/helper`, `/signup` and `/qr` work too. Unknown names give a plain 404 page.
 
 ## Caching
 

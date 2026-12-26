@@ -14,6 +14,7 @@ import { SAMPLE_ROUTE } from './sample.js';
 import { mountRun, runActive, loadProgress } from './run.js';
 import { holdReload } from './reload.js';
 import { createSync, packState, versionDate } from './sync.js';
+import { createRunShared } from './runshared.js';
 import { call, fetchSignups, leaderTransport, packLink, readAccess, saveAccess } from './access.js';
 import { callBox, createPhonebook, showCalls } from './phonebook.js';
 import { mergeSignups, sameHome } from './signups.js';
@@ -228,7 +229,12 @@ function buildTrip(route) {
 function ensureRun(route) {
   const root = $('#run');
   if (!root) return null;
-  if (!run) run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, phones: (tok) => { const r = activeRoute(); return phonesOf(r && r.stops.find((s) => s.token === tok)); }, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); if (activity) activity.look(); } });
+  if (!run) {
+    const a = readAccess();
+    const secret = a && a.state === 'approved' ? a.secret : '';
+    const shared = secret && !VIEW && route.channelId ? createRunShared({ secret, channelId: route.channelId, onEnded: () => accessEnded('removed', secret) }) : undefined;
+    run = mountRun(root, { trip: buildTrip(route), viewOnly: !!VIEW, shared, phones: (tok) => { const r = activeRoute(); return phonesOf(r && r.stops.find((s) => s.token === tok)); }, onPlan: () => { location.hash = '#admin'; }, onChange: () => { renderAdmin(); if (sync) sync.poke(); if (activity) activity.look(); } });
+  }
   return run;
 }
 
@@ -873,6 +879,7 @@ function goHereNext(route, stop) {
   const before = route.stops.slice();
   expandedId = null;
   if (!reorder(route, moveFirst(route.stops, runTrack(route), stop.id), stop.id)) { renderStops(); refreshPlan(); return; }
+  if (run) run.rememberOrder(stop.token); // the run helper's phone sees the pick too
   toast(`Next: ${stopName(stop)}`, { action: 'Undo', onAction: () => {
     const r = activeRoute();
     r.stops = [...before.filter((s) => r.stops.includes(s)), ...r.stops.filter((s) => !before.includes(s))];
@@ -1232,6 +1239,7 @@ function showView() {
   setHdr();
   if (v === 'admin') renderAdmin();
   if (v === 'run') showNow(route);
+  else if (route && sync && validStops(route).length && !run) ensureRun(route); // keep the run in step with the helper's phone
   if (v === 'compare') renderCompareHead();
   window.scrollTo(0, 0);
   const now = v === 'admin' && !mapTab() && !VIEW && $('#stop-list li.now');

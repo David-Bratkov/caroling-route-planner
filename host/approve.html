@@ -12,7 +12,7 @@
 </nav>
 <p class="form-error" id="err" role="alert"></p>
 <section id="p-my" role="tabpanel" aria-labelledby="tab-my">
-<p class="lead-say" id="say" role="status">Loading...</p><div id="hand"></div><div id="who"></div><ul class="ask-list" id="asks"></ul><div class="lead-acts" id="acts"></div>
+<p class="lead-say" id="say" role="status">Loading...</p><p class="lead-say" id="helper-say" role="status"></p><div id="hand"></div><div id="who"></div><ul class="ask-list" id="asks"></ul><div class="lead-acts" id="acts"></div>
 <p id="site-line" class="hint" role="status"></p>
 <h2>The route</h2><p id="list-line" class="hint"></p>
 </section>
@@ -36,6 +36,8 @@
 <div id="old"></div>
 <h2>Link for the leader</h2><p class="hint">He opens it, types his name and taps Ask to join. Check that the code on his phone matches. Then he adds and arranges the houses.</p>
 <code class="share-url" id="link"></code><button type="button" class="btn btn-big" id="copy">Copy link</button>
+<h2>Link for the run helper</h2><p class="hint">Tim opens it, types his name and taps Ask to join. Check that the code on his phone matches, then approve him as Run helper. He can tap Next house, Undo and Go here next, and see the houses and map. He cannot add, delete or arrange houses.</p>
+<code class="share-url" id="helper-link"></code><button type="button" class="btn btn-big" id="helper-copy">Copy link</button>
 <div id="signups"></div>
 <h2>Activity log</h2><p class="hint">For fixing problems: the leader's taps, screens, changes and errors, without typed text. Watch it under His view, Replay. It is deleted January 1.</p>
 <button type="button" class="btn btn-big" id="log-switch" role="switch" aria-checked="true" hidden>Log is on</button>

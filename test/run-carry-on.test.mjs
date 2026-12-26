@@ -193,11 +193,11 @@ for (const [what, ...houses] of [['every house done', 1, 2], ['houses still to g
   singAll(p, 1, 2);
   p.run.update(trip(...houses));
   assert.equal(p.main().textContent, houses.length > 2 ? 'Carry on' : 'Add more houses');
-  p.root.find('run-again').click();
+  p.root.find('run-reset').click();
   assert.equal(p.track().phase, 'finished', 'only asked');
   p.root.find('run-cancel').click();
   assert.deepEqual(p.track().status, { t1: 'visited', t2: 'visited' }, 'Back changes nothing');
-  p.root.find('run-again').click();
+  p.root.find('run-reset').click();
   p.tap('Yes, start over');
   assert.deepEqual([p.track().phase, p.track().status], ['not-started', {}]);
   p.tap('Start');
@@ -218,7 +218,7 @@ function later(t, min, ...ns) {
 for (const [what, ...houses] of [['only new houses', 3, 4], ['one old house still in the list', 3, 1, 4]]) test(`finished 16 hours ago, ${what}: not started, no marks, every house is visited`, (t) => {
   const p = later(t, 16 * 60, ...houses);
   assert.deepEqual([p.run.progress().track, loadProgress('c').track], [null, null]);
-  assert.equal(p.root.find('run-again'), null);
+  assert.equal(p.root.find('run-reset').hidden, true);
   p.tap('Start');
   houses.forEach((n, i) => { assert.equal(p.track().cur, 't' + n); p.tap(i < houses.length - 1 ? 'Next house' : 'Finish'); });
   assert.deepEqual(p.track().status, Object.fromEntries(houses.map((n) => ['t' + n, 'visited'])));

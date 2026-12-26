@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en" class="deciding">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Run helper (Carol Route)</title>
+  <meta name="description" content="Help with the caroling run.">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0d2620">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vollkorn:wght@600;700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/helper.css">
+  <script>addEventListener("error",function(e){if(e.target.tagName==="SCRIPT"&&document.documentElement.className==="deciding")setTimeout(function(){location.reload()},3000)},true)</script>
+  <script type="module" src="js/helper.js"></script>
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem("carol-theme")==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
+  <script type="module" src="js/theme.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <span class="brand">
+      <img class="brand-mark" src="icons/icon.svg" alt="" width="32" height="32">
+      <span class="brand-text"><span class="brand-name">Carol Route</span> <span class="page-role" id="page-role">Run helper</span></span>
+    </span>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <p class="form-error" id="helper-err" role="alert"></p>
+
+    <section id="view-run" class="view" aria-label="Caroling run" hidden>
+      <div class="run" id="run"></div>
+    </section>
+
+    <section id="view-admin" class="view plan" aria-labelledby="houses-title" hidden>
+      <div id="admin-body">
+        <section class="map-wrap" id="map-wrap" aria-label="Map of the route">
+          <div class="map-frame">
+            <div id="map" role="region" aria-label="Route map"></div>
+          </div>
+          <p class="map-note" id="map-note" role="status"></p>
+          <div class="map-pick" id="map-pick" hidden>
+            <p class="map-pick-text" aria-live="polite"><strong id="map-pick-name"></strong> <span id="map-pick-time"></span></p>
+            <button type="button" class="btn btn-ghost icon-btn" id="map-close" aria-label="Close">&times;</button>
+            <button type="button" class="btn btn-primary" id="map-go" hidden>Go here next</button>
+          </div>
+        </section>
+        <section class="houses helper-houses" aria-labelledby="houses-title">
+          <h1 id="houses-title" class="view-title">Houses</h1>
+          <p class="houses-empty" id="houses-empty" hidden>No houses yet. They show here when the leader adds them.</p>
+          <ol class="stop-list" id="helper-list" aria-label="Houses in visiting order"></ol>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" id="tabbar" aria-label="Now, houses or map">
+    <a href="#run" id="tab-now"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Now</a>
+    <a href="#houses" id="tab-houses"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 9-8 9 8"/><path d="M5.5 9.5V21h13V9.5"/><path d="M10 21v-6h4v6"/></svg>Houses</a>
+    <a href="#map" id="tab-map"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.5s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Map</a>
+  </nav>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

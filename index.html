@@ -32,7 +32,7 @@
   <script>(function(){ // js/home.js shows the page when it is ready. It never stays hidden: after 3 seconds, or when a script fails, it shows anyway.
     var r=document.documentElement
     function show(){if(!r.classList.contains("deciding"))return
-      var a="";try{a=localStorage.getItem("carolroute.lead")||""}catch(e){}
+      var a="";try{a=(localStorage.getItem("carolroute.lead")||"")+(localStorage.getItem("carolroute.run")||"")}catch(e){}
       if(location.hostname==="carol.rfgce.org"&&a.indexOf('"state":"approved"')<0)location.replace("2026");else r.classList.remove("deciding")}
     setTimeout(show,3000)
     addEventListener("error",function(e){if(e.target.tagName!=="SCRIPT"||!r.classList.contains("deciding"))return;show()
