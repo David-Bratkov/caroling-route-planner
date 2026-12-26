@@ -685,7 +685,17 @@ body:not([data-view]) .toast { bottom: calc(24px + env(safe-area-inset-bottom));
 .song-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .song-head h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
 .song-head .btn { flex: none; }
-.song img { display: block; width: 100%; height: auto; min-height: 200px; background: #fff; border-radius: 8px; touch-action: auto; }
+/* a song as text (js/songs.js): one column, big enough to sing from without zooming */
+.song-text { font-size: 1.15rem; line-height: 1.35; padding: 14px 18px 16px 14px; background: #fff; color: #000; border-radius: 8px; } /* the songbook's own colors, in both themes */
+.sl { margin: 0 0 3px; padding-left: .9em; text-indent: -.9em; overflow-wrap: anywhere; }
+.sl-in { margin-left: 1em; }
+.sl-gap { height: .9em; }
+.sw, .sb { display: inline-block; text-indent: 0; vertical-align: bottom; }
+.sw { white-space: nowrap; }
+.sc { display: block; width: 0; white-space: nowrap; min-height: 1.2em; font-size: .8em; line-height: 1.2; font-weight: 700; color: #6b1725; }
+.sc-tight { width: auto; padding-right: .35em; }
+.s-b { font-weight: 700; }
+.s-n { font-weight: 700; font-style: italic; color: #6b1725; }
 
 /* the route on the carolers' page: names in order (js/display.js drawRoute) */
 .route-box { border: 1px solid var(--c-border); border-radius: var(--radius); padding: 14px var(--space) 6px; background: var(--c-surface); }
