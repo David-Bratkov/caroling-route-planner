@@ -33,6 +33,12 @@ export function pages(dir) {
   list.delete('/404.html'); // only ever sent with the status 404
   return (req, res) => {
     let path = req.url.split('?')[0];
+    // The carolers' link as some apps change it: "/2026/", "/2026%23<code>", "/2026/#<code>". Back to "/2026#<code>".
+    const bent = /^\/([a-z0-9-]{2,30})(?:\/+|\/*%(?:25)?23([A-Za-z0-9_-]{20})?.*)$/i.exec(path);
+    if (bent && list.has('/' + bent[1].toLowerCase()) && list.get('/' + bent[1].toLowerCase()).file) {
+      res.writeHead(302, { Location: '/' + bent[1].toLowerCase() + (bent[2] ? '#' + bent[2] : ''), 'Cache-Control': 'no-store' }).end();
+      return;
+    }
     if (path === '/') path = '/index.html';
     else if (!list.has(path) && list.has(path + '.html')) path += '.html';
     const f = list.get(path);

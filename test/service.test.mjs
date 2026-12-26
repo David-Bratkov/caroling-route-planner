@@ -198,7 +198,7 @@ test('with the pages on: only the site files, compressed, checked on every load'
   const base = url.replace('/live', '');
   const get = (p, h) => fetch(base + p, { headers: h });
   for (const p of ['/', '/lead', '/lead.html', '/display.html?c=abc', '/2026', '/signup', '/qr', '/signup.html', '/js/live.js', '/css/style.css', '/manifest.webmanifest', '/favicon.ico', '/icons/apple-touch-icon.png', '/icons/preview-signup.png', '/vendor/tesseract-5.1.1/eng.traineddata.gz']) assert.equal((await get(p)).status, 200, p);
-  for (const p of ['/.git/config', '/CLAUDE.md', '/TODO.md', '/serve.py', '/test/live.test.mjs', '/host/approve.html', '/approve', '/n8n/carol-leader.js', '/live', '/server.mjs', '/site.json', '/js/live.js.gzip', '/js/view-boot.js', '/js/..%2fserver.mjs', '/%2e%2e/server.mjs', '/constructor', '/2027', '/404', '/404.html', '/2026/', '/2026/x']) assert.equal((await get(p)).status, 404, p);
+  for (const p of ['/.git/config', '/CLAUDE.md', '/TODO.md', '/serve.py', '/test/live.test.mjs', '/host/approve.html', '/approve', '/n8n/carol-leader.js', '/live', '/server.mjs', '/site.json', '/js/live.js.gzip', '/js/view-boot.js', '/js/..%2fserver.mjs', '/%2e%2e/server.mjs', '/constructor', '/2027', '/404', '/404.html', '/2026/x']) assert.equal((await get(p)).status, 404, p);
   const js = await get('/js/live.js');
   assert.equal(await js.text(), readFileSync(new URL('../js/live.js', import.meta.url), 'utf8'));
   assert.equal(js.headers.get('content-encoding'), 'gzip');
@@ -400,4 +400,19 @@ test('Next house and Undo right after: the carolers end on the undone house, als
   await new Promise((r) => setTimeout(r, 2500));
   assert.equal(await got(), 'House 7');
   assert.equal(seen.length, 1, 'the older ones are never sent');
+});
+
+test('the carolers link still opens when an app bent it', async () => {
+  const { mkdtempSync, writeFileSync, mkdirSync } = await import('node:fs');
+  const { pages } = await import('../live/server.mjs');
+  const dir = mkdtempSync((await import('node:os')).tmpdir() + '/carol-');
+  mkdirSync(dir + '/site');
+  writeFileSync(dir + '/site/404.html', 'no');
+  writeFileSync(dir + '/site.json', JSON.stringify({ '/404.html': { policy: '' }, '/lead.html': {}, '/2026': { file: '/display.html' } }));
+  const site = pages(dir), code = 'TestTestTestTestTes1';
+  const go = (url) => { let r; site({ url, method: 'GET', headers: {} }, { writeHead(s, h) { r = [s, h.Location]; return this; }, end() {} }); return r; };
+  for (const u of ['/2026%23' + code, '/2026/%23' + code, '/2026%2523' + code, '/2026%23' + code + '.']) assert.deepEqual(go(u), [302, '/2026#' + code], u);
+  assert.deepEqual(go('/2026/'), [302, '/2026']);
+  assert.equal(go('/lead/')[0], 404);
+  assert.equal(go('/nothing%23' + code)[0], 404);
 });

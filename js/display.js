@@ -10,7 +10,7 @@ import { el, toast, copyText } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const CODE = /^#([A-Za-z0-9_-]{20})$/; // what newChannelId() makes; a cut-off link does not fit
+const CODE = /^#(?:%23|#|\/)*([A-Za-z0-9_-]{20})(?![A-Za-z0-9_-])/; // apps may add a dot, a space or tracking after it: // what newChannelId() makes; a cut-off link does not fit
 const LINK = 'carolroute.link'; // the link this phone opened last: { code, at }
 let channel = params.get('c');
 if (!channel) {
@@ -158,7 +158,7 @@ async function wake() {
 /** No link, or a cut-off one: only this message. */
 function standby() {
   $('d-route').textContent = 'Carolers live';
-  showEmpty(STANDBY, 'To follow along, open the caroling link from your group.');
+  showEmpty(STANDBY, 'This link is missing its ending, so the route cannot show. Ask the leader to share the link again, and tap it instead of typing it.');
   $('d-chan').hidden = true;
   document.body.classList.add('standby'); // nothing to tap
 }
