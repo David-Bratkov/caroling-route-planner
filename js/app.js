@@ -460,8 +460,9 @@ function pushStop(route, place, extra = {}) {
   return s;
 }
 
-/** The house on the list that is this same home, if any. Another apartment is another home. */
-const onList = (route, place) => route.stops.find((s) => sameHome(s, place) === 'same') || null;
+/** The house on the list that is this same home, if any. Another apartment is another home.
+ *  Same address may be on the list twice: one normal stop and one Keep last stop. Pass keepLast to look for that kind only. */
+const onList = (route, place, keepLast = null) => route.stops.find((s) => sameHome(s, place) === 'same' && (keepLast == null || !!s.keepLast === !!keepLast)) || null;
 /** A house on the list that may be this same home (an apartment left out, another ZIP): the leader decides. */
 const maybeOn = (route, place) => route.stops.find((s) => sameHome(s, place) === 'maybe') || null;
 const alreadyText = (s) => `${stopName(s)} is already on the list.`;
@@ -497,7 +498,8 @@ function autoPlace(route, stop) {
   const t = runTrack(route);
   if (t) {
     const ci = order.findIndex((i) => i > 0 && stops[i - 1].token === t.cur);
-    if (ci >= 0) after = ci;
+    if (ci < 0) return null; // unknown current house: keep the new house at the end, never before the run
+    after = ci;
   }
   const [best] = suggestInsertion(pl.input, order, ni, { after, limit: 1 });
   if (!best) return null;
@@ -511,8 +513,8 @@ function autoPlace(route, stop) {
 async function addStopFromPlace(place, anyway = false) {
   const route = activeRoute();
   if (!route || !place || !Number.isFinite(place.lat)) return;
-  const twin = onList(route, place);
-  if (twin && !(twin.keepLast || place.keepLast)) { setText('#add-stop-error', alreadyText(twin)); return; }
+  const twin = onList(route, place, !!place.keepLast);
+  if (twin) { setText('#add-stop-error', alreadyText(twin)); return; }
   const near = !anyway && maybeOn(route, place), ask = $('#add-stop-error');
   if (near && ask) {
     ask.replaceChildren(`This may be ${stopName(near)}, ${near.label}, already on the list.`, el('button', { type: 'button', class: 'btn', onclick: () => { ask.textContent = ''; addStopFromPlace(place, true); } }, 'Add it anyway'));
@@ -659,8 +661,8 @@ export async function addHouses(houses, onProgress = () => {}) {
       if (place && place.approx && !x.anyway) { x.anyway = x.address; place = null; }
       x.maybe = false;
       if (place && !x.anyway && !onList(route, place) && maybeOn(route, place)) { x.maybe = true; x.anyway = x.address; place = null; }
-      const twin = place && onList(route, place);
-      if (twin && !(twin.keepLast || x.keepLast)) already.push(x);
+      const twin = place && onList(route, place, !!x.keepLast);
+      if (twin) already.push(x);
       else if (place) {
         stops.push(pushStop(route, place, { publicName: x.name || '', earliest: x.earliest || '', latest: x.latest || '', ...(x.keepLast ? { keepLast: true } : {}) }));
         added.push(x);

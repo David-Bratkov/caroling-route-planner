@@ -10,7 +10,7 @@ function app(findHouse, opts = {}) {
   const saves = [], route = { stops: opts.stops || [] };
   const code = cut('const MAPS_LINK', '// ================================================================== adding houses')
     + cut('export async function addHouses', '// ================================================================== plan screen');
-  const onList = opts.onList || ((r, p) => r.stops.find((s) => s.label === p.label) || null);
+  const onList = opts.onList || ((r, p, keepLast = null) => r.stops.find((s) => s.label === p.label && (keepLast == null || !!s.keepLast === !!keepLast)) || null);
   const pushStop = opts.pushStop || ((r, p, extra = {}) => {
     const s = { ...p, ...extra };
     if (s.keepLast) r.stops.push(s); else r.stops.push(s);
@@ -61,4 +61,27 @@ test('a duplicate address goes in when one of the two is Keep last', async () =>
   assert.equal(b.route.stops.length, 2);
   assert.equal(b.route.stops[1].keepLast, true);
   assert.equal(b.route.stops[1].label, '7211 SE Terrace Trails Dr');
+});
+
+test('re-adding the same 8-house list twice adds nothing the second time', async () => {
+  const find = async (t) => ({ label: t, lat: 45, lng: -122 });
+  const list = [
+    { address: '1 Fake St' }, { address: '2 Fake St' }, { address: '3 Fake St' }, { address: '4 Fake St' },
+    { address: '5 Fake St' }, { address: '6 Fake St' }, { address: '7 Fake St' },
+    { address: '7 Fake St', name: 'Fellowship', keepLast: true },
+  ];
+  const a = app(find);
+  const first = await a.addHouses(list);
+  assert.equal(first.added.length, 8);
+  assert.equal(first.already.length, 0);
+  assert.equal(a.route.stops.length, 8);
+  const before = a.route.stops.map((s) => ({ stop: s, keepLast: !!s.keepLast }));
+  const saves = a.saves.length;
+  const second = await a.addHouses(list);
+  assert.equal(second.added.length, 0);
+  assert.equal(second.failed.length, 0);
+  assert.equal(second.already.length, 8);
+  assert.equal(a.route.stops.length, 8);
+  assert.equal(a.saves.length, saves, 'nothing new is saved on the phone');
+  assert.deepEqual(a.route.stops.map((s) => ({ stop: s, keepLast: !!s.keepLast })), before, 'no order or Keep last change');
 });
