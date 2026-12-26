@@ -131,11 +131,12 @@ function cleanText(s, max) {
  * (next.eta). Both become absolute epoch ms so stale messages stay correct.
  * Each stop may carry address, lat, lng; only the current stop publishes them.
  * route: every house in order as { name, state: 'done'|'now'|'todo'|'skipped' }. Names only, for the
- * carolers' list: never an address or a time.
+ * carolers' list: never an address or a time. With lat and lng on them, and start { lat, lng }, the carolers'
+ * Map tab shows the whole route (David, 2026-12-25). Nothing of it goes out once the run is finished.
  * sinceMs (epoch ms) is when they reached current; published as current.since
  * while at a stop.
  */
-export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNextMs, sinceMs, route, now } = {}) {
+export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNextMs, sinceMs, route, start, now } = {}) {
   if (!STATES.has(state)) throw new Error('invalid state: ' + state);
   const list = Array.isArray(stops) ? stops : [];
   const updatedAt = typeof now === 'number' ? now : Date.now();
@@ -176,7 +177,7 @@ export function buildStatus({ routeName, stops, currentIndex = -1, state, etaNex
     current,
     next,
     away,
-    ...(Array.isArray(route) && route.length && state !== 'finished' ? { route: route.slice(0, 60).map((h) => [listName(h.name), ROUTE_STATES.indexOf(h.state)]) } : {}),
+    ...(Array.isArray(route) && route.length && state !== 'finished' ? { route: route.slice(0, 60).map((h) => [listName(h.name), ROUTE_STATES.indexOf(h.state)]), points: [start, ...route.slice(0, 60)].map((p) => (p && coord(p.lat) !== null && coord(p.lng) !== null ? [coord(p.lat), coord(p.lng)] : null)) } : {}),
   };
 }
 
@@ -188,6 +189,16 @@ const listName = (name) => { const t = cleanText(name, 30); return /^\d+\s*\S*\s
 export function routeOf(status) {
   if (!status || !Array.isArray(status.route)) return [];
   return status.route.filter(Array.isArray).slice(0, 60).map(([name, k], i) => ({ n: i + 1, name: cleanText(name, 30) || `House ${i + 1}`, state: ROUTE_STATES[k] || 'todo' }));
+}
+
+/** The same list with its places, for the map: { start: { lat, lng } | null, stops: [{ n, name, state, lat, lng }] },
+    or null when the leader's phone sent none (an older version of the page). */
+export function mapOf(status) {
+  const list = routeOf(status), pts = status && status.points;
+  if (!list.length || !Array.isArray(pts) || status.state === 'finished') return null;
+  const at = (p) => (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 ? { lat: p[0], lng: p[1] } : null);
+  const stops = list.map((h, i) => { const p = at(pts[i + 1]); return p && { ...h, ...p }; }).filter(Boolean);
+  return stops.length ? { start: at(pts[0]), stops } : null;
 }
 
 // -------------------------------------------------------------- transport

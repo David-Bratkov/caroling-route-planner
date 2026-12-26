@@ -3,7 +3,7 @@
 // Shows only what live.js publishes: the current house and the next house, each with its
 // address. Never the full route. With an h param (old per-house links) a small line on top
 // says where that household stands ("You are next!"); the rest of the page is the same.
-import { isStale, routeOf, subscribe, viewForHousehold } from './live.js';
+import { isStale, mapOf, routeOf, subscribe, viewForHousehold } from './live.js';
 import { NAV_APPS, navApp } from './run.js';
 import { fmtTime } from './tz.js';
 import { el, toast, copyText } from './ui.js';
@@ -108,13 +108,21 @@ function render() {
   }
 }
 
-/** The Map tab: the current house only (js/carol-map.js, loaded the first time someone opens it). Never throws. */
+/** The Map tab: the whole route, or the current house only when the leader's phone is on an older version (js/carol-map.js, loaded the first time someone opens it). Never throws. */
 let mapKey = '';
 let mapPage = null;
+let places = { names: '', map: null }; // the last whole route: with two leaders, one phone may still send none
 function drawMap(s) {
+  let route = null;
+  try {
+    const list = routeOf(s), names = JSON.stringify(list.map((h) => h.name));
+    route = mapOf(s);
+    if (route) places = { names, map: route };
+    else if (s && s.state !== 'finished' && places.map && places.names === names) route = { ...places.map, stops: places.map.stops.map((h) => ({ ...h, state: (list[h.n - 1] || h).state })) };
+  } catch { /* the current house then */ }
   if (!document.body.classList.contains('show-map')) { mapKey = ''; return; } // drawn again when it is opened
   const c = s && s.state !== 'finished' && hasPlace(s.current) ? s.current : null;
-  const view = { now: c && { name: c.label || 'Current house', lat: c.lat, lng: c.lng }, done: !!s && s.state === 'finished' };
+  const view = { route, now: c && { name: c.label || 'Current house', lat: c.lat, lng: c.lng }, done: !!s && s.state === 'finished' };
   const key = JSON.stringify(view);
   if (key === mapKey) return;
   mapKey = key;

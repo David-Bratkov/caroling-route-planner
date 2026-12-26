@@ -243,10 +243,10 @@ export function mountRun(root, opts = {}) {
   }
 
   // ---- publishing
-  /** Every house in the leader's own order: the name, and which one is the current house. Nothing else. */
+  /** Every house in the leader's own order: the name, the place for the map, and which one is the current house. Nothing else. */
   function routeList(t) {
     const on = t.phase === 'traveling' || t.phase === 'at-stop';
-    return visitOrder(t, trip.stops).map(byTok).filter(Boolean).map((s) => ({ name: s.family || '', state: on && s.token === t.cur ? 'now' : 'todo' }));
+    return visitOrder(t, trip.stops).map(byTok).filter(Boolean).map((s) => ({ name: s.family || '', state: on && s.token === t.cur ? 'now' : 'todo', lat: s.lat, lng: s.lng }));
   }
 
   function publicStatus(t = prog.track) {
@@ -263,7 +263,7 @@ export function mountRun(root, opts = {}) {
     return buildStatus({
       routeName: trip.name,
       stops: list.map((s) => ({ token: s.token, publicLabel: s.publicName, address: s.label, lat: s.lat, lng: s.lng })),
-      currentIndex: ci, state: t.phase, etaNextMs, route: routeList(t), sinceMs: t.phase === 'at-stop' ? t.since : undefined, now,
+      currentIndex: ci, state: t.phase, etaNextMs, route: routeList(t), start: trip.start, sinceMs: t.phase === 'at-stop' ? t.since : undefined, now,
     });
   }
 
@@ -299,7 +299,7 @@ export function mountRun(root, opts = {}) {
     if (!heardAt || Date.now() - heardAt < 6000) return;
     if (follow && follow.state !== 'not-started' && !isStale(follow)) return;
     const st = publicStatus({ phase: 'not-started', status: {} });
-    const key = JSON.stringify(st.route);
+    const key = JSON.stringify([st.route, st.points]);
     if (key === planSent && Date.now() - planAt < 10 * 60000) return;
     planSent = key; planAt = Date.now();
     sentAt.add(st.updatedAt);

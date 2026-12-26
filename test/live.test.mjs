@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, after, beforeEach } from 'node:test';
 import {
-  newChannelId, newStopToken, buildStatus, routeOf, publishStatus, subscribe,
+  newChannelId, newStopToken, buildStatus, mapOf, routeOf, publishStatus, subscribe,
   viewForHousehold, viewForPublic, channelFor, seal, unseal, isStale, closePublisher,
 } from '../js/live.js';
 
@@ -501,4 +501,19 @@ test('public view shows only the current house, with its address', () => {
   assert.equal(tr.next, null);
   assert.equal(viewForPublic(null).current, null);
   assert.equal(viewForPublic(buildStatus({ routeName: 'r', stops, state: 'finished', now: NOW })).headline, 'Caroling is done for tonight');
+});
+
+test('the carolers\' map: every house in order with its place, never an address, nothing once finished', () => {
+  const route = [{ name: 'The Smiths', state: 'todo', lat: 45.1, lng: -122.1 }, { name: '4 Elm St', state: 'now', lat: 45.2, lng: -122.2 }, { name: 'No place', state: 'todo', lat: null, lng: null }];
+  const start = { label: '1 Church Rd', lat: 45, lng: -122 };
+  for (const state of ['not-started', 'traveling', 'at-stop']) {
+    const s = buildStatus({ stops, currentIndex: 0, state, route, start, now: NOW });
+    assert.deepEqual(mapOf(s), { start: { lat: 45, lng: -122 }, stops: [{ n: 1, name: 'The Smiths', state: 'todo', lat: 45.1, lng: -122.1 }, { n: 2, name: 'House 2', state: 'now', lat: 45.2, lng: -122.2 }] });
+    assert.ok(!/Elm St|Church Rd/.test(JSON.stringify([s.route, s.points])));
+  }
+  const end = buildStatus({ stops, state: 'finished', route, start, now: NOW });
+  assert.equal(end.points, undefined);
+  for (const bad of [null, {}, end, { state: 'traveling', route: [['A', 0]] }, { state: 'traveling', route: [['A', 0]], points: 5 }, { state: 'traveling', route: [['A', 0]], points: [null, ['x', 1]] }]) assert.equal(mapOf(bad), null);
+  const big = buildStatus({ stops, currentIndex: 0, state: 'traveling', now: NOW, start, route: Array.from({ length: 60 }, () => ({ name: 'Ж'.repeat(30), state: 'todo', lat: 45.12345, lng: -122.12345 })) });
+  assert.ok(Buffer.byteLength(JSON.stringify(big)) * 1.4 < 15000, 'fits in one message');
 });
