@@ -210,12 +210,10 @@ export function mountRun(root, opts = {}) {
   }
 
   // ---- publishing
-  /** Every house in driving order, names only: sung and skipped ones, the current one, then the rest. */
+  /** Every house in the leader's own order: the name, and which one is the current house. Nothing else. */
   function routeList(t) {
     const on = t.phase === 'traveling' || t.phase === 'at-stop';
-    const past = trip.stops.filter((s) => t.status[s.token] && !(on && s.token === t.cur));
-    const rest = on ? [byTok(t.cur), ...upcoming(t).map(byTok)].filter(Boolean) : trip.stops.filter((s) => !t.status[s.token]);
-    return [...past, ...rest].map((s) => ({ name: s.family || '', state: on && s.token === t.cur ? 'now' : { visited: 'done', skipped: 'skipped' }[t.status[s.token]] || 'todo' }));
+    return trip.stops.map((s) => ({ name: s.family || '', state: on && s.token === t.cur ? 'now' : 'todo' }));
   }
 
   function publicStatus(t = prog.track) {

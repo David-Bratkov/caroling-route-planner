@@ -82,12 +82,9 @@ function render() {
   else if (s.state === 'finished') showEmpty('Caroling is done for tonight', 'Thank you, and merry Christmas!');
   else if (s.state === 'not-started') showEmpty(STANDBY, BY_ITSELF);
   if (cur) {
-    $('d-now-label').textContent = s.state === 'traveling' ? 'Now: on the way to' : 'Now: singing at';
+    $('d-now-label').textContent = 'Current house';
     $('d-now-name').textContent = cur.label || 'Next house';
     $('d-now-addr').textContent = cur.address || '';
-    $('d-now-eta').textContent = s.state === 'traveling'
-      ? (cur.eta ? `Arriving about ${fmtTime(cur.eta)} (${mins(cur.eta)} min)` : 'On the way')
-      : (cur.since ? `Singing here since ${fmtTime(cur.since)}` : 'Singing here now');
     const dir = $('d-dir');
     dir.hidden = !hasPlace(cur);
     if (hasPlace(cur)) {
@@ -115,17 +112,12 @@ let drawn = '';
 function drawRoute(s) {
   const list = routeOf(s);
   $('d-route-box').hidden = !list.length;
-  const key = JSON.stringify([list, s && s.state]);
+  const key = JSON.stringify(list);
   if (key === drawn) return;
   drawn = key;
-  const done = list.filter((h) => h.state === 'done').length;
-  const started = list.some((h) => h.state !== 'todo');
-  $('d-route-count').textContent = started ? `${done} of ${list.length} sung` : `${list.length} house${list.length === 1 ? '' : 's'}`;
-  $('d-route-bar').style.width = `${list.length ? Math.round((done / list.length) * 100) : 0}%`;
-  $('d-route-list').replaceChildren(...list.map((h) => el('li', { class: `rt rt-${h.state}`, 'aria-current': h.state === 'now' ? 'step' : null },
-    el('span', { class: 'rt-dot', 'aria-hidden': 'true' }, { done: '\u2713', skipped: '\u2013' }[h.state] || String(h.n)),
-    el('span', { class: 'rt-name' }, h.name),
-    el('span', { class: 'rt-tag' }, { now: s.state === 'traveling' ? 'On the way' : 'Singing now', done: 'Sung', skipped: 'Skipped' }[h.state] || ''))));
+  $('d-route-list').replaceChildren(...list.map((h) => el('li', { class: `rt${h.state === 'now' ? ' rt-now' : ''}`, 'aria-current': h.state === 'now' ? 'step' : null },
+    el('span', { class: 'rt-dot', 'aria-hidden': 'true' }, String(h.n)),
+    el('span', { class: 'rt-name' }, h.name))));
 }
 
 function setChan(state) {
