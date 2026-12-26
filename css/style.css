@@ -722,3 +722,7 @@ body:not([data-view]) .toast { bottom: calc(24px + env(safe-area-inset-bottom));
 .rt-now .rt-tag { color: var(--c-label); font-weight: 700; }
 .show-songs .theme-toggle.floating { position: absolute; }
 #found-h { overflow-wrap: anywhere; }
+
+/* the map after the route is finished (js/end-map.js) */
+#d-end h2 { margin: 0 0 10px; font-size: 1.3rem; }
+.end-map { height: min(60vh, 440px); border-radius: var(--radius-sm); overflow: hidden; background: var(--c-surface-2); isolation: isolate; }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, after, beforeEach } from 'node:test';
 import {
-  newChannelId, newStopToken, buildStatus, routeOf, publishStatus, subscribe,
+  newChannelId, newStopToken, buildStatus, pathOf, routeOf, publishStatus, subscribe,
   viewForHousehold, viewForPublic, channelFor, seal, unseal, isStale, closePublisher,
 } from '../js/live.js';
 
@@ -501,4 +501,17 @@ test('public view shows only the current house, with its address', () => {
   assert.equal(tr.next, null);
   assert.equal(viewForPublic(null).current, null);
   assert.equal(viewForPublic(buildStatus({ routeName: 'r', stops, state: 'finished', now: NOW })).headline, 'Caroling is done for tonight');
+});
+
+test('the map of the route goes out only once finished: names and points, never an address', () => {
+  const path = { start: { lat: 45, lng: -122 }, stops: [{ name: 'The Smiths', lat: 1, lng: 2 }, { name: '4 Elm St', lat: 3, lng: 4 }, { name: 'No point', lat: null, lng: null }] };
+  for (const state of ['not-started', 'traveling', 'at-stop']) {
+    const s = buildStatus({ stops, currentIndex: 0, state, path, now: NOW });
+    assert.equal(s.path, undefined, state);
+    assert.equal(pathOf({ ...s, path: { stops: [['x', 1, 2]] } }), null, state);
+  }
+  const s = buildStatus({ stops, state: 'finished', path, now: NOW });
+  assert.deepEqual(pathOf(s), { start: { lat: 45, lng: -122 }, stops: [{ n: 1, name: 'The Smiths', lat: 1, lng: 2 }, { n: 2, name: 'House 2', lat: 3, lng: 4 }] });
+  assert.ok(!JSON.stringify(s).includes('Elm St'));
+  for (const bad of [null, {}, { state: 'finished' }, { state: 'finished', path: 5 }, { state: 'finished', path: { stops: [null, ['a', 'b', 'c'], ['a', 500, 1]] } }]) assert.equal(pathOf(bad), null);
 });

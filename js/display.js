@@ -3,7 +3,7 @@
 // Shows only what live.js publishes: the current house and the next house, each with its
 // address. Never the full route. With an h param (old per-house links) a small line on top
 // says where that household stands ("You are next!"); the rest of the page is the same.
-import { isStale, routeOf, subscribe, viewForHousehold } from './live.js';
+import { isStale, pathOf, routeOf, subscribe, viewForHousehold } from './live.js';
 import { NAV_APPS, navApp } from './run.js';
 import { fmtTime } from './tz.js';
 import { el, toast, copyText } from './ui.js';
@@ -96,6 +96,7 @@ function render() {
   }
 
   drawRoute(s);
+  drawEnd(s);
 
   // Next (before the start this is the first house)
   $('d-next').hidden = !nxt;
@@ -105,6 +106,21 @@ function render() {
     $('d-next-addr').textContent = nxt.address || '';
     $('d-next-eta').textContent = nxt.eta ? `About ${fmtTime(nxt.eta)} (${mins(nxt.eta)} min)` : (s.state === 'traveling' ? 'After this one' : '');
   }
+}
+
+/** Only once the route is finished: the map of the way they went (js/end-map.js, loaded then). Never throws. */
+let endKey = '';
+function drawEnd(s) {
+  const box = $('d-end');
+  let path = null;
+  try { path = pathOf(s); } catch { /* no map */ }
+  const key = path ? JSON.stringify(path) : '';
+  if (key === endKey) return;
+  endKey = key;
+  box.hidden = true;
+  if (!path) { box.replaceChildren(); return; }
+  import('./end-map.js').then((m) => { if (key === endKey) m.showEndMap(box, path); })
+    .catch((e) => { console.warn('Map:', e); if (key === endKey) { box.hidden = true; setTimeout(() => { if (key === endKey) endKey = ''; }, 20000); } }); // the next redraw tries again
 }
 
 /** The whole route in order, names only. The address and directions are on the current house's card. */

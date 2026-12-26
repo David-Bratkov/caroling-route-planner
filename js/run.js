@@ -249,6 +249,13 @@ export function mountRun(root, opts = {}) {
     return visitOrder(t, trip.stops).map(byTok).filter(Boolean).map((s) => ({ name: s.family || '', state: on && s.token === t.cur ? 'now' : 'todo' }));
   }
 
+  /** Once finished: the houses they sang at, in the order they were marked, for the carolers' map. */
+  function pathTaken(t) {
+    if (t.phase !== 'finished') return undefined;
+    const sung = Object.keys(t.status).filter((k) => t.status[k] === 'visited').map(byTok).filter(Boolean);
+    return { start: trip.start, stops: sung.map((s) => ({ name: s.family || '', lat: s.lat, lng: s.lng })) };
+  }
+
   function publicStatus(t = prog.track) {
     const now = Date.now();
     const visited = trip.stops.filter((s) => t.status[s.token] === 'visited');
@@ -263,7 +270,7 @@ export function mountRun(root, opts = {}) {
     return buildStatus({
       routeName: trip.name,
       stops: list.map((s) => ({ token: s.token, publicLabel: s.publicName, address: s.label, lat: s.lat, lng: s.lng })),
-      currentIndex: ci, state: t.phase, etaNextMs, route: routeList(t), sinceMs: t.phase === 'at-stop' ? t.since : undefined, now,
+      currentIndex: ci, state: t.phase, etaNextMs, route: routeList(t), path: pathTaken(t), sinceMs: t.phase === 'at-stop' ? t.since : undefined, now,
     });
   }
 

@@ -99,7 +99,7 @@ export function createRouteMap(box, { onPick = () => {}, onNote = () => {} } = {
     try { await loadLeaflet(); } catch { onNote('The map could not load. The list still works.'); return; }
     if (map) return;
     map = window.L.map(box, { scrollWheelZoom: false, zoomSnap: 0.5 }).setView([45.42, -122.63], 12);
-    window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' })
+    window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' })
       .on('tileerror', () => { if (!tilesBad) { tilesBad = true; onNote('Streets are not loading. The pins and the list still work.'); } })
       .on('tileload', () => { if (tilesBad) { tilesBad = false; onNote(''); } })
       .addTo(map);
