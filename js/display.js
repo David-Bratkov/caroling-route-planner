@@ -27,7 +27,7 @@ if (CODE.test('#' + channel)) { try { localStorage.setItem(LINK, JSON.stringify(
 addEventListener('hashchange', () => location.reload()); // another link opened in the same tab
 const token = params.get('h');
 
-const STANDBY = 'The next house is not selected yet.';
+const STANDBY = 'Gather at church'; // the very beginning, until the leader starts to the first house
 const BY_ITSELF = 'This page updates by itself. Keep it open.';
 let last = null;
 let seen = false; // this page has shown a status
@@ -77,6 +77,7 @@ function render() {
   $('d-empty').hidden = true;
   if (!s && offline) showEmpty("Can't get live updates here", 'Turn off WiFi and try again.');
   else if (!s && reached && !seen) showEmpty(STANDBY, BY_ITSELF + ' If nothing changes, open the caroling link from your group again.');
+  else if (!s && reached) showEmpty(STANDBY, BY_ITSELF); // only an old run is left
   else if (!s) showEmpty('Waiting for the carolers', BY_ITSELF);
   else if (s.state === 'finished') showEmpty('Caroling is done for tonight', 'Thank you, and merry Christmas!');
   else if (s.state === 'not-started') showEmpty(STANDBY, BY_ITSELF);
