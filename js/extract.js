@@ -60,6 +60,7 @@ export const isCodeLink = (url) => /\/maps\/place\/\/?(?:data=|\?|$)/i.test(url)
 const COUNTRY_END = /,?\s*(?:United States|USA)\s*$/i;
 
 const GLUED_ZIP = new RegExp(`(\\b${STATE_RE}\\.?,?\\s*\\d{5}(?:-\\d{4})?)(?=\\p{L}|\\d{1,5}\\s+[A-Za-z0-9])`, 'giu');
+const GLUED_DOT = new RegExp(`(\\b\\d+ [^\\n,]{2,40}?\\b(?:${SUFFIXES}))\\.(?=[A-Z][a-z]{2})`, 'g');
 const GLUED_STREET = new RegExp(`(\\b\\d+ [^\\n,]{2,40}?\\b(?:(?:${SUFFIXES})(?=[A-Z][a-z]{2})|(?:STREET|AVENUE|BOULEVARD)(?=[A-Z]{4})))`, 'g');
 
 // Lines that continue an address block on the line(s) after the street.
@@ -108,6 +109,10 @@ function prepare(text) {
     .replace(/ {2,}/g, ' ')
     // Lines glued together by a one-line box: "...OR 97000Zimin- 12 Fake St", "...OR 9700012 Fake St", "12 Fake StTestville"
     .replace(GLUED_ZIP, '$1\n')
+    // "237th Pl.Wood Village": the city stuck to the street's dot
+    .replace(GLUED_DOT, '$1, ')
+    // "..., United StatesPeter 12 Fake St" and "..., United States Peter 12 Fake St": the next house starts after the country
+    .replace(/(,\s*United States)[ \t]*(?=\p{Lu})/gu, '$1\n')
     .replace(GLUED_STREET, '$1, ')
     .replace(/(^|\n)(\s*(?:caroling|carolling))(?=[A-Z])/gi, (m, a, b, i, all) => (/[A-Z]/.test(all[i + m.length]) ? `${a}${b}\n` : m))
     // "Zimin-12 Fake St", "Zimin:12 Fake St": the number starts the address

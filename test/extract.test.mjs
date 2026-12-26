@@ -317,3 +317,8 @@ test('a Google link with only a place code belongs to the address above it', () 
   assert.deepEqual(texts(`Zimin 1234 SE Oak St, Portland, OR 97236\n\n${link}\n77 Oak St, Portland, OR 97230`), ['1234 SE Oak St, Portland, OR 97236', '77 Oak St, Portland, OR 97230']);
   assert.equal(extractAddresses(link)[0].kind, 'link'); // alone it is still shown, so no house is lost quietly
 });
+
+test('a real list: city stuck to "Pl.", travel time stuck to the ZIP, a place-code link', () => {
+  const list = 'Petrov- 88 NE 23rd Pl.Wood Village OR 97060\n\nIvanovs 12 SE Fake St, Portland, OR 9720221 min (https://maps.google.com/maps/place//data=!4m2!3m1!1s0x54:0xa2?entry=s&hl=en)\n\nZimin 34 SE Fake Rd, Milwaukie OR 97267, United StatesLetov 56 SE Fake Ave Portland OR 97236';
+  assert.deepEqual(extractAddresses(list).map((x) => [x.name, x.text]), [['Petrov', '88 NE 23rd Pl, Wood Village, OR 97060'], ['Ivanovs', '12 SE Fake St, Portland, OR 97202'], ['Zimin', '34 SE Fake Rd, Milwaukie, OR 97267'], ['Letov', '56 SE Fake Ave, Portland, OR 97236']]);
+});
