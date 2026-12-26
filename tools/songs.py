@@ -13,6 +13,44 @@ CHORD = re.compile(r'^\(?[A-G][#b]?(m|maj|min|dim|aug|sus|add)?\d*(/[A-G][#b]?)?
 
 LATIN = str.maketrans('АВСЕ', 'ABCE')   # some chords were typed with Cyrillic letters that look the same
 
+# Chords David corrected (2026-12-25): [chord] stands before its letter. Only lines that have chords in the PDF, in order.
+FIXES = {
+    16: """1. В Палест[F]ине Царь родился в те дал[Dm]екие года,
+Бог на з[Gm]емлю к нам явился и зажгл[C]ась Его звезда,
+Пастух[F]ов, стада пасущих, свет вел[Dm]икий осиял,
+И тогд[Gm]а, идя к пещере, каждый Б[C]ога прославлял
+Гори звезд[F]а, всегда гор[Bb]и,
+И светом н[C]овым озар[F]и,
+Все, кто блужд[F]ает в темнот[Bb]е,
+Пусть весть усл[C]ышат о Христ[F]е
+Гори звезд[G]а, всегда гор[C]и,
+И светом н[D]овым озар[G]и,
+Все, кто блужд[G]ает в темнот[C]е,
+Пусть весть усл[D]ышат о Христ[G]е
+3. Много зв[G]езд на небе светит, только св[Em]етит всех сильней,
+Та, что вр[Am]емя возвестила Рождеств[D]а Царя Царей,
+И когд[G]а печаль на сердце, подним[Em]и глаза туда,
+Где си[Am]яет вечным светом Вифле[D]емская звезда""",
+    17: """1. [A]O holy night, the [D]stars are brightly [A]shining;
+It is the [A]night of the [E]dear Savior’s [A]birth.
+[A]Long lay the world in [D]sin and error [A]pining,
+Till He ap[C#m]peared and the [G#]soul felt its [C#m]worth.
+A [E]thrill of hope, the [A]weary world rejoices,
+For [E]yonder breaks a [A]new and glorious morn!
+[F#m]Fall on your [C#m]knees! O [Bm]hear the angel [F#m]voices!
+O [A]nig[E]ht d[A]ivi[D]ne! O [A]night when [E]Christ was [A]born!
+O [E]night [A]divi[D]ne! O [A]nigh[E]t, O night [A]divine!""",
+}
+
+def fix(song, n):
+    todo = FIXES.get(n, '').splitlines()
+    for line in song:
+        if not line or not line[2] or not todo: continue
+        parts = re.split(r'\[([^\]]+)\]', todo.pop(0))
+        if ''.join(parts[::2]) != ''.join(t for t, _ in line[1]): sys.exit(f'song {n}: {"".join(parts[::2])} is not {"".join(t for t, _ in line[1])}')
+        line[2] = [[sum(map(len, parts[:i:2])), parts[i]] for i in range(1, len(parts), 2)]
+    if todo: sys.exit(f'song {n}: no line for {todo[0]}')
+
 def rows(page):
     out = []
     for b in page.get_text('rawdict')['blocks']:
@@ -92,12 +130,13 @@ def chords(r):
 if __name__ == '__main__':
     d = pymupdf.open(sys.argv[1])
     songs = [song(d[FIRST + i], i + 1) for i in range(COUNT)]
-    with open(sys.argv[2], 'w') as f:
-        f.write('// Made by tools/songs.py from the songbook PDF. Do not edit by hand.\nexport const SONG_TEXT = [\n')
-        for s in songs: f.write(json.dumps(s, ensure_ascii=False, separators=(',', ':')) + ',\n')
-        f.write('];\n')
     # nothing may be lost: the same letters as on the page, titles and page numbers aside
     for i, s in enumerate(songs):
         page = sorted(c[0].translate(LATIN) for r in rows(d[FIRST + i]) if not any(c[5] > 15 and c[0].strip() for c in r[2]) and not (r[1] > 500 and r[0] > 700) for c in r[2] if c[0].strip())
         mine = sorted(c.translate(LATIN) for l in s if l for c in ''.join(t for t, _ in l[1]) + ''.join(n for _, n in l[2]) if c.strip())
         print(i + 1, 'lines', len(s), 'chords', sum(len(l[2]) for l in s if l), 'SAME' if page == mine else 'DIFFERENT %d %d' % (len(page), len(mine)))
+    for i, s in enumerate(songs): fix(s, i + 1)
+    with open(sys.argv[2], 'w') as f:
+        f.write('// Made by tools/songs.py from the songbook PDF. Do not edit by hand.\nexport const SONG_TEXT = [\n')
+        for s in songs: f.write(json.dumps(s, ensure_ascii=False, separators=(',', ':')) + ',\n')
+        f.write('];\n')
